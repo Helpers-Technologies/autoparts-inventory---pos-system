@@ -1,5 +1,6 @@
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
+import { normalizeCustomerPhone } from "@partflow/customer-phone";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -99,11 +100,5 @@ export function isValidEgyptianMobile(phone: string): boolean {
 
 /** Formats/cleans phone input to only allow up to 11 digits */
 export function normalizePhoneInput(value: string): string {
-  const arabicDigits = "٠١٢٣٤٥٦٧٨٩";
-  const persianDigits = "۰۱۲۳۴۵۶۷۸۹";
-  const normalized = value
-    .replace(/[٠-٩]/g, (digit) => String(arabicDigits.indexOf(digit)))
-    .replace(/[۰-۹]/g, (digit) => String(persianDigits.indexOf(digit)))
-    .replace(/\D/g, "");
-  return normalized.slice(0, 11);
+  return normalizeCustomerPhone(value).slice(0, 11);
 }

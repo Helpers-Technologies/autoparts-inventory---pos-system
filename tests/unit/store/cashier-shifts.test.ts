@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { computeShiftSummary } from "../../../src/store/_pure";
+import { reconcileShiftPayments } from "../../../src/lib/shiftReconciliation";
+import { buildShiftCardRows, EMPTY_SHIFT_FILTERS, filterShiftCardRows } from "../../../src/lib/shiftActivity";
+import type { ShiftCardKind } from "../../../src/lib/shiftActivity";
 import type { CashEntry, CashierShift, SalesInvoice, SalesReturn } from "../../../src/types";
 
 const shift: CashierShift = {
@@ -102,5 +105,70 @@ describe("computeShiftSummary", () => {
     expect(summary.totalExpenses).toBe(15);
     expect(summary.expectedCash).toBe(625);
     expect(summary.salesInvoiceIds).not.toContain("other-shift-sale");
+    const input = { shift, salesInvoices, cashEntries, salesReturns };
+    const expected: [ShiftCardKind, number][] = [["opening", 500], ["cashSales", 130], ["additions", 20], ["nonCash", 80], ["credit", 70], ["refunds", 10], ["expenses", 15]];
+    for (const [kind, total] of expected) {
+      const rows = buildShiftCardRows(input, { kind });
+      expect(rows.reduce((sum, row) => sum + row.amount, 0), kind).toBe(total);
+      expect(rows.map((row) => row.id)).not.toContain("other-shift");
+    }
+    expect(buildShiftCardRows(input, { kind: "nonCash", method: "card" })).toEqual([]);
+    expect(buildShiftCardRows(input, { kind: "nonCash", method: "instapay" })[0]).toMatchObject({ reference: "electronic-sale", party: "عميل", amount: 80 });
+    expect(buildShiftCardRows(input, { kind: "refunds" })[0]).toMatchObject({ reference: "RET-1", type: "مرتجع مبيعات", amount: 10 });
+    expect(buildShiftCardRows(input, { kind: "credit" })[0]).toMatchObject({ amount: 70, invoiceTotal: 100, received: 30, remaining: 70 });
+  });
+
+  it("matches legacy linked entries without mixing a different cashier's invoices", () => {
+    const salesInvoices = [invoice("legacy", 100, { shiftId: undefined }), invoice("unrelated", 999, { shiftId: undefined, createdByUserId: "cashier-2" })];
+    const cashEntries = [entry("legacy-payment", 100, { shiftId: undefined, referenceId: "legacy" }), entry("unrelated-payment", 999, { shiftId: undefined, referenceId: "unrelated" })];
+    expect(buildShiftCardRows({ shift, salesInvoices, cashEntries, salesReturns: [] }, { kind: "cashSales" }).map((row) => row.id)).toEqual(["legacy-payment"]);
+  });
+
+  it("combines Arabic search, inclusive dates, amount, method, type and party filters with sorting", () => {
+    const rows = buildShiftCardRows({ shift, salesInvoices: [invoice("INV-1", 100, { customerName: "أحمد" })], salesReturns: [], cashEntries: [
+      entry("one", 50, { referenceId: "INV-1", description: "تحصيل أحمد", date: "2026-07-23", createdAt: "2026-07-23T09:00:00Z" }),
+      entry("two", 80, { referenceId: "INV-1", description: "تحصيل أحمد", date: "2026-07-24", createdAt: "2026-07-24T10:00:00Z" }),
+      entry("three", 10, { referenceId: "INV-1", description: "تحصيل أحمد", date: "2026-07-24", createdAt: "2026-07-24T11:00:00Z" }),
+    ] }, { kind: "cashSales" });
+    const filters = { ...EMPTY_SHIFT_FILTERS, query: "احمد INV", dateFrom: "2026-07-23", dateTo: "2026-07-24", minAmount: "20", maxAmount: "90", method: "cash", type: "تحصيل مبيعات", party: "أحمد", sort: "amount-desc" };
+    expect(filterShiftCardRows(rows, filters).map((row) => row.id)).toEqual(["two", "one"]);
+    expect(filterShiftCardRows(rows, { ...filters, dateFrom: "2026-07-24" }).map((row) => row.id)).toEqual(["two"]);
+    expect(filterShiftCardRows(rows, { ...filters, sort: "amount-asc" }).map((row) => row.id)).toEqual(["one", "two"]);
+    expect(filterShiftCardRows(rows, { ...EMPTY_SHIFT_FILTERS, sort: "date-asc" }).map((row) => row.id)).toEqual(["one", "two", "three"]);
+    expect(rows.map((row) => row.id)).toEqual(["one", "two", "three"]);
+    expect(filterShiftCardRows(rows, { ...filters, query: "غير موجود" })).toEqual([]);
+    expect(filterShiftCardRows(rows, { ...EMPTY_SHIFT_FILTERS, query: "كاش ٨٠" }).map((row) => row.id)).toEqual(["two"]);
+  });
+});
+
+describe("shift payment reconciliation", () => {
+  const actual = { card: 95, instapay: 82, vodafone: 0 };
+
+  it("keeps a card shortage separate from an InstaPay surplus and the cash drawer", () => {
+    const summary = { ...shift, paymentMethodTotals: { card: 100, instapay: 80 } };
+    const result = reconcileShiftPayments(summary, actual);
+    expect(result.closingPaymentMethodActuals).toEqual(actual);
+    expect(result.paymentMethodDifferences).toEqual({ card: -5, instapay: 2, vodafone: 0 });
+    expect(summary.expectedCash).toBe(500);
+    expect(actual).toEqual({ card: 95, instapay: 82, vodafone: 0 });
+  });
+
+  it.each([undefined, NaN, Infinity])("rejects invalid non-cash amounts (%s)", (amount) => {
+    expect(() => reconcileShiftPayments(shift, { ...actual, card: amount })).toThrow();
+  });
+
+  it("reconciles a net outgoing non-cash refund without changing the physical drawer", () => {
+    const summary = computeShiftSummary({ shift, salesInvoices: [], salesReturns: [], cashEntries: [entry("card-refund", -100, { type: "adjustment", paymentMethod: "card", description: "رد مبلغ مرتجع مبيعات" })] });
+    expect(summary.paymentMethodTotals?.card).toBe(-100);
+    expect(summary.expectedCash).toBe(500);
+    const result = reconcileShiftPayments(summary, { card: -100, instapay: 0, vodafone: 0 });
+    expect(result.paymentMethodDifferences.card).toBe(0);
+    expect(buildShiftCardRows({ shift, salesInvoices: [], salesReturns: [], cashEntries: [entry("card-refund", -100, { type: "adjustment", paymentMethod: "card", description: "رد مبلغ مرتجع مبيعات" })] }, { kind: "nonCash", method: "card" })[0].amount).toBe(-100);
+  });
+
+  it("rounds reconciliation to currency precision and retains explicitly counted zero", () => {
+    const result = reconcileShiftPayments({ ...shift, paymentMethodTotals: { card: 10.1 } }, { ...actual, card: 10.2, instapay: 0 });
+    expect(result.paymentMethodDifferences.card).toBe(0.1);
+    expect(result.closingPaymentMethodActuals.instapay).toBe(0);
   });
 });

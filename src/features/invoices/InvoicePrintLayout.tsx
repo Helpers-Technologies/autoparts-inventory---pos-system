@@ -284,7 +284,7 @@ export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...pr
               {returnsTotal > 0 && (
                 <>
                   <TotalRow
-                    label={`المرتجع ${(props.returns ?? []).some(r => r.refundCash) ? "(رد كاش)" : "(مخصوم من الرصيد)"}`}
+                    label="إجمالي المرتجعات"
                     value={`- ${formatCurrency(returnsTotal, settings.currency)}`}
                     deduction
                   />
@@ -321,7 +321,7 @@ export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...pr
               }
               {!isCollectOnDelivery && overpayment > 0 && (
                 <TotalRow
-                  label="رصيد للعميل من هذه الفاتورة"
+                  label="مبلغ دائن مستحق للرد من هذه الفاتورة"
                   value={`له ${formatCurrency(overpayment, settings.currency)}`}
                   credit
                 />
@@ -338,10 +338,10 @@ export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...pr
                 <TotalRow
                   label={
                     props.customerBalance < 0
-                      ? `رصيد حساب للعميل (${props.customerName})`
+                      ? `مبلغ دائن مستحق للرد للعميل (${props.customerName})`
                       : props.customerBalance > 0
-                        ? `رصيد حساب على العميل (${props.customerName})`
-                        : `رصيد حساب العميل (${props.customerName})`
+                        ? `مديونية العميل (${props.customerName})`
+                        : `صافي حساب العميل (${props.customerName})`
                   }
                   value={
                     props.customerBalance < 0

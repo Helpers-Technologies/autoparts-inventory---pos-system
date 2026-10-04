@@ -45,7 +45,7 @@ export async function dismissWhatsNewIfPresent(window: Page): Promise<void> {
   await dismissButton.waitFor({ state: "hidden", timeout: 1_500 });
 }
 
-export async function launchElectron(options: { dbPath?: string } = {}): Promise<ElectronHandle> {
+export async function launchElectron(options: { dbPath?: string; rendererUrl?: string } = {}): Promise<ElectronHandle> {
   const tmpDir = options.dbPath
     ? path.dirname(path.resolve(options.dbPath))
     : path.join(os.tmpdir(), `hw-e2e-${crypto.randomUUID()}`);
@@ -64,7 +64,8 @@ export async function launchElectron(options: { dbPath?: string } = {}): Promise
     HW_E2E: "1",
     HW_E2E_DB_PATH: dbPath,
   };
-  delete env.ELECTRON_RENDERER_URL;
+  if (options.rendererUrl) env.ELECTRON_RENDERER_URL = options.rendererUrl;
+  else delete env.ELECTRON_RENDERER_URL;
   // Some development shells export this globally so native SQLite utilities
   // can run against Electron's ABI. Playwright must launch the real Electron
   // runtime, not Electron's Node-compatible mode.
@@ -75,7 +76,9 @@ export async function launchElectron(options: { dbPath?: string } = {}): Promise
     env: env as Record<string, string>,
   });
 
-  const window = await app.firstWindow();
+  // A fresh Vite optimizer cache must finish serving the entry graph before
+  // Electron exposes its first page; packaged boot does not have that step.
+  const window = await app.firstWindow({ timeout: options.rendererUrl ? 90_000 : 30_000 });
   await window.waitForLoadState("domcontentloaded");
 
   return { app, window, dbPath };

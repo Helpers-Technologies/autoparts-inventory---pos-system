@@ -1,3 +1,7 @@
+import { getSalesRefundPayments } from "../lib/salesRefund";
+import { assertCustomerPhoneAvailable, normalizeCustomerPhone } from "@partflow/customer-phone";
+import { assertPaymentMethodAvailable } from "../lib/format";
+import { reconcileShiftPayments } from "../lib/shiftReconciliation";
 import { assertMoney } from "../lib/moneySafety";
 import {
   createContext,
@@ -158,7 +162,7 @@ interface AppActions {
 
   // Shifts
   openShift: (opts: { openingCash: number | string; note?: string; branchId?: string; branchName?: string }) => CashierShift;
-  closeShift: (shiftId: ID, closingCashActual: number | string, note?: string) => CashierShift;
+  closeShift: (shiftId: ID, closingCashActual: number | string, note?: string, paymentActuals?: CashierShift["closingPaymentMethodActuals"]) => CashierShift;
   getShiftSummary: (shiftId: ID) => CashierShift;
 
   // Users
@@ -226,8 +230,6 @@ interface AppActions {
   recordSalesReceipt: (id: string, amount: number, paymentMethod?: import("../types").PaymentMethod, notes?: string) => void;
   cancelSalesInvoice: (id: string, refundMode?: "cash" | "credit") => void;
   deleteSalesInvoice: (id: string) => boolean;
-  applyCustomerCredit: (customerId: string, invoiceId: string, amount: number) => void;
-  settleAllDues: (customerId: ID) => number;
   settleSupplierDues: (supplierId: string) => number;
 
   // Returns
@@ -562,9 +564,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [suppliers, setSuppliers] = useState<Supplier[]>(() =>
     lsGet<Supplier[]>("suppliers", seedSuppliers)
   );
-  const [customers, setCustomers] = useState<Customer[]>(() =>
+  const [customers, setCustomerState] = useState<Customer[]>(() =>
     isDesktop ? [] : lsGet<Customer[]>("customers", seedCustomers)
   );
+  // Bulk imports and sequential actions must see customers created earlier in
+  // the same event, before React commits the next render.
+  const customersRef = useRef(customers);
+  const setCustomers = useCallback((updater: Customer[] | ((current: Customer[]) => Customer[])) => {
+    const next = typeof updater === "function" ? updater(customersRef.current) : updater;
+    customersRef.current = next;
+    setCustomerState(next);
+  }, []);
   const [purchaseInvoices, setPurchaseInvoices] = useState<PurchaseInvoice[]>(
     () => isDesktop ? [] : lsGet<PurchaseInvoice[]>("purchaseInvoices", seedPurchaseInvoices)
   );
@@ -709,7 +719,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       DEFERRED_COLLECTIONS.map((key) => [key, "unloaded"]),
     ) as Record<DeferredCollection, CollectionHydrationState>);
     phase9Mark("app-context-hydration-complete");
-  }, [licenseStatus]);
+  }, [licenseStatus, setCustomers]);
 
   const hydrateCollections = useCallback(async (
     requested: readonly DeferredCollection[],
@@ -748,7 +758,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
     const results = await Promise.all([...new Set(requested)].map(loadOne));
     return results.every(Boolean);
-  }, []);
+  }, [setCustomers]);
 
   const areCollectionsLoaded = useCallback(
     (requested: readonly DeferredCollection[]) => requested.every(
@@ -779,7 +789,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setQuotations([]);
     setStocktakes([]);
     setShifts([]);
-  }, [licenseStatus]);
+  }, [licenseStatus, setCustomers]);
 
   const refreshLicenseStatus = useCallback(async () => {
     if (!window.desktopAPI?.license) return null;
@@ -1373,7 +1383,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setStocktakes([]);
     setShifts([]);
     window.dispatchEvent(new Event("autoparts:pro-data-restored"));
-  }, []);
+  }, [setCustomers]);
 
   const updateSettings = useCallback((patch: Partial<Settings>) => {
     assertMoney(patch);
@@ -1791,6 +1801,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Customers
   const addCustomer: AppActions["addCustomer"] = (c) => {
     assertMoney({ c });
+    if (unloadedDeferredKeysRef.current.has("customers")) throw new Error("جارٍ تحميل بيانات العملاء؛ أعد المحاولة بعد اكتمال التحميل");
+    const phone = assertCustomerPhoneAvailable(customersRef.current, c.phone);
     // BUG-01: respect a provided code, else generate from the ref-mirrored counter.
     const provided = c.code?.trim();
     let code: string;
@@ -1808,6 +1820,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     const cus: Customer = {
       ...c,
+      phone: phone || undefined,
       code,
       id: uid("cus"),
       createdAt: new Date().toISOString(),
@@ -1818,11 +1831,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
   };
   const updateCustomer: AppActions["updateCustomer"] = (id, patch) => {
     assertMoney({ id, patch });
+    if (unloadedDeferredKeysRef.current.has("customers")) throw new Error("جارٍ تحميل بيانات العملاء؛ أعد المحاولة بعد اكتمال التحميل");
+    const existing = customersRef.current.find(customer => customer.id === id);
+    if (!existing) return;
+    let cleanPatch = patch;
+    if (Object.hasOwn(patch, "phone")) {
+      const phone = normalizeCustomerPhone(patch.phone);
+      if (phone !== normalizeCustomerPhone(existing.phone)) assertCustomerPhoneAvailable(customersRef.current, phone, id);
+      cleanPatch = { ...patch, phone: phone || undefined };
+    }
     setCustomers((list) =>
       list.map((c) => {
         if (c.id === id) {
           logAudit("customer_updated", c.name, "تعديل البيانات");
-          return { ...c, ...patch };
+          return { ...c, ...cleanPatch };
         }
         return c;
       })
@@ -1841,7 +1863,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setCustomers((list) => list.map((c) => (c.id === id ? { ...c, archived } : c)));
     const name = customers.find((c) => c.id === id)?.name ?? id;
     logAudit(archived ? "customer_archived" : "customer_restored", name);
-  }, [customers, logAudit]);
+  }, [customers, logAudit, setCustomers]);
 
   // Drivers
   const addDriver: AppActions["addDriver"] = (d) => {
@@ -2106,6 +2128,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     paymentMethod,
     notes
   ) => {
+    assertPaymentMethodAvailable(paymentMethod);
     if (typeof amount !== "number" || !Number.isFinite(amount)) throw new Error("invalid_money:amount");
     assertMoney({ amount });
     if (amount <= 0) return;
@@ -2193,6 +2216,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Sales invoices
   const addSalesInvoice: AppActions["addSalesInvoice"] = async (inv, effects) => {
+    if (effects && Object.hasOwn(effects, "customerCredit")) throw new Error("تم إلغاء الدفع من رصيد العميل؛ سجل وسيلة التحصيل الفعلية");
+    assertPaymentMethodAvailable(inv.paymentMethod);
     if (typeof inv.total !== "number" || !Number.isFinite(inv.total)) throw new Error("invalid_money:total");
     if (typeof inv.amountReceived !== "number" || !Number.isFinite(inv.amountReceived)) throw new Error("invalid_money:amountReceived");
     
@@ -2227,9 +2252,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       // In that state submit a bounded command to the authoritative main
       // process; it allocates the invoice number and commits stock, branch
       // stock, cash, ledger, audit and projections in one SQL transaction.
-      // The legacy path below remains the web fallback and serves routes that
-      // explicitly hydrated history for edit/conversion workflows.
-      if (window.desktopAPI?.sales?.create && collectionState.salesInvoices !== "loaded") {
+      // Hydrating the invoice list must never switch desktop creation to the
+      // renderer writer: only main allocates the real number atomically.
+      if (window.desktopAPI?.sales?.create) {
+        // A customer/product just added in the UI may still be inside the
+        // debounce window. Main must see those durable prerequisites first.
+        if (!await flushPendingWritesNow(true)) throw new Error("pending_write_failed");
         const invoiceCashierId = inv.createdByUserId ?? currentUser?.id;
         const currentShift = shifts.find(
           (shift) => shift.status === "open" && shift.cashierId === invoiceCashierId,
@@ -2238,9 +2266,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const result = await window.desktopAPI.sales.create({
           invoice: inv,
           invoiceId: effects?.invoiceId,
-          customerCredit: effects?.customerCredit,
           shiftId: inv.shiftId ?? currentShift?.id,
           deliveryOrder: effects?.deliveryOrders?.[0],
+          quotationId: effects?.quotationId,
         });
         if (!result.ok || !result.invoice) {
           const discountErrors: Record<string, string> = {
@@ -2260,20 +2288,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const nextSalesInvoices = [result.invoice, ...salesInvoices.filter((item) => item.id !== result.invoice!.id)];
         const nextCashEntries = [...(result.cashEntries ?? []), ...cashEntries];
         const nextAuditLogs = [...(result.auditEntries ?? []), ...auditLogs].slice(0, 1000);
+        const nextQuotations = effects?.quotationId
+          ? quotations.map(quotation => quotation.id === effects.quotationId ? { ...quotation, status: "converted" as const, convertedInvoiceId: result.invoice!.id } : quotation)
+          : quotations;
         adoptCommittedStorageRows(result.committedRows ?? {}, {
           products: nextProducts,
           auditLogs: nextAuditLogs,
+          ...(collectionState.salesInvoices === "loaded" ? { salesInvoices: nextSalesInvoices } : {}),
+          ...(collectionState.cashEntries === "loaded" ? { cashEntries: nextCashEntries } : {}),
+          ...(effects?.quotationId ? { quotations: nextQuotations } : {}),
         });
         setProducts(nextProducts);
         setSalesInvoices(nextSalesInvoices);
         setCashEntries(nextCashEntries);
         setAuditLogs(nextAuditLogs);
+        if (effects?.quotationId) setQuotations(nextQuotations);
         liveStateRef.current = {
           ...liveStateRef.current,
           products: nextProducts,
           salesInvoices: nextSalesInvoices,
           cashEntries: nextCashEntries,
           auditLogs: nextAuditLogs,
+          quotations: nextQuotations,
         };
         setStockMovements((list) => list.length > 0 ? [...(result.movements ?? []).slice().reverse(), ...list] : list);
         window.dispatchEvent(new CustomEvent("autoparts:sale-committed", {
@@ -2348,65 +2384,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         };
       }
 
-      let nextSalesInvoices = [full, ...salesInvoices];
-      const credit = effects?.customerCredit;
-      if (credit && credit.amount > 0) {
-        const target = nextSalesInvoices.find(
-          (item) => item.id === id && item.customerId === credit.customerId,
-        );
-        const sources = nextSalesInvoices
-          .filter(
-            (item) =>
-              item.customerId === credit.customerId &&
-              item.id !== id &&
-              (item.overpayment ?? 0) > 0,
-          )
-          .sort((a, b) => b.date.localeCompare(a.date));
-        const availableCredit = sources.reduce(
-          (sum, item) => sum + (item.overpayment ?? 0),
-          0,
-        );
-        const amount = Math.min(
-          credit.amount,
-          target?.remaining ?? 0,
-          availableCredit,
-        );
-        if (target && amount > 0) {
-          const updates = new Map<string, Partial<SalesInvoice>>();
-          const amountReceived = target.amountReceived + amount;
-          updates.set(id, {
-            amountReceived,
-            remaining: Math.max(0, target.total - amountReceived),
-            status: computeStatus(target.total, amountReceived),
-            paymentLog: [
-              ...(target.paymentLog ?? []),
-              {
-                id: uid("slog_cr"),
-                date: todayISO(),
-                amount,
-                paymentMethod: "credit",
-                notes: "رصيد دائن مستخدم",
-              },
-            ],
-          });
-          let toReduce = amount;
-          for (const source of sources) {
-            if (toReduce <= 0) break;
-            const reduced = Math.min(toReduce, source.overpayment ?? 0);
-            updates.set(source.id, {
-              overpayment:
-                Math.max(0, (source.overpayment ?? 0) - reduced) || undefined,
-            });
-            toReduce -= reduced;
-          }
-          nextSalesInvoices = nextSalesInvoices.map((item) => {
-            const patch = updates.get(item.id);
-            return patch ? { ...item, ...patch } : item;
-          });
-          full = nextSalesInvoices.find((item) => item.id === id)!;
-        }
-      }
-
+      const nextSalesInvoices = [full, ...salesInvoices];
       const nextProducts = products.map((product) => {
         const matchingLines = inv.lines.filter(
           (line) => line.productId === product.id,
@@ -2531,6 +2509,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   };
   const recordSalesReceipt: AppActions["recordSalesReceipt"] = (id, amount, paymentMethod, notes) => {
+    assertPaymentMethodAvailable(paymentMethod);
     if (typeof amount !== "number" || !Number.isFinite(amount)) throw new Error("invalid_money:amount");
     assertMoney({ id, amount, paymentMethod, notes });
     if (amount <= 0) return;
@@ -2715,6 +2694,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const inv = salesInvoices.find((i) => i.id === id);
     if (!inv || inv.cancelled) return;
 
+    const totalCollected = inv.amountReceived + (inv.overpayment ?? 0);
+    const cancellationRefunds = refundMode === "cash" ? getSalesRefundPayments(inv, totalCollected, salesReturns, cashEntries) : [];
+    if (refundMode === "cash" && cancellationRefunds.reduce((sum, payment) => sum + payment.amount, 0) + 0.005 < totalCollected) throw new Error("تعذر تحديد وسيلة التحصيل الأصلية لكل المبلغ المطلوب رده");
     // Only the units that have NOT already come back are restored.
     //
     // A sales return already put its own quantity back on the shelf, and the
@@ -2750,17 +2732,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return applySalesLinesToProductStock(p, matchingLines, "add");
       })
     );
-    const totalCollected = inv.amountReceived + (inv.overpayment ?? 0);
     if (totalCollected > 0 && refundMode === "cash") {
-      const ce: CashEntry = {
-        id: uid("cash_cancel_s"),
-        type: "adjustment",
-        amount: -totalCollected,
-        description: `ردّ نقدية لإلغاء فاتورة مبيعات ${inv.invoiceNumber} — ${inv.customerName}`,
-        referenceId: id,
-        date: todayISO(),
-      };
-      setCashEntries((list) => [attachCashEntryToActiveShift(ce), ...list]);
+      const refunds = cancellationRefunds.map((payment) => attachCashEntryToActiveShift({
+        id: uid("cash_cancel_s"), type: "adjustment" as const, amount: -payment.amount,
+        description: `رد مبلغ إلغاء فاتورة مبيعات ${inv.invoiceNumber}`, referenceId: id,
+        date: todayISO(), paymentMethod: payment.paymentMethod,
+      }));
+      setCashEntries((list) => [...refunds, ...list]);
       // Cash fully refunded → the invoice keeps NO paid amount or credit; the
       // money already left the cashbox via the refund entry above. Leaving
       // overpayment on it would make customerCredit / the statement show a
@@ -2985,7 +2963,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const closeShift: AppActions["closeShift"] = useCallback(
-    (shiftId, closingCashActual, note) => {
+    (shiftId, closingCashActual, note, paymentActuals) => {
       assertMoney({ closingCashActual });
       const shift = shifts.find((item) => item.id === shiftId);
       if (!shift) throw new Error("الوردية غير موجودة");
@@ -3000,6 +2978,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         throw new Error("النقدية الفعلية يجب أن تكون رقمًا صحيحًا لا يقل عن صفر");
       }
       const summary = getShiftSummary(shiftId);
+      const reconciliation = paymentActuals ? reconcileShiftPayments(summary, paymentActuals) : {};
       const now = new Date().toISOString();
       const diff = Math.round((closingCash - summary.expectedCash) * 100) / 100;
 
@@ -3007,6 +2986,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ...summary,
         status: "closed",
         closedAt: now,
+        ...reconciliation,
         closingCashActual: closingCash,
         difference: diff,
         note: note?.trim() || summary.note,
@@ -3016,7 +2996,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       logAudit(
         "shift_closed",
         `إغلاق وردية كاشير #${updated.shiftNumber}`,
-        `المتوقع: ${summary.expectedCash} | الفعلي: ${closingCash} | الفارق: ${diff}`
+        `المتوقع: ${summary.expectedCash} | الفعلي: ${closingCash} | الفارق: ${diff}` +
+          (paymentActuals ? ` | مطابقة غير النقدي: ${JSON.stringify(reconciliation)}` : "")
       );
       return updated;
     },
@@ -3035,6 +3016,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (original?.cancelled) {
       throw new Error("لا يمكن إنشاء مرتجع لفاتورة ملغاة");
     }
+    if (!original) throw new Error("الفاتورة الأصلية غير موجودة");
+    const previousReturns = salesReturns.filter((item) => item.originalInvoiceId === original.id);
+    const previousReturnsTotal = previousReturns.reduce((sum, item) => sum + item.total, 0);
+    if (r.total <= 0 || r.total > original.total - previousReturnsTotal + 0.005) throw new Error("قيمة المرتجع تتجاوز المتاح للإرجاع من الفاتورة");
+    const settlement = settleSalesInvoiceReturn(original, { ...r, refundCash: true }, previousReturnsTotal);
+    const refundPayments = getSalesRefundPayments(original, settlement.cashRefund, salesReturns, cashEntries);
+    const refundAmount = Math.round(refundPayments.reduce((sum, payment) => sum + payment.amount, 0) * 100) / 100;
+    if (refundAmount + 0.005 < settlement.cashRefund) throw new Error("تعذر تحديد وسيلة التحصيل الأصلية لكل المبلغ المطلوب رده");
     const id = uid("sr");
     const salesReturnNums = salesReturns.map((x) => parseInt(x.returnNumber.replace(/\D/g, ""), 10)).filter((n) => !isNaN(n));
     const currentMax = salesReturnNums.length ? salesReturnNums.reduce((a, b) => (a > b ? a : b), 0) : 0;
@@ -3046,6 +3035,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     localStorage.setItem("seq_sales_return", nextSRNum.toString());
     const full: SalesReturn = {
       ...r,
+      refundCash: refundPayments.some((payment) => payment.paymentMethod === "cash"),
+      refundPayments,
+      refundAmount,
       id,
       returnNumber: num,
       createdAt: new Date().toISOString(),
@@ -3075,42 +3067,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }));
     appendStockMovements(movements);
 
-    // FIX-02 + FIX-04: Compute cashRefund and update the invoice inside a
-    // single setSalesInvoices callback to avoid stale closures and to pass
-    // previousReturnsTotal for correct effectiveTotal computation.
-    // We capture cashRefundAmount via a mutable ref so the cash entry below
-    // can use it without a second settleSalesInvoiceReturn call.
-    let cashRefundAmount = 0;
-    const previousReturns = salesReturns.filter(
-      (sr) => sr.originalInvoiceId === r.originalInvoiceId
-    );
-    const previousReturnsTotal = previousReturns.reduce((sum, sr) => sum + sr.total, 0);
-
-    setSalesInvoices((list) =>
-      list.map((inv) => {
-        if (inv.id !== r.originalInvoiceId || inv.cancelled) return inv;
-        const result = settleSalesInvoiceReturn(inv, r, previousReturnsTotal);
-        cashRefundAmount = result.cashRefund;
-        return result.invoice;
-      })
-    );
-
-    // If no invoice was found (edge case), fall back to simple calculation
-    if (cashRefundAmount === 0 && r.refundCash) {
-      cashRefundAmount = r.total;
-    }
-
-    // Cash refund if applicable
-    if (r.refundCash && cashRefundAmount > 0) {
-      const ce: CashEntry = {
-        id: uid("cash_sr"),
-        type: "adjustment",
-        amount: -cashRefundAmount,
-        description: `رد نقدية لمرتجع مبيعات ${num} — ${r.customerName}`,
-        referenceId: id,
-        date: r.date,
-      };
-      setCashEntries((l) => [attachCashEntryToActiveShift(ce), ...l]);
+    setSalesInvoices((list) => list.map((inv) => inv.id === original.id ? settlement.invoice : inv));
+    if (refundPayments.length > 0) {
+      const refunds: CashEntry[] = refundPayments.map((payment) => attachCashEntryToActiveShift({
+        id: uid("cash_sr"), type: "adjustment", amount: -payment.amount,
+        description: `رد مبلغ مرتجع مبيعات ${num} — ${r.customerName}`,
+        referenceId: id, date: r.date, paymentMethod: payment.paymentMethod,
+      }));
+      setCashEntries((list) => [...refunds, ...list]);
     }
 
     return full;
@@ -3349,6 +3313,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Cashbox
   const addCashEntry: AppActions["addCashEntry"] = (entry) => {
+    assertPaymentMethodAvailable(entry.paymentMethod);
     if (typeof entry.amount !== "number" || !Number.isFinite(entry.amount)) throw new Error("invalid_money:amount");
     
     assertMoney({ entry });
@@ -3421,109 +3386,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     (customerId: string) => customerMoney.get(customerId)?.credit ?? 0,
     [customerMoney]
   );
-
-  const settleAllDues = useCallback(
-    (customerId: string): number => {
-      const customerInvoices = salesInvoices.filter(
-        (inv) => inv.customerId === customerId
-      );
-      const targets = customerInvoices
-        .filter((inv) => !inv.cancelled && inv.remaining > 0)
-        .sort((a, b) => a.date.localeCompare(b.date));
-      const sources = customerInvoices
-        .filter((inv) => (inv.overpayment ?? 0) > 0)
-        .sort((a, b) => b.date.localeCompare(a.date));
-      if (targets.length === 0 || sources.length === 0) return 0;
-
-      const updates = new Map<string, Partial<SalesInvoice>>();
-      let creditPool = sources.reduce((sum, inv) => sum + (inv.overpayment ?? 0), 0);
-      let totalSettled = 0;
-
-      for (const target of targets) {
-        if (creditPool <= 0) break;
-        const apply = Math.min(creditPool, target.remaining);
-        const newReceived = target.amountReceived + apply;
-        updates.set(target.id, {
-          amountReceived: newReceived,
-          remaining: Math.max(0, target.total - newReceived),
-          status: computeStatus(target.total, newReceived),
-        });
-        creditPool -= apply;
-        totalSettled += apply;
-      }
-
-      let toReduce = totalSettled;
-      for (const source of sources) {
-        if (toReduce <= 0) break;
-        const credit = source.overpayment ?? 0;
-        const reduced = Math.min(toReduce, credit);
-        const existing = updates.get(source.id) ?? {};
-        updates.set(source.id, { ...existing, overpayment: Math.max(0, credit - reduced) });
-        toReduce -= reduced;
-      }
-
-      if (totalSettled === 0) return 0;
-
-      setSalesInvoices((list) =>
-        list.map((inv) => {
-          const patch = updates.get(inv.id);
-          return patch ? { ...inv, ...patch } : inv;
-        })
-      );
-
-      const customerName =
-        salesInvoices.find((inv) => inv.customerId === customerId)?.customerName ?? customerId;
-      logAudit("invoice_sale_updated", customerName, `تسوية رصيد دائن: ${totalSettled}`);
-      return totalSettled;
-    },
-    [salesInvoices, logAudit]
-  );
-
-  const applyCustomerCredit: AppActions["applyCustomerCredit"] = (customerId, invoiceId, amount) => {
-    if (typeof amount !== "number" || !Number.isFinite(amount)) throw new Error("invalid_money:amount");
-    assertMoney({ customerId, invoiceId, amount });
-    if (amount <= 0) return;
-    setSalesInvoices((list) => {
-      const target = list.find((inv) => inv.id === invoiceId && inv.customerId === customerId);
-      if (!target || target.remaining <= 0) return list;
-      const sources = list
-        .filter((inv) => inv.customerId === customerId && inv.id !== invoiceId && (inv.overpayment ?? 0) > 0)
-        .sort((a, b) => b.date.localeCompare(a.date));
-      if (sources.length === 0) return list;
-      const updates = new Map<string, Partial<import("../types").SalesInvoice>>();
-      const apply = Math.min(amount, target.remaining);
-      const newReceived = target.amountReceived + apply;
-      const creditEntry: import("../types").PaymentLogEntry = {
-        id: uid("slog_cr"),
-        date: todayISO(),
-        amount: apply,
-        paymentMethod: "credit",
-        notes: "رصيد دائن مستخدم",
-      };
-      updates.set(invoiceId, {
-        amountReceived: newReceived,
-        remaining: Math.max(0, target.total - newReceived),
-        status: computeStatus(target.total, newReceived),
-        paymentLog: [...(target.paymentLog ?? []), creditEntry],
-      });
-      let toReduce = apply;
-      for (const source of sources) {
-        if (toReduce <= 0) break;
-        const credit = source.overpayment ?? 0;
-        const reduced = Math.min(toReduce, credit);
-        const existing = updates.get(source.id) ?? {};
-        updates.set(source.id, {
-          ...existing,
-          overpayment: Math.max(0, credit - reduced) || undefined,
-        });
-        toReduce -= reduced;
-      }
-      return list.map((inv) => {
-        const patch = updates.get(inv.id);
-        return patch ? { ...inv, ...patch } : inv;
-      });
-    });
-  };
 
   const settleSupplierDues = useCallback(
     (supplierId: string): number => {
@@ -4075,7 +3937,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch {
       return false;
     }
-  }, [licenseStatus, nextProductCode, nextSupplierCode, nextCustomerCode]);
+  }, [licenseStatus, nextProductCode, nextSupplierCode, nextCustomerCode, setCustomers]);
 
   const exportToExcel: AppActions["exportToExcel"] = useCallback((type) => {
     let rows: (string | number | undefined)[][] = [];
@@ -4235,7 +4097,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       recordSalesReceipt,
       cancelSalesInvoice,
       deleteSalesInvoice,
-      applyCustomerCredit,
       addSalesReturn,
       addPurchaseReturn,
       addCashEntry,
@@ -4243,7 +4104,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       currentCashBalance,
       customerBalance,
       customerCredit,
-      settleAllDues,
       settleSupplierDues,
       supplierBalance,
       supplierCredit,
@@ -4303,7 +4163,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       createOwner,
       updateCurrentUserProfile,
       calculateSupplierCommission,
-      settleAllDues,
       employeeSalesStats,
       employeeSalesStatsBatch,
       exportBackup,
@@ -4402,7 +4261,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       stockMovementsHydrated, hydrateStockMovements, stockMovementCount,
       shifts, activeShift, openShift, closeShift, getShiftSummary,
       addSalesInvoice, updateSalesInvoice, recordSalesReceipt, cancelSalesInvoice,
-      deleteSalesInvoice, applyCustomerCredit, settleAllDues, settleSupplierDues,
+      deleteSalesInvoice, settleSupplierDues,
       addPurchaseInvoiceAwait, addPurchaseInvoice, updatePurchaseInvoice, recordPurchasePayment, deletePurchaseInvoice,
       addSalesReturn, addPurchaseReturn,
       addCashEntry, currentCashBalance,

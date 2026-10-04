@@ -7,6 +7,8 @@ import { Field, Input, Textarea } from "../components/ui/Input";
 import { useApp } from "../store/AppContext";
 import { useToast } from "../components/ui/Toast";
 import { cn } from "../lib/utils";
+import { useLicenseTiming } from "../lib/useLicenseTiming";
+import { formatLicenseDays } from "../lib/licenseTiming";
 import { UpdateSettingsCard } from "../components/updates/UpdateSettingsCard";
 import {
   ShieldCheck,
@@ -57,35 +59,6 @@ function formatReferralDate(value: string | null): string {
   return Number.isNaN(date.getTime())
     ? "—"
     : date.toLocaleDateString("ar-EG", { year: "numeric", month: "short", day: "numeric" });
-}
-
-function getRemainingDays(startDate: string | null, months: number): number {
-  if (!startDate) return 0;
-  const start = new Date(startDate);
-  const end = new Date(start);
-  end.setMonth(end.getMonth() + months);
-  const now = new Date();
-  const diff = end.getTime() - now.getTime();
-  return Math.ceil(diff / (1000 * 60 * 60 * 24));
-}
-
-function monthsBetween(startDate: string | null, endDate: string | null): number {
-  if (!startDate || !endDate) return 0;
-  const start = new Date(startDate), end = new Date(endDate);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return 0;
-  const months = (end.getUTCFullYear() - start.getUTCFullYear()) * 12 + end.getUTCMonth() - start.getUTCMonth();
-  return Math.max(0, months);
-}
-
-function subscriptionDurationLabel(type: string, months: number): string {
-  if (type === "lifetime") return "مدى الحياة";
-  const m = Number(months) || 0;
-  if (m <= 0) return "غير محددة";
-  if (m % 12 === 0) {
-    const y = m / 12;
-    return y === 1 ? "سنة كاملة" : y === 2 ? "سنتان" : `${y} سنوات`;
-  }
-  return `${m} شهر`;
 }
 
 const PLAN_LABELS: Record<string, string> = {
@@ -148,13 +121,12 @@ export function LicenseAndUpdatesPage() {
   >({ state: "idle" });
 
 
-  // Dummy form values from license
+  const timing = useLicenseTiming(licenseStatus?.license);
+  // Display metadata comes from the signed licence.
   const form = {
     subscriptionType: licenseStatus?.license?.subscriptionType ?? "lifetime",
-    subscriptionMonths: monthsBetween(licenseStatus?.license?.subscriptionStartDate ?? null, licenseStatus?.license?.subscriptionExpiresAt ?? null),
     subscriptionStartDate: licenseStatus?.license?.subscriptionStartDate ?? new Date().toISOString(),
     warrantyType: licenseStatus?.license?.warrantyExpiresAt ? "limited" : "none",
-    warrantyMonths: monthsBetween(licenseStatus?.license?.warrantyStartDate ?? null, licenseStatus?.license?.warrantyExpiresAt ?? null),
     warrantyStartDate: licenseStatus?.license?.warrantyStartDate ?? new Date().toISOString(),
   };
 
@@ -224,9 +196,9 @@ export function LicenseAndUpdatesPage() {
   function openLicenseRequestWhatsapp() {
     const code = licenseStatus?.machineCode ?? "غير متاح";
     const plan = planDisplayLabel(licenseStatus?.license);
-    const sub = subscriptionDurationLabel(form.subscriptionType, form.subscriptionMonths);
-    const subLeft = form.subscriptionType === "limited" && form.subscriptionStartDate
-      ? getRemainingDays(form.subscriptionStartDate, form.subscriptionMonths) + " يوم"
+    const sub = timing.subscriptionDurationLabel;
+    const subLeft = form.subscriptionType === "limited"
+      ? formatLicenseDays(timing.subscriptionRemainingDays)
       : "—";
     const war = form.warrantyType === "none" ? "غير مفعل" : "تحت الضمان";
 
@@ -298,14 +270,14 @@ export function LicenseAndUpdatesPage() {
               </div>
 
               <div className={cn("grid grid-cols-2 gap-2", form.subscriptionType === "limited" && "sm:grid-cols-2 xl:grid-cols-4")}>
-                <LicenseCell label="مدة الاشتراك" value={subscriptionDurationLabel(form.subscriptionType, form.subscriptionMonths)} />
+                <LicenseCell label="مدة الاشتراك" value={timing.subscriptionDurationLabel} />
                 <LicenseCell label="الباقة الحالية" value={planDisplayLabel(licenseStatus?.license)} valueClass="text-brand-700 dark:text-brand-400" />
                 <LicenseCell label="تاريخ التفعيل" value={form.subscriptionStartDate ? new Date(form.subscriptionStartDate).toLocaleDateString("ar-EG") : "غير محدد"} />
                 {form.subscriptionType === "limited" && (
                   <LicenseCell label="الأيام المتبقية">
                     <span className="inline-flex items-center gap-1.5 text-sm font-mono font-bold text-brand-600 dark:text-brand-400">
                       <Clock className="w-3 h-3" />
-                      {Math.max(0, getRemainingDays(form.subscriptionStartDate, form.subscriptionMonths))} يوم
+                      {formatLicenseDays(timing.subscriptionRemainingDays)}
                     </span>
                   </LicenseCell>
                 )}
@@ -331,7 +303,7 @@ export function LicenseAndUpdatesPage() {
               </div>
 
               <div className={cn("grid grid-cols-2 gap-2", form.warrantyType === "limited" && "sm:grid-cols-2 xl:grid-cols-4")}>
-                <LicenseCell label="مدة الضمان" value={form.warrantyType === "none" ? "بدون ضمان" : `${form.warrantyMonths} شهر فقط`} />
+                <LicenseCell label="مدة الضمان" value={form.warrantyType === "none" ? "بدون ضمان" : formatLicenseDays(timing.warrantyDurationDays)} />
                 {form.warrantyType === "limited" && (
                   <LicenseCell label="تاريخ البدء" value={form.warrantyStartDate ? new Date(form.warrantyStartDate).toLocaleDateString("ar-EG") : "غير محدد"} />
                 )}
@@ -341,7 +313,7 @@ export function LicenseAndUpdatesPage() {
                     ? "text-indigo-600 dark:text-indigo-400"
                     : "text-ink-faint"}`}>
                     <Clock className="w-3 h-3" />
-                    {form.warrantyType === "limited" && form.warrantyStartDate ? Math.max(0, getRemainingDays(form.warrantyStartDate, form.warrantyMonths)) : 0} يوم
+                    {form.warrantyType === "limited" ? formatLicenseDays(timing.warrantyRemainingDays) : "0 يوم"}
                   </span>
                 </LicenseCell>
               </div>

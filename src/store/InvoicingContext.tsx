@@ -65,7 +65,7 @@ export interface InvoicingContextValue {
   shifts: CashierShift[];
   activeShift: CashierShift | null;
   openShift: (opts: { openingCash: number; note?: string; branchId?: string; branchName?: string }) => CashierShift;
-  closeShift: (shiftId: ID, closingCashActual: number, note?: string) => CashierShift;
+  closeShift: (shiftId: ID, closingCashActual: number, note?: string, paymentActuals?: CashierShift["closingPaymentMethodActuals"]) => CashierShift;
   getShiftSummary: (shiftId: ID) => CashierShift;
   addSalesInvoice: (
     inv: Omit<SalesInvoice, "id" | "createdAt" | "status" | "remaining">,
@@ -78,8 +78,6 @@ export interface InvoicingContextValue {
   recordSalesReceipt: (id: string, amount: number, paymentMethod?: PaymentMethod, notes?: string) => void;
   cancelSalesInvoice: (id: string, refundMode?: "cash" | "credit") => void;
   deleteSalesInvoice: (id: string) => boolean;
-  applyCustomerCredit: (customerId: string, invoiceId: string, amount: number) => void;
-  settleAllDues: (customerId: ID) => number;
   settleSupplierDues: (supplierId: string) => number;
   addPurchaseInvoice: (
     inv: Omit<PurchaseInvoice, "id" | "createdAt" | "status" | "remaining">

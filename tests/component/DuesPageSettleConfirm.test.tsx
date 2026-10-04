@@ -170,8 +170,8 @@ describe("settling a balance asks first — TC-DUES-SETTLE", () => {
     await user.click(buttons[0]);
 
     const dialog = screen.getByRole("dialog");
-    expect(dialog).toHaveTextContent("ورشة النصر");
-    expect(dialog).toHaveTextContent("250");
+    expect(dialog).toHaveTextContent("موردي القاهرة");
+    expect(dialog).toHaveTextContent("400");
   });
 
   it("TC-DUES-SETTLE-004: cancelling settles nothing", async () => {
@@ -209,11 +209,11 @@ describe("settling a balance asks first — TC-DUES-SETTLE", () => {
       }),
     );
 
-    expect(settleAllDues).toHaveBeenCalledTimes(1);
-    expect(settleAllDues).toHaveBeenCalledWith("cus1");
+    expect(settleAllDues).not.toHaveBeenCalled();
+    expect(settleSupplierDues).toHaveBeenCalledWith("sup1");
     // The supplier in the next row is untouched — the dialog carries its own
     // target rather than settling whatever the page last hovered.
-    expect(settleSupplierDues).not.toHaveBeenCalled();
+    expect(settleSupplierDues).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -222,8 +222,8 @@ describe("settling a balance asks first — TC-DUES-SETTLE", () => {
     renderWithProviders(<DuesPage />);
     const buttons = await openPartyTab(user);
     // Both rows render a settle button; the second belongs to the supplier.
-    expect(buttons.length).toBe(2);
-    await user.click(buttons[1]);
+    expect(buttons.length).toBe(1);
+    await user.click(buttons[0]);
 
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("موردي القاهرة");

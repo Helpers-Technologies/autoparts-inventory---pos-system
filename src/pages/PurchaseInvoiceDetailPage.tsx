@@ -12,7 +12,7 @@ import { useCatalog } from "../store/CatalogContext";
 import { useAuth } from "../store/AuthContext";
 import { useSettings } from "../store/SettingsContext";
 import { useToast } from "../components/ui/Toast";
-import { formatCurrency, formatDate, PAYMENT_METHOD_LABELS } from "../lib/format";
+import { formatCurrency, formatDate, PAYMENT_METHOD_LABELS, PAYMENT_METHOD_OPTIONS } from "../lib/format";
 import { ConfirmDialog, Dialog } from "../components/ui/Dialog";
 import { Field, Input, Select, Textarea } from "../components/ui/Input";
 import type { PaymentMethod } from "../types";
@@ -321,7 +321,7 @@ export function PurchaseInvoiceDetailPage() {
           </Field>
           <Field label="وسيلة الدفع">
             <Select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}>
-              {Object.entries(PAYMENT_METHOD_LABELS).filter(([k]) => k !== "credit").map(([k, v]) => (
+              {Object.entries(PAYMENT_METHOD_OPTIONS).filter(([k]) => k !== "credit").map(([k, v]) => (
                 <option key={k} value={k}>{v}</option>
               ))}
             </Select>
@@ -331,7 +331,7 @@ export function PurchaseInvoiceDetailPage() {
               rows={2}
               value={payNotes}
               onChange={(e) => setPayNotes(e.target.value)}
-              placeholder="مثل: تحويل بنكي رقم ..."
+              placeholder="مثل: رقم إيصال الدفع ..."
             />
           </Field>
         </div>

@@ -17,7 +17,8 @@
  * TC-COMP-POS-001, TC-COMP-POS-002
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { screen, cleanup } from "@testing-library/react";
+import { screen, cleanup, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { POSPage } from "../../src/pages/POSPage";
 import { renderWithProviders } from "../helpers/render";
 import { createPermissions } from "../../src/lib/permissions";
@@ -182,5 +183,22 @@ describe("POSPage — TC-COMP-POS", () => {
     expect(select).toBeInTheDocument();
     expect(select).toHaveValue("branch_main");
     expect(select!.querySelectorAll("option")).toHaveLength(2);
+  });
+
+  it.each(["أحمد", "CUS-0007"])("shows the customer's phone below their name when searching by %s", async query => {
+    setupMocks(cashier(), [branch("branch_main", "الفرع الرئيسي", true)]);
+    mockUseCatalog.mockReturnValue({ products: [], customers: [
+      { id: "customer-7", name: "أحمد محمود", code: "CUS-0007", phone: "01009092374" },
+      { id: "customer-8", name: "عمرو", code: "CUS-0008", phone: "01111111111" },
+    ], drivers: [], updateCustomer: vi.fn() });
+    const user = userEvent.setup();
+    renderWithProviders(<POSPage />);
+    await user.click(within(screen.getByTestId("pos-customer-select")).getByRole("button", { name: "اختر العميل..." }));
+    await user.type(screen.getByPlaceholderText("ابحث باسم العميل أو الكود أو الموبايل..."), query);
+    const option = screen.getByRole("button", { name: "أحمد محمود 01009092374" });
+    expect(within(option).getByText("01009092374")).toBeVisible();
+    expect(within(option).getByText("أحمد محمود").parentElement).toHaveClass("flex-col");
+    await user.click(option);
+    expect(within(screen.getByTestId("pos-customer-select")).getByRole("button", { name: "أحمد محمود" })).toBeVisible();
   });
 });

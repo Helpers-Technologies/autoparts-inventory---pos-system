@@ -16,7 +16,7 @@ import { useCatalog } from "../store/CatalogContext";
 import { useAuth } from "../store/AuthContext";
 import { useSettings } from "../store/SettingsContext";
 import { useToast } from "../components/ui/Toast";
-import { formatCurrency, formatDate, PAYMENT_METHOD_LABELS, resolvePaymentLabel } from "../lib/format";
+import { formatCurrency, formatDate, PAYMENT_METHOD_OPTIONS, resolvePaymentLabel } from "../lib/format";
 import { inRange } from "../lib/utils";
 import { savePdfAppRoute } from "../lib/print";
 import { usePrintPreviewMode } from "../lib/usePrintPreviewMode";
@@ -198,7 +198,7 @@ export function SalesInvoicesPage() {
             </Select>
             <Select value={payment} onChange={(e) => setPayment(e.target.value)} className="w-44">
               <option value="">كل وسائل الدفع</option>
-              {Object.entries(PAYMENT_METHOD_LABELS)
+              {Object.entries(PAYMENT_METHOD_OPTIONS)
                 .filter(([key]) => key !== "credit")
                 .map(([key, label]) => (
                   <option key={key} value={key}>{label}</option>

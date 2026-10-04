@@ -17,7 +17,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { PAYMENT_METHOD_LABELS, CASH_PAYMENT_METHODS } from "../../../src/lib/format";
+import { PAYMENT_METHOD_LABELS, PAYMENT_METHOD_OPTIONS, CASH_PAYMENT_METHODS, assertPaymentMethodAvailable, resolvePaymentLabel } from "../../../src/lib/format";
 
 const mainPath = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -37,6 +37,21 @@ function mainProcessLabels(): Record<string, string> {
 }
 
 describe("payment-method label parity — TC-PAYLABEL", () => {
+  it("removes Other and bank transfers from new choices while keeping historical labels readable", () => {
+    expect(Object.keys(PAYMENT_METHOD_OPTIONS)).toEqual(["cash", "card", "instapay", "vodafone"]);
+    expect(PAYMENT_METHOD_OPTIONS.other).toBeUndefined();
+    expect(PAYMENT_METHOD_OPTIONS.bank).toBeUndefined();
+    expect(() => assertPaymentMethodAvailable("other")).toThrow(/وسيلة الدفع غير متاحة/);
+    expect(() => assertPaymentMethodAvailable("bank")).toThrow(/وسيلة الدفع غير متاحة/);
+    for (const method of CASH_PAYMENT_METHODS) {
+      expect(() => assertPaymentMethodAvailable(method)).not.toThrow();
+    }
+    expect(() => assertPaymentMethodAvailable(undefined)).not.toThrow();
+    expect(() => assertPaymentMethodAvailable("credit")).toThrow();
+    expect(resolvePaymentLabel("other")).toBe("أخرى");
+    expect(resolvePaymentLabel("bank")).toBe("تحويل بنكي");
+    expect(resolvePaymentLabel("other", "رصيد دائن مستخدم")).toBe("رصيد");
+  });
   it("TC-PAYLABEL-001: the main process table is found and is not empty", () => {
     // Guards against this whole suite passing vacuously because the constant
     // was renamed or moved and the regex stopped matching.

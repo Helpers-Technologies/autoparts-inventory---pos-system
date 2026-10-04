@@ -18,6 +18,7 @@ function requiredCollections(pathname: string): DeferredCollection[] {
   // migrated; exact matching here prevents broadening that boundary.
   if (pathname === "/sales") return ["customers"];
   if (pathname === "/pos") return [];
+  if (pathname === "/shifts") return ["salesInvoices", "salesReturns", "cashEntries"];
   if (pathname === "/purchases") return [];
   if (pathname.startsWith("/audit-log")) return [];
   if (pathname === "/quotations") return [];

@@ -5,7 +5,7 @@ export interface ShiftsContextValue {
   shifts: CashierShift[];
   activeShift: CashierShift | null;
   openShift: (opts: { openingCash: number | string; note?: string; branchId?: string; branchName?: string }) => CashierShift;
-  closeShift: (shiftId: string, closingCashActual: number | string, note?: string) => CashierShift;
+  closeShift: (shiftId: string, closingCashActual: number | string, note?: string, paymentActuals?: CashierShift["closingPaymentMethodActuals"]) => CashierShift;
   getShiftSummary: (shiftId: string) => CashierShift;
 }
 

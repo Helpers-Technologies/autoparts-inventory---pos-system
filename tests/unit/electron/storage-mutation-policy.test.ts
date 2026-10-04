@@ -26,6 +26,30 @@ const invoice = (id = "s1") => ({
 });
 
 describe("renderer storage mutation policy", () => {
+  it("rejects duplicate customer phones for owners and employees, including equivalent formats", () => {
+    const existing = { id: "c1", name: "Amr", phone: "01009092374" };
+    const duplicate = { id: "c2", name: "Eid", phone: "+20 1009092374" };
+    for (const user of [owner, employee({ customers: { add: true } })]) {
+      expect(() => authorize({ customers: [existing, duplicate] }, user, { customers: [existing] })).toThrow("مسجل بالفعل");
+    }
+  });
+
+  it("checks customer phone conflicts across chunk boundaries", () => {
+    const first = Array.from({ length: 500 }, (_, index) => ({ id: `c${index}`, ...(index === 0 ? { phone: "01009092374" } : {}) }));
+    const entries = {
+      [P + "customers"]: '"__partflow_chunked__"',
+      [P + "customers#meta"]: '{"chunks":2,"size":500,"total":501}',
+      [P + "customers#0000"]: JSON.stringify(first),
+      [P + "customers#0001"]: JSON.stringify([{ id: "duplicate", phone: "٠١٠٠٩٠٩٢٣٧٤" }]),
+    };
+    expect(() => policy.authorizeStorageBatch(entries, { user: owner, read: () => null })).toThrow("مسجل بالفعل");
+  });
+
+  it("preserves unchanged historical duplicates while allowing their correction", () => {
+    const before = [{ id: "c1", name: "Amr", phone: "01009092374" }, { id: "c2", name: "Eid", phone: "01009092374" }];
+    expect(authorize({ customers: before }, owner, { customers: before })[P + "customers"]).toBeTruthy();
+    expect(authorize({ customers: [before[0], { ...before[1], phone: "01111111111" }] }, owner, { customers: before })[P + "customers"]).toBeTruthy();
+  });
   it("rejects unknown prefixed keys even for an authenticated owner", () => {
     expect(() => authorize({ arbitraryInjectedKey: { owned: true } }, owner)).toThrow("unknown_storage_key");
   });

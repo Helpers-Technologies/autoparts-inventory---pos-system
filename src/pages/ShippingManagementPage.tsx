@@ -45,7 +45,7 @@ import {
   formatCurrency,
   formatDate,
   formatDateTime,
-  PAYMENT_METHOD_LABELS,
+  PAYMENT_METHOD_OPTIONS,
 } from "../lib/format";
 import type {
   DeliveryOrder,
@@ -614,7 +614,7 @@ export function ShippingManagementPage() {
               }
             >
               {(
-                Object.entries(PAYMENT_METHOD_LABELS).filter(
+                Object.entries(PAYMENT_METHOD_OPTIONS).filter(
                   ([key]) => key !== "credit",
                 ) as [PaymentMethod, string][]
               ).map(([key, label]) => (

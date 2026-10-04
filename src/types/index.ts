@@ -450,7 +450,6 @@ export interface SalesCommitEffects {
   branchStocks?: BranchStock[];
   /** Fully derived delivery-order rows after the sale. */
   deliveryOrders?: DeliveryOrder[];
-  customerCredit?: { customerId: ID; amount: number };
   /** Set when the sale converts an existing quotation. */
   quotationId?: ID;
 }
@@ -599,6 +598,9 @@ export interface CashierShift {
   status: "open" | "closed";
   openingCash: number;
   closingCashActual?: number;
+  /** Actual non-cash collections confirmed at shift close. Absent on legacy shifts. */
+  closingPaymentMethodActuals?: Partial<Record<PaymentMethod, number>>;
+  paymentMethodDifferences?: Partial<Record<PaymentMethod, number>>;
   expectedCash: number;
   difference?: number;
   note?: string;
@@ -646,6 +648,11 @@ export interface SalesReturn {
   lines: ReturnLine[];
   total: number;
   refundCash: boolean;
+  /** Actual refunds through the original payment channels. */
+  refundPayments?: { paymentMethod: PaymentMethod; amount: number }[];
+  refundAmount?: number;
+  /** Payment channels returned by paginated history summaries. */
+  refundPaymentMethods?: PaymentMethod[];
   notes?: string;
   createdAt: string;
 }
@@ -735,6 +742,7 @@ export type CashEntryType =
   | "adjustment";
 
 export type PaymentMethod =
+  // "other" and "bank" are retained only for historical records; new payments reject them.
   "cash" | "bank" | "card" | "vodafone" | "instapay" | "other" | "credit";
 
 export interface PaymentLogEntry {

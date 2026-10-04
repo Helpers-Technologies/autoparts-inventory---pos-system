@@ -39,7 +39,6 @@ export type FeatureKey =
   | "twoFactorAuth"
   | "barcodeSystem"
   | "multiSalePrices"
-  | "creditPayment"
   | "creditSales"
   | "expiryTracking"
   | "partAlternatives"
@@ -94,7 +93,6 @@ export const FEATURES: FeatureDef[] = [
   { key: "twoFactorAuth", label: "المصادقة الثنائية والأكواد الاحتياطية", description: "حماية الدخول بتطبيق Authenticator وأكواد استرداد للحساب", defaultEnabled: false },
   { key: "barcodeSystem", label: "نظام الباركود والمسح السريع", description: "توليد وطباعة باركود المنتجات ودعم قارئ الباركود ومسح المخزون السريع", defaultEnabled: false },
   { key: "multiSalePrices", label: "أسعار البيع المتعددة", description: "دعم سعر جملة وسعر تجزئة لنفس المنتج والبيع بأي منهما", defaultEnabled: false },
-  { key: "creditPayment", label: "الدفع بالرصيد الدائن", description: "السماح للعميل بالدفع من رصيده الدائن ضمن وسائل الدفع", defaultEnabled: true },
   { key: "creditSales", label: "البيع الآجل", description: "السماح بإنشاء فواتير مبيعات آجلة وتحديد تاريخ الاستحقاق", defaultEnabled: false },
   { key: "expiryTracking", label: "متابعة صلاحية المنتجات", description: "تسجيل تواريخ الصلاحية والتنبيه قبل الانتهاء", defaultEnabled: false },
   { key: "partAlternatives", label: "بدائل وCross Reference قطع الغيار", description: "البحث عن وتجميع الأرقام البديلة والمتطابقة لقطع الغيار (Cross Reference)", defaultEnabled: false },
@@ -174,7 +172,6 @@ export const FEATURE_CATEGORY_BY_KEY: Record<FeatureKey, FeatureCategoryId> = {
   twoFactorAuth: "security",
   barcodeSystem: "inventory",
   multiSalePrices: "sales",
-  creditPayment: "sales",
   creditSales: "sales",
   expiryTracking: "inventory",
   partAlternatives: "inventory",
@@ -257,7 +254,6 @@ export const FEATURE_TIER: Record<FeatureKey, FeatureEntitlement> = {
   cashbox: "basic",
   dues: "basic",
   reports: "basic",
-  creditPayment: "basic",
   vehicleCatalog: "pro",
   barcodeSystem: "pro",
   multiSalePrices: "pro",

@@ -9,7 +9,8 @@ import { Input, Select } from "../components/ui/Input";
 import { Dialog } from "../components/ui/Dialog";
 import { Badge } from "../components/ui/Badge";
 import { Filter, Receipt, Search, ShoppingBag, Plus, AlertTriangle, CheckCircle2 } from "lucide-react";
-import { formatCurrency, formatDate } from "../lib/format";
+import { formatCurrency, formatDate, PAYMENT_METHOD_OPTIONS } from "../lib/format";
+import { salesReturnLabel, salesReturnMethods } from "../lib/salesRefund";
 import { hasPermission } from "../lib/permissions";
 import { inRange } from "../lib/utils";
 import { SalesReturnDialog } from "../features/returns/SalesReturnDialog";
@@ -82,8 +83,9 @@ export function ReturnsPage() {
     let list = salesReturns.filter((r) => inRange(r.date, from, to));
 
     if (partyId) list = list.filter((r) => r.customerId === partyId);
-    if (refundMode === "cash") list = list.filter((r) => r.refundCash);
-    if (refundMode === "credit") list = list.filter((r) => !r.refundCash);
+    if (refundMode === "no-refund") list = list.filter((r) => (r.refundPayments || r.refundPaymentMethods) && salesReturnMethods(r).length === 0);
+    else if (refundMode === "historical") list = list.filter((r) => !r.refundPayments && !r.refundPaymentMethods && !r.refundCash);
+    else if (refundMode) list = list.filter((r) => salesReturnMethods(r).includes(refundMode as import("../types").PaymentMethod));
     if (term) {
       list = list.filter((r) =>
         r.returnNumber.toLowerCase().includes(term) ||
@@ -208,8 +210,9 @@ export function ReturnsPage() {
             {tab === "sales" && (
               <Select value={refundMode} onChange={(e) => setRefundMode(e.target.value)} className="w-44">
                 <option value="">كل طرق الرد</option>
-                <option value="cash">رد كاش</option>
-                <option value="credit">خصم من الرصيد</option>
+                {Object.entries(PAYMENT_METHOD_OPTIONS).map(([method, label]) => <option key={method} value={method}>{label}</option>)}
+                <option value="no-refund">تخفيض مديونية بدون رد مالي</option>
+                <option value="historical">تسويات تاريخية</option>
               </Select>
             )}
             <div className="flex flex-col gap-0.5">
@@ -259,7 +262,7 @@ export function ReturnsPage() {
                       <td className="px-4 py-3 text-ink">{r.customerName}</td>
                       <td className="px-4 py-3 font-bold text-ink">{formatCurrency(r.total, settings.currency)}</td>
                       <td className="px-4 py-3 text-ink-muted">
-                        {r.refundCash ? "رد كاش" : "خصم من الرصيد"}
+                        {salesReturnLabel(r)}
                       </td>
                     </tr>
                   ))

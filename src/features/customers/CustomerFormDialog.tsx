@@ -89,11 +89,17 @@ export function CustomerFormDialog({
           },
         ]
       : undefined;
-    const created = addCustomer({
-      ...form,
-      address: address.addressLine.trim() || form.address,
-      addresses: structured,
-    });
+    let created: Customer;
+    try {
+      created = addCustomer({
+        ...form,
+        address: address.addressLine.trim() || form.address,
+        addresses: structured,
+      });
+    } catch (error) {
+      toast.error("تعذر حفظ العميل", error instanceof Error ? error.message : "راجع بيانات العميل وأعد المحاولة");
+      return;
+    }
     toast.success("تم إضافة العميل");
     onCreated?.(created);
     onClose();
@@ -128,6 +134,7 @@ export function CustomerFormDialog({
         </Field>
         <Field label="اسم العميل" required>
           <Input
+            aria-label="اسم العميل"
             value={form.name}
             onChange={(e) => set("name", e.target.value)}
           />
@@ -135,7 +142,8 @@ export function CustomerFormDialog({
         <Field label="الهاتف" hint="11 رقمًا ويبدأ بـ 01">
           <Input
             type="tel"
-            maxLength={11}
+            aria-label="موبايل العميل"
+            maxLength={20}
             value={form.phone ?? ""}
             onChange={(e) => set("phone", normalizePhoneInput(e.target.value))}
             placeholder="01xxxxxxxxx (11 رقم)"

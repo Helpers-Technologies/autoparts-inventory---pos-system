@@ -47,8 +47,8 @@ describe("FEATURE_MAP", () => {
     expect(FEATURE_MAP.stocktakes.defaultEnabled).toBe(false);
   });
 
-  it("keeps creditPayment ON by default (pre-existing capability, gateable per package)", () => {
-    expect(FEATURE_MAP.creditPayment.defaultEnabled).toBe(true);
+  it("does not expose customer balance as a payment feature", () => {
+    expect(Object.keys(FEATURE_MAP)).not.toContain("creditPayment");
   });
 
   it("assigns every feature to one clear category", () => {
@@ -65,9 +65,9 @@ describe("FEATURE_MAP", () => {
 
 describe("package entitlement contract", () => {
   it("keeps Basic, Pro, and Full cumulative with every feature assigned exactly once", () => {
-    expect(PACKAGE_FEATURES.basic).toHaveLength(16);
-    expect(PACKAGE_FEATURES.pro).toHaveLength(32);
-    expect(PACKAGE_FEATURES.full).toHaveLength(42);
+    expect(PACKAGE_FEATURES.basic).toHaveLength(15);
+    expect(PACKAGE_FEATURES.pro).toHaveLength(31);
+    expect(PACKAGE_FEATURES.full).toHaveLength(41);
     expect(PACKAGE_FEATURES.pro).toEqual(expect.arrayContaining([...PACKAGE_FEATURES.basic]));
     expect(PACKAGE_FEATURES.full).toEqual(expect.arrayContaining([...PACKAGE_FEATURES.pro]));
     expect(new Set([...PACKAGE_FEATURES.full, ...STANDALONE_FEATURES]).size).toBe(FEATURES.length);

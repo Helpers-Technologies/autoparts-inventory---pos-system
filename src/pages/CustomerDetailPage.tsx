@@ -1,3 +1,4 @@
+import { CustomerCreditorInfo } from "../components/ui/CustomerCreditorInfo";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
@@ -265,6 +266,7 @@ export function CustomerDetailPage() {
         }
       />
 
+      <CustomerCreditorInfo />
       {customer.archived ? (
         <div className="flex items-center justify-between gap-3 rounded-lg border border-line bg-surface-muted px-4 py-3 text-sm">
           <span className="text-ink-muted">هذا العميل مؤرشف حاليًا ولا يظهر في القائمة الرئيسية.</span>
@@ -282,7 +284,7 @@ export function CustomerDetailPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
         <StatCard
           icon={<Wallet className="w-5 h-5" />}
-          label="الرصيد الحالي"
+          label="المديونية / المستحق للرد"
           value={balance > 0 ? formatCurrency(balance, settings.currency) : balance < 0 ? formatCurrency(-balance, settings.currency) : "لا يوجد مستحق"}
           detail={
             customer.creditLimit

@@ -53,7 +53,7 @@ const DESTRUCTIVE = new Set([
   "deleteCommissionTier",
   "applyStocktake",
   "restoreDeletedInvoice",
-  "settleAllDues",
+  "settleSupplierDues",
   "settleSupplierDues",
   "resetDemo",
 ]);
@@ -201,7 +201,7 @@ describe("destructive actions are reachable only through a confirmation — TC-G
       "deletePurchaseInvoice",
       "applyStocktake",
       "restoreDeletedInvoice",
-      "settleAllDues",
+      "settleSupplierDues",
       "deleteProduct",
     ]) {
       expect(guarded.has(action), `${action}() has no guarded call site`).toBe(true);

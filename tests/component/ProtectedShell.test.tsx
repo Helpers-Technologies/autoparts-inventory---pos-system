@@ -14,7 +14,7 @@
  * TC-COMP-PSHELL-001 through TC-COMP-PSHELL-007
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { ProtectedShell } from "../../src/components/layout/ProtectedShell";
 import { ToastProvider } from "../../src/components/ui/Toast";
@@ -30,6 +30,8 @@ vi.mock("../../src/components/layout/AppLayout", () => ({
 }));
 
 const mockUseAuth = vi.fn();
+const mockHydrateCollections = vi.fn();
+const mockAreCollectionsLoaded = vi.fn();
 
 vi.mock("../../src/store/AuthContext", () => ({
   useAuth: () => mockUseAuth(),
@@ -38,8 +40,8 @@ vi.mock("../../src/store/AuthContext", () => ({
 vi.mock("../../src/store/HydrationContext", () => ({
   useCollectionHydration: () => ({
     collectionState: {},
-    hydrateCollections: vi.fn(async () => true),
-    areCollectionsLoaded: () => true,
+    hydrateCollections: mockHydrateCollections,
+    areCollectionsLoaded: mockAreCollectionsLoaded,
   }),
 }));
 
@@ -124,11 +126,21 @@ function renderProtected(
 describe("ProtectedShell — TC-COMP-PSHELL", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mockHydrateCollections.mockResolvedValue(true);
+    mockAreCollectionsLoaded.mockReturnValue(true);
     mockUseFeatures.mockReturnValue({ isEnabled: () => true, isAllowed: () => true });
   });
 
   afterEach(() => {
     cleanup();
+  });
+
+  it("loads shift activity before showing the shift list", async () => {
+    mockUseAuth.mockReturnValue(authenticatedAs(OWNER));
+    mockAreCollectionsLoaded.mockReturnValue(false);
+    render(<MemoryRouter initialEntries={["/shifts"]}><ToastProvider><ProtectedShell permission="pos"><div>Shift list</div></ProtectedShell></ToastProvider></MemoryRouter>);
+    await waitFor(() => expect(mockHydrateCollections).toHaveBeenCalledWith(["salesInvoices", "salesReturns", "cashEntries"]));
+    expect(screen.queryByText("Shift list")).not.toBeInTheDocument();
   });
 
   it("TC-COMP-PSHELL-001 — unauthenticated user is redirected to /login", () => {

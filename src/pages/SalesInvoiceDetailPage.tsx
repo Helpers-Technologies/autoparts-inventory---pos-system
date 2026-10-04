@@ -13,11 +13,12 @@ import { useAuth } from "../store/AuthContext";
 import { useSettings } from "../store/SettingsContext";
 import { useReporting } from "../store/ReportingContext";
 import { useToast } from "../components/ui/Toast";
-import { formatCurrency, formatDate, PAYMENT_METHOD_LABELS, resolvePaymentLabel } from "../lib/format";
+import { formatCurrency, formatDate, PAYMENT_METHOD_OPTIONS, resolvePaymentLabel } from "../lib/format";
 import { ConfirmDialog, Dialog } from "../components/ui/Dialog";
 import { Field, Input, Select, Textarea } from "../components/ui/Input";
 import type { PaymentMethod } from "../types";
 import { SalesReturnDialog } from "../features/returns/SalesReturnDialog";
+import { salesReturnLabel } from "../lib/salesRefund";
 import { savePdfAppRoute } from "../lib/print";
 import { usePrintPreviewMode } from "../lib/usePrintPreviewMode";
 import { hasPermission } from "../lib/permissions";
@@ -39,7 +40,6 @@ export function SalesInvoiceDetailPage() {
   const whatsappEnabled = isEnabled("whatsappIntegration");
   const multiSalePricesEnabled = isEnabled("multiSalePrices");
   const returnsEnabled = isEnabled("returns");
-  const creditPaymentEnabled = isEnabled("creditPayment");
   const inv = salesInvoices.find((s) => s.id === id);
   const canEditSales = hasPermission(currentUser, "salesInvoices", "edit");
   const canReceiveSales = hasPermission(currentUser, "salesInvoices", "receive");
@@ -207,7 +207,7 @@ export function SalesInvoiceDetailPage() {
               <AmountRow label="دفعة 1 — عند الإنشاء" value={`+ ${formatCurrency(inv.amountReceived, settings.currency)}`} valueClass="text-emerald-700 dark:text-emerald-400" />
             ) : null}
             {(inv.overpayment ?? 0) > 0 && (
-              <AmountRow label="رصيد للعميل من هذه الفاتورة" value={`له ${formatCurrency(inv.overpayment!, settings.currency)}`} valueClass="text-blue-700 dark:text-blue-400" />
+              <AmountRow label="مبلغ دائن مستحق للرد من هذه الفاتورة" value={`له ${formatCurrency(inv.overpayment!, settings.currency)}`} valueClass="text-blue-700 dark:text-blue-400" />
             )}
             <AmountRow
               label="إجمالي المسدّد"
@@ -240,7 +240,7 @@ export function SalesInvoiceDetailPage() {
             <InfoRow label="طريقة الدفع" value={paymentDisplay} />
           </div>
           <div className={`bg-surface border rounded-xl p-4 ${totalCustomerBalance > 0 ? "border-rose-200 dark:border-rose-500/30" : totalCustomerBalance < 0 ? "border-blue-200 dark:border-blue-500/30" : "border-line"}`}>
-            <div className="text-xs font-semibold text-ink-muted mb-1">إجمالي رصيد {inv.customerName}</div>
+            <div className="text-xs font-semibold text-ink-muted mb-1">صافي مديونية / مستحقات {inv.customerName}</div>
             <div className={`text-base font-bold ${totalCustomerBalance > 0 ? "text-rose-700 dark:text-rose-400" : totalCustomerBalance < 0 ? "text-blue-700 dark:text-blue-400" : "text-emerald-700 dark:text-emerald-400"}`}>
               {totalCustomerBalance > 0
                 ? `مديون: ${formatCurrency(totalCustomerBalance, settings.currency)}`
@@ -256,7 +256,7 @@ export function SalesInvoiceDetailPage() {
         <div className="bg-blue-50 dark:bg-blue-500/10 border border-blue-200 dark:border-blue-500/30 rounded-lg p-3 text-sm text-blue-900 dark:text-blue-300">
           <span className="font-semibold">رصيد دائن: </span>
           للعميل <strong>{inv.customerName}</strong> رصيد دائن من هذه الفاتورة بقيمة{" "}
-          <strong>{formatCurrency(inv.overpayment!, settings.currency)}</strong> — يمكن استخدامه في فواتير قادمة أو استرداده كاش.
+          <strong>{formatCurrency(inv.overpayment!, settings.currency)}</strong> — مبلغ مستحق للرد إلى العميل، ولا يستخدم للدفع في فواتير جديدة.
         </div>
       )}
 
@@ -362,7 +362,7 @@ export function SalesInvoiceDetailPage() {
                     </TD>
                     <TD>
                       <Badge tone={r.refundCash ? "emerald" : "indigo"}>
-                        {r.refundCash ? "رد كاش" : "خصم من الرصيد"}
+                        {salesReturnLabel(r)}
                       </Badge>
                     </TD>
                   </TR>
@@ -411,7 +411,7 @@ export function SalesInvoiceDetailPage() {
         open={payOpen}
         onClose={() => setPayOpen(false)}
         title="تسجيل دفعة"
-        subtitle={`المتبقي على العميل: ${formatCurrency(inv.remaining, settings.currency)} — الدفع الزائد يُسجَّل رصيداً للعميل`}
+        subtitle={`المتبقي على العميل: ${formatCurrency(inv.remaining, settings.currency)} — الدفع الزائد يُسجَّل مبلغاً دائناً مستحقاً للرد`}
         footer={
           <>
             <Button variant="outline" onClick={() => setPayOpen(false)}>إلغاء</Button>
@@ -448,18 +448,18 @@ export function SalesInvoiceDetailPage() {
           </Field>
           <Field label="وسيلة الدفع">
             <Select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}>
-              {Object.entries(PAYMENT_METHOD_LABELS).filter(([k]) => k !== "credit").map(([k, v]) => (
+              {Object.entries(PAYMENT_METHOD_OPTIONS).filter(([k]) => k !== "credit").map(([k, v]) => (
                 <option key={k} value={k}>{v}</option>
               ))}
             </Select>
           </Field>
           <Field label="ملاحظات (اختياري)">
-            <Textarea rows={2} value={payNotes} onChange={(e) => setPayNotes(e.target.value)} placeholder="مثل: تحويل بنكي رقم ..." />
+            <Textarea rows={2} value={payNotes} onChange={(e) => setPayNotes(e.target.value)} placeholder="مثل: رقم إيصال الدفع ..." />
           </Field>
         </div>
       </Dialog>
 
-      {totalCollected > 0 && creditPaymentEnabled ? (
+      {totalCollected > 0 ? (
         <Dialog
           open={cancelOpen}
           onClose={() => setCancelOpen(false)}
@@ -476,20 +476,24 @@ export function SalesInvoiceDetailPage() {
                 onClick={() => {
                   cancelSalesInvoice(inv.id, "credit");
                   setCancelOpen(false);
-                  toast.success("تم إلغاء الفاتورة", "تم تحويل المبلغ رصيداً دائناً للعميل");
+                  toast.success("تم إلغاء الفاتورة", "تم تسجيل المبلغ الدائن كمستحق للرد إلى العميل");
                 }}
               >
-                تحويل رصيد دائن
+                تسجيل مبلغ دائن مستحق للرد
               </Button>
               <Button
                 variant="danger"
                 onClick={() => {
-                  cancelSalesInvoice(inv.id, "cash");
-                  setCancelOpen(false);
-                  toast.success("تم إلغاء الفاتورة", "تمت إعادة الكميات للمخزون وردّ الكاش");
+                  try {
+                    cancelSalesInvoice(inv.id, "cash");
+                    setCancelOpen(false);
+                    toast.success("تم إلغاء الفاتورة", "تمت إعادة الكميات للمخزون ورد المبلغ بوسيلة التحصيل الأصلية");
+                  } catch (error) {
+                    toast.error("تعذر إلغاء الفاتورة", error instanceof Error ? error.message : "تعذر تحديد وسيلة التحصيل الأصلية");
+                  }
                 }}
               >
-                ردّ كاش
+                رد المبلغ بوسيلته الأصلية
               </Button>
             </>
           }
@@ -499,29 +503,15 @@ export function SalesInvoiceDetailPage() {
           </div>
           <div className="space-y-2">
             <div className="p-3 rounded-lg border border-line text-sm">
-              <div className="font-medium text-ink">ردّ كاش</div>
-              <div className="text-ink-muted text-xs mt-0.5">يُخصم المبلغ من الخزنة فوراً ويُسجَّل قيد ردّ كاش</div>
+              <div className="font-medium text-ink">رد المبلغ بوسيلته الأصلية</div>
+              <div className="text-ink-muted text-xs mt-0.5">يُسجل الرد على نفس وسائل التحصيل الأصلية؛ درج الكاش يتأثر فقط بالجزء المدفوع كاش.</div>
             </div>
             <div className="p-3 rounded-lg border border-line text-sm">
-              <div className="font-medium text-ink">تحويل رصيد دائن</div>
-              <div className="text-ink-muted text-xs mt-0.5">يبقى المبلغ بالخزنة كرصيد للعميل يُستخدم في الفواتير القادمة</div>
+              <div className="font-medium text-ink">مبلغ دائن مستحق للرد</div>
+              <div className="text-ink-muted text-xs mt-0.5">المبلغ الدائن هو فلوس للعميل عند المحل، نتيجة دفع زيادة أو إلغاء بيع مدفوع. يظل مستحقًا للرد، ولا يستخدم كوسيلة دفع لفواتير جديدة.</div>
             </div>
           </div>
         </Dialog>
-      ) : totalCollected > 0 ? (
-        <ConfirmDialog
-          open={cancelOpen}
-          onClose={() => setCancelOpen(false)}
-          onConfirm={() => {
-            cancelSalesInvoice(inv.id, "cash");
-            setCancelOpen(false);
-            toast.success("تم إلغاء الفاتورة", "تمت إعادة الكميات للمخزون وردّ الكاش");
-          }}
-          title="إلغاء الفاتورة"
-          message={`المُحصَّل: ${formatCurrency(totalCollected, settings.currency)} — سيتم ردّه كاش من الخزنة وإعادة الكميات للمخزون (ميزة "الدفع بالرصيد الدائن" غير مفعّلة).`}
-          variant="danger"
-          confirmText="ردّ كاش وإلغاء"
-        />
       ) : (
         <ConfirmDialog
           open={cancelOpen}

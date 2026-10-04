@@ -23,6 +23,9 @@ import { useApp } from "../store/AppContext";
 import { useAuditLog } from "../store/AuditLogContext";
 import { useToast } from "../components/ui/Toast";
 import { lsGet } from "../lib/storage";
+import { CLOUD_ARCHIVE_ERRORS, cloudArchiveErrorMessage } from "../lib/cloudArchive";
+import { useLicenseTiming } from "../lib/useLicenseTiming";
+import { formatLicenseDays } from "../lib/licenseTiming";
 import { FEATURES, FEATURE_CATEGORIES, FEATURE_CATEGORY_BY_KEY, defaultFeatureState, isAllowedByLicense, type FeatureDef, type FeatureKey } from "../lib/features";
 import { Save, Eye, FileSpreadsheet, Image as ImageIcon, Trash2, FolderOpen, Boxes, Lock, Copy, KeyRound, MessageCircle, PackagePlus, ListChecks, ChevronDown, ChevronUp } from "lucide-react";
 import { PaidFeatureNotice } from "../components/PaidFeatureNotice";
@@ -87,17 +90,6 @@ const PLAN_LABELS: Record<string, string> = {
   custom: "باقة مخصّصة",
 };
 
-function subscriptionDurationLabel(type: string, months: number): string {
-  if (type === "lifetime") return "مدى الحياة";
-  const m = Number(months) || 0;
-  if (m <= 0) return "غير محددة";
-  if (m % 12 === 0) {
-    const y = m / 12;
-    return y === 1 ? "سنة كاملة" : y === 2 ? "سنتان" : `${y} سنوات`;
-  }
-  return `${m} شهر`;
-}
-
 function LicenseCell({
   label,
   value,
@@ -144,6 +136,7 @@ function formatDeviceMoment(value: string | null): string {
 
 export function SettingsPage() {
   const { settings, updateSettings, importBackup, licenseStatus, activateLicense, currentUser } = useApp();
+  const licenseTiming = useLicenseTiming(licenseStatus?.license);
   const toast = useToast();
   const { auditLogs, clearAuditLogs } = useAuditLog();
   const [form, setForm] = useState(settings);
@@ -208,21 +201,7 @@ export function SettingsPage() {
 
   useEffect(() => setForm(settings), [settings]);
 
-  const CLOUD_ARCHIVE_ERRORS: Record<string, string> = {
-    not_authorized: "النسخ الاحتياطي السحابي متاح للمالك فقط",
-    cloud_backup_not_licensed: "ميزة النسخة السحابية غير مفعلة على الترخيص الحالي",
-    passphrase_too_short: "كلمة سر النسخة يجب ألا تقل عن 12 حرفًا",
-    invalid_password: "كلمة مرور حسابك غير صحيحة",
-    passphrase_not_set: "اضبط كلمة سر النسخة السحابية أولًا",
-    passphrase_required: "اكتب كلمة سر النسخة السحابية",
-    wrong_passphrase: "كلمة سر النسخة غير صحيحة",
-    archive_not_found: "لا توجد نسخة سحابية محفوظة بعد",
-    archive_too_large: "حجم بيانات المتجر تجاوز الحد المسموح للنسخة السحابية",
-    license_inactive: "ترخيص البرنامج غير نشط",
-    not_configured: "خدمة السحابة غير مهيأة في هذا الإصدار",
-    online_service_unavailable: "تعذر الاتصال بالخدمة؛ تحقق من الإنترنت",
-    timeout: "انتهت مهلة الاتصال بالخدمة",
-  };
+
 
   async function saveCloudPassphrase() {
     if (cloudPassphrase.length < 12) {
@@ -255,30 +234,40 @@ export function SettingsPage() {
     if (!api) return;
     setCloudArchiveBusy(true);
     setCloudRestoreError("");
-    const result = await api(cloudRestorePassphrase);
-    setCloudArchiveBusy(false);
-    if (result.ok) {
-      setCloudRestorePreview(result);
-      return;
-    }
     setCloudRestorePreview(null);
-    setCloudRestoreError(CLOUD_ARCHIVE_ERRORS[result.error] || "تعذر قراءة النسخة السحابية");
+    try {
+      const result = await api(cloudRestorePassphrase);
+      if (result.ok) setCloudRestorePreview(result);
+      else setCloudRestoreError(cloudArchiveErrorMessage(result.error, "تعذر قراءة النسخة السحابية"));
+    } catch {
+      setCloudRestoreError("تعذر الاتصال بالبرنامج لفحص النسخة؛ أعد المحاولة");
+    } finally {
+      setCloudArchiveBusy(false);
+    }
   }
 
   async function confirmCloudRestore() {
     const api = window.desktopAPI?.license?.restoreCloudArchive;
     if (!api) return;
     setCloudArchiveBusy(true);
-    const result = await api(cloudRestorePassphrase);
-    setCloudArchiveBusy(false);
-    if (!result.ok) {
-      setCloudRestoreError(CLOUD_ARCHIVE_ERRORS[result.error] || "تعذر استعادة النسخة السحابية");
-      return;
+    setCloudRestoreError("");
+    let reloadPending = false;
+    try {
+      const result = await api(cloudRestorePassphrase);
+      if (!result.ok) {
+        setCloudRestorePreview(null);
+        setCloudRestoreError(cloudArchiveErrorMessage(result.error, "تعذر استعادة النسخة السحابية"));
+        return;
+      }
+      toast.success("تمت الاستعادة", "سيتم إعادة تشغيل الواجهة؛ سجل الدخول لعرض البيانات المستعادة");
+      reloadPending = true;
+      setTimeout(() => window.location.reload(), 1200);
+    } catch {
+      setCloudRestorePreview(null);
+      setCloudRestoreError("تعذر تأكيد نتيجة الاستعادة؛ أعد فتح البرنامج للتحقق من البيانات قبل المحاولة مجددًا");
+    } finally {
+      if (!reloadPending) setCloudArchiveBusy(false);
     }
-    // The renderer's in-memory stores still hold the pre-restore data, so
-    // anything short of a reload would show a mix of old and new records.
-    toast.success("تمت الاستعادة", "سيتم إعادة تشغيل الواجهة الآن");
-    setTimeout(() => window.location.reload(), 1200);
   }
 
   async function loadReferralInfo() {
@@ -326,16 +315,16 @@ export function SettingsPage() {
 
   function buildLicenseRequest() {
     const code = licenseStatus?.machineCode ?? "غير متاح";
-    const sub = subscriptionDurationLabel(form.subscriptionType, form.subscriptionMonths);
+    const sub = licenseTiming.subscriptionDurationLabel;
     const plan = planDisplayLabel(licenseStatus?.license);
     const subLeft =
-      form.subscriptionType === "limited"
-        ? Math.max(0, getRemainingDays(form.subscriptionStartDate, form.subscriptionMonths)) + " يوم"
+      licenseStatus?.license?.subscriptionType === "limited"
+        ? formatLicenseDays(licenseTiming.subscriptionRemainingDays)
         : "—";
     const war =
-      form.warrantyType === "none"
+      !licenseStatus?.license?.warrantyExpiresAt
         ? "بدون ضمان"
-        : Math.max(0, getRemainingDays(form.warrantyStartDate, form.warrantyMonths)) + " يوم";
+        : formatLicenseDays(licenseTiming.warrantyRemainingDays);
     return [
       "طلب تجديد / ترقية ترخيص — PartFlow — By Dar Tech",
       "العميل: " + (form.companyNameAr || form.companyName || "—"),
@@ -453,15 +442,6 @@ export function SettingsPage() {
   const mfaFeatureAllowed = isAllowedByLicense("twoFactorAuth", license);
   const toggleFeature = (key: FeatureKey, value: boolean) =>
     setForm({ ...form, features: { ...(form.features ?? {}), [key]: value } });
-
-  function getRemainingDays(startDate: string, months: number) {
-    if (!startDate || months <= 0) return 0;
-    const start = new Date(startDate);
-    const end = new Date(start);
-    end.setMonth(end.getMonth() + months);
-    const diff = end.getTime() - new Date().getTime();
-    return Math.ceil(diff / (1000 * 60 * 60 * 24));
-  }
 
   function renderFeatureCard(feature: FeatureDef) {
     const allowed = isAllowedByLicense(feature.key, license);
@@ -1409,7 +1389,9 @@ export function SettingsPage() {
             <Input
               type="password"
               value={cloudRestorePassphrase}
-              onChange={(e) => { setCloudRestorePassphrase(e.target.value); setCloudRestorePreview(null); }}
+              aria-label="كلمة سر النسخة السحابية"
+              disabled={cloudArchiveBusy}
+              onChange={(e) => { setCloudRestorePassphrase(e.target.value); setCloudRestorePreview(null); setCloudRestoreError(""); }}
               autoComplete="off"
             />
           </Field>

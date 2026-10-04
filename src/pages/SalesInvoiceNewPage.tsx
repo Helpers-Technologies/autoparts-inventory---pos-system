@@ -19,7 +19,7 @@ import type {
   SalesPaymentType,
   SalesPriceType,
 } from "../types";
-import { formatCurrency, PAYMENT_METHOD_LABELS } from "../lib/format";
+import { formatCurrency, PAYMENT_METHOD_OPTIONS } from "../lib/format";
 import { Badge } from "../components/ui/Badge";
 import { ConfirmDialog } from "../components/ui/Dialog";
 import { BarcodeScanInput } from "../features/products/BarcodeScanInput";
@@ -27,7 +27,7 @@ import { CustomerFormDialog } from "../features/customers/CustomerFormDialog";
 import { useAuth } from "../store/AuthContext";
 import { useAutoPartsPro, vehicleDisplayName } from "../store/AutoPartsProContext";
 import { useVehicleCatalog } from "../store/VehicleCatalogContext";
-import { computeCreditPaymentView } from "../store/_pure";
+import { computeSalesPaymentView } from "../store/_pure";
 import { useFeatures } from "../lib/useFeatures";
 import { hasPermission } from "../lib/permissions";
 import { parseNumericInput } from "../lib/numberInput";
@@ -63,7 +63,6 @@ interface DraftState {
   driverId: string;
   paymentType: SalesPaymentType;
   paymentMethod: PaymentMethod;
-  paymentMethodLabel: string;
   priceType?: SalesPriceType;
   paymentDueDate: string;
   discount: number;
@@ -171,7 +170,6 @@ export function SalesInvoiceNewPage() {
   const { customerBalance } = useReporting();
   const { isEnabled } = useFeatures();
   const multiSalePricesEnabled = isEnabled("multiSalePrices");
-  const creditPaymentEnabled = isEnabled("creditPayment");
   const creditSalesEnabled = isEnabled("creditSales");
   const shippingManagementEnabled = isEnabled("shippingManagement");
   const vehicleCatalogEnabled = isEnabled("vehicleCatalog");
@@ -181,6 +179,7 @@ export function SalesInvoiceNewPage() {
   const [draftRestored, setDraftRestored] = useState(() => !!loadDraft());
   const [invoiceNumber, setInvoiceNumber] = useState(
     () =>
+      window.desktopAPI?.sales?.create ? "تلقائي" :
       loadDraft()?.invoiceNumber ??
       nextInvoiceNumber(salesInvoices.map((s) => s.invoiceNumber)),
   );
@@ -196,12 +195,11 @@ export function SalesInvoiceNewPage() {
     () => loadDraft()?.paymentType ?? "cash",
   );
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
-    () => loadDraft()?.paymentMethod ?? "cash",
+    () => {
+      const method = loadDraft()?.paymentMethod;
+      return method && PAYMENT_METHOD_OPTIONS[method] ? method : "cash";
+    },
   );
-  const [paymentMethodLabel, setPaymentMethodLabel] = useState(
-    () => loadDraft()?.paymentMethodLabel ?? "",
-  );
-  const [useCredit, setUseCredit] = useState(false);
   const [invoicePriceType, setInvoicePriceType] = useState<SalesPriceType>(
     () => loadDraft()?.priceType ?? DEFAULT_PRICE_TYPE,
   );
@@ -258,7 +256,6 @@ export function SalesInvoiceNewPage() {
         driverId,
         paymentType,
         paymentMethod,
-        paymentMethodLabel,
         priceType: invoicePriceType,
         paymentDueDate,
         discount,
@@ -277,7 +274,6 @@ export function SalesInvoiceNewPage() {
     driverId,
     paymentType,
     paymentMethod,
-    paymentMethodLabel,
     invoicePriceType,
     paymentDueDate,
     discount,
@@ -292,15 +288,14 @@ export function SalesInvoiceNewPage() {
     clearDraft();
     setDraftRestored(false);
     setInvoiceNumber(
-      nextInvoiceNumber(salesInvoices.map((s) => s.invoiceNumber)),
+      window.desktopAPI?.sales?.create ? "تلقائي" : nextInvoiceNumber(salesInvoices.map((s) => s.invoiceNumber)),
     );
     setDate(todayISO());
     setCustomerId("");
     setDriverId("");
     setPaymentType("cash");
     setPaymentMethod("cash");
-    setPaymentMethodLabel("");
-    setUseCredit(false);
+
     setInvoicePriceType(DEFAULT_PRICE_TYPE);
     setPaymentDueDate("");
     setDiscount(0);
@@ -322,16 +317,10 @@ export function SalesInvoiceNewPage() {
   );
   const invoiceNet =
     Math.max(0, gross - (discount || 0)) + (delivery.shippingFee || 0);
-  // Net available credit = overpayment surplus after netting out any open balances on other invoices
-  const creditAvailable = customerId
-    ? Math.max(0, -customerBalance(customerId))
-    : 0;
-  const { creditApplied, totalEffective, remainingDue, customerChange } =
-    computeCreditPaymentView({
+  const { totalEffective, remainingDue, customerChange } =
+    computeSalesPaymentView({
       invoiceNet,
       amountReceived,
-      creditAvailable,
-      useCredit,
     });
 
   useEffect(() => {
@@ -343,14 +332,11 @@ export function SalesInvoiceNewPage() {
       setAmountReceived(0);
       return;
     }
-    const cr = useCredit ? Math.min(creditAvailable, invoiceNet) : 0;
-    setAmountReceived(Math.max(0, invoiceNet - cr));
+    setAmountReceived(invoiceNet);
   }, [
     paymentType,
     invoiceNet,
-    useCredit,
     customerId,
-    creditAvailable,
     delivery.collectOnDelivery,
   ]);
 
@@ -409,7 +395,7 @@ export function SalesInvoiceNewPage() {
   }, [creditSalesEnabled, paymentType]);
 
   useEffect(() => {
-    setUseCredit(false);
+
   }, [customerId]);
 
   const stockWarnings = useMemo(() => {
@@ -602,7 +588,7 @@ export function SalesInvoiceNewPage() {
       totalEffective <= 0 &&
       invoiceNet > 0
     ) {
-      toast.error("أدخل المبلغ المدفوع أو استخدم الرصيد الدائن");
+      toast.error("أدخل المبلغ المدفوع فعلياً");
       return;
     }
     // Cash with partial payment → auto-convert to account and require due date
@@ -776,10 +762,6 @@ export function SalesInvoiceNewPage() {
         overpayment: cashOverpayment > 0 ? cashOverpayment : undefined,
         paymentType: effectivePaymentType,
         paymentMethod,
-        paymentMethodLabel:
-          paymentMethod === "other" && paymentMethodLabel.trim()
-            ? paymentMethodLabel.trim()
-            : undefined,
         priceType: aggregateSalesPriceType(invLines),
         paymentDueDate: effectiveDueDate,
         customerVehicleId: selectedVehicle?.id,
@@ -795,8 +777,6 @@ export function SalesInvoiceNewPage() {
               ...deliveryOrders.filter((item) => item.id !== deliveryOrder.id),
             ]
           : undefined,
-        customerCredit:
-          creditApplied > 0 ? { customerId, amount: creditApplied } : undefined,
       });
     } catch (error) {
       toast.error(
@@ -1209,7 +1189,7 @@ export function SalesInvoiceNewPage() {
             <Field label="وسيلة الدفع">
               <div className="flex flex-wrap gap-1.5">
                 {(
-                  Object.entries(PAYMENT_METHOD_LABELS).filter(
+                  Object.entries(PAYMENT_METHOD_OPTIONS).filter(
                     ([k]) => k !== "credit",
                   ) as [PaymentMethod, string][]
                 ).map(([key, label]) => (
@@ -1226,31 +1206,7 @@ export function SalesInvoiceNewPage() {
                     {label}
                   </button>
                 ))}
-                {/* الرصيد الدائن كوسيلة دفع مباشرة (يظهر فقط لو الميزة مفعّلة والعميل له رصيد) */}
-                {creditPaymentEnabled && creditAvailable > 0 ? (
-                  <button
-                    type="button"
-                    onClick={() => setUseCredit((v) => !v)}
-                    title={`رصيد دائن متاح: ${formatCurrency(creditAvailable, settings.currency)}`}
-                    className={`px-3 h-8 rounded-lg border text-xs font-medium transition-colors ${
-                      useCredit
-                        ? "border-emerald-600 bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400"
-                        : "border-emerald-300 bg-surface text-emerald-600 hover:border-emerald-400 dark:border-emerald-500/40"
-                    }`}
-                  >
-                    رصيد دائن (
-                    {formatCurrency(creditAvailable, settings.currency)})
-                  </button>
-                ) : null}
               </div>
-              {paymentMethod === "other" ? (
-                <Input
-                  className="mt-2"
-                  value={paymentMethodLabel}
-                  onChange={(e) => setPaymentMethodLabel(e.target.value)}
-                  placeholder="اكتب وسيلة الدفع..."
-                />
-              ) : null}
             </Field>
             {paymentType === "account" ? (
               <Field label="تاريخ الاستحقاق" required>
@@ -1261,18 +1217,6 @@ export function SalesInvoiceNewPage() {
                   required
                 />
               </Field>
-            ) : null}
-            {creditPaymentEnabled && creditAvailable > 0 && useCredit ? (
-              <div className="rounded-lg border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 px-3 py-2 text-sm">
-                <span className="font-medium text-emerald-700 dark:text-emerald-400">
-                  سيُخصم {formatCurrency(creditApplied, settings.currency)} من
-                  رصيد العميل الدائن
-                </span>
-                <span className="block text-xs text-emerald-600 mt-0.5">
-                  المتاح: {formatCurrency(creditAvailable, settings.currency)} —
-                  اضغط زر «رصيد دائن» بالأعلى للإلغاء
-                </span>
-              </div>
             ) : null}
             <Field label="المبلغ المدفوع" required>
               <div className="flex gap-2">
@@ -1377,13 +1321,6 @@ export function SalesInvoiceNewPage() {
                 value={formatCurrency(invoiceNet, settings.currency)}
                 bold
               />
-              {creditApplied > 0 && (
-                <SummaryRow
-                  label="رصيد دائن مستخدم"
-                  value={`- ${formatCurrency(creditApplied, settings.currency)}`}
-                  valueClass="text-emerald-700 dark:text-emerald-400"
-                />
-              )}
               <SummaryRow
                 label="إجمالي المسدّد"
                 value={formatCurrency(totalEffective, settings.currency)}

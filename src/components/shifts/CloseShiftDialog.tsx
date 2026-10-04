@@ -10,7 +10,11 @@ import { useAuth } from "../../store/AuthContext";
 import { CASH_PAYMENT_METHODS, formatCurrency, formatDateTime, PAYMENT_METHOD_LABELS } from "../../lib/format";
 import { useToast } from "../ui/Toast";
 import { hasPermission } from "../../lib/permissions";
-import type { CashierShift } from "../../types";
+import { ShiftSummaryCard } from "./ShiftSummaryCard";
+import { ShiftCardDetails } from "./ShiftCardDetails";
+import type { ShiftCardSelection } from "../../lib/shiftActivity";
+import { NON_CASH_PAYMENT_METHODS } from "../../lib/shiftReconciliation";
+import type { CashierShift, PaymentMethod } from "../../types";
 
 interface CloseShiftDialogProps {
   shift: CashierShift | null;
@@ -27,12 +31,14 @@ export function CloseShiftDialog({
   onSuccess,
   onPrintZReport,
 }: CloseShiftDialogProps) {
-  const { getShiftSummary, closeShift } = useInvoicing();
+  const { getShiftSummary, closeShift, salesInvoices = [], cashEntries = [], salesReturns = [] } = useInvoicing();
   const { settings } = useSettings();
   const { currentUser } = useAuth();
   const toast = useToast();
 
+  const [selectedCard, setSelectedCard] = useState<ShiftCardSelection | null>(null);
   const [actualCash, setActualCash] = useState("");
+  const [paymentActuals, setPaymentActuals] = useState<Partial<Record<PaymentMethod, string>>>({});
   const [note, setNote] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -48,7 +54,9 @@ export function CloseShiftDialog({
 
   useEffect(() => {
     if (!open) return;
+    setSelectedCard(null);
     setActualCash("");
+    setPaymentActuals({});
     setNote("");
     setError("");
   }, [open, shift?.id]);
@@ -60,16 +68,54 @@ export function CloseShiftDialog({
 
   // Non-drawer takings, split by how the money arrived and shown in a fixed
   // order so the cards do not reshuffle between two closes of the same day.
-  const nonCashByMethod = CASH_PAYMENT_METHODS
+  const nonCashByMethod = [...CASH_PAYMENT_METHODS, "bank" as const, "other" as const]
     .filter((method) => method !== "cash")
     .map((method) => [method, summary.paymentMethodTotals?.[method] ?? 0] as const)
     .filter(([, amount]) => amount !== 0);
+  const netNonCashTotal = summary.paymentMethodTotals
+    ? Object.values(summary.paymentMethodTotals).reduce((sum, amount) => sum + (amount ?? 0), 0)
+    : summary.totalVisaSales;
+
+  const cards: { card: ShiftCardSelection; tone: string }[] = [
+    { card: { kind: "opening", title: "الرصيد الافتتاحي (الفكة)", total: summary.openingCash,
+      explanation: "المبلغ النقدي المسجل عند فتح الوردية لتوفير الفكة. يضاف إلى رصيد الدرج المتوقع، ولا يعتبر تحصيل مبيعات." }, tone: "text-ink-muted" },
+    { card: { kind: "cashSales", title: "+ تحصيلات المبيعات النقدية", total: summary.totalCashSales,
+      explanation: "مجموع تحصيلات المبيعات التي دخلت الدرج كاش خلال هذه الوردية، بما فيها دفعات فواتير آجلة. يعرض مبلغ التحصيل الفعلي، وليس إجمالي قيمة الفواتير." }, tone: "text-emerald-700 dark:text-emerald-400" },
+    { card: { kind: "additions", title: "+ إضافات نقدية أخرى", total: summary.totalCashAdditions ?? 0,
+      explanation: "النقدية المضافة للدرج خلال الوردية بخلاف تحصيلات المبيعات، مثل العهدة والإضافات اليدوية والتسويات الموجبة. كلمة أخرى هنا تصف نوع الحركة وليست وسيلة دفع." }, tone: "text-cyan-700 dark:text-cyan-400" },
+    ...(nonCashByMethod.length > 0 ? nonCashByMethod.map(([method, amount]) => ({
+      card: { kind: "nonCash" as const, method, title: PAYMENT_METHOD_LABELS[method] ?? method, total: amount,
+        explanation: `صافي المبالغ المحصلة خلال الوردية عن طريق ${PAYMENT_METHOD_LABELS[method] ?? method} بعد رد مرتجعات المبيعات بنفس الوسيلة. تعرض الردود كمبالغ سالبة، ولا تؤثر هذه الحركات على نقدية الدرج.` },
+      tone: "text-blue-700 dark:text-blue-400",
+    })) : [{ card: { kind: "nonCash" as const, title: "مبيعات غير نقدية", total: netNonCashTotal,
+      explanation: "صافي التحصيلات غير النقدية خلال الوردية بعد رد مرتجعات المبيعات بنفس الوسيلة. الردود تظهر بالسالب، وتفصل هذه الحركات عن نقدية الدرج." }, tone: "text-blue-700 dark:text-blue-400" }]),
+    { card: { kind: "credit", title: "المبيعات الآجلة", total: summary.totalCreditSales,
+      explanation: "مجموع المبالغ المتبقية على الفواتير الآجلة الصادرة في هذه الوردية. تظهر التفاصيل إجمالي كل فاتورة والمحصل والمتبقي؛ هذا المبلغ لم يتم تحصيله بعد ولا يضاف إلى رصيد الدرج." }, tone: "text-indigo-700 dark:text-indigo-400" },
+    { card: { kind: "refunds", title: "- المرتجعات النقدية", total: summary.totalRefunds,
+      explanation: "مجموع المبالغ المدفوعة كاش للعملاء كمرتجعات مبيعات في الوردية. تعرض القيم كمبالغ موجبة للمراجعة، وتطرح من النقدية المتوقعة بالدرج." }, tone: "text-amber-700 dark:text-amber-400" },
+    { card: { kind: "expenses", title: "- المصروفات النقدية", total: summary.totalExpenses,
+      explanation: "النقدية الخارجة من الدرج خلال الوردية بخلاف مرتجعات المبيعات، مثل سداد المشتريات والسحب اليدوي والتسويات السالبة. تعرض القيم كمبالغ موجبة وتطرح من رصيد الدرج المتوقع." }, tone: "text-rose-700 dark:text-rose-400" },
+  ];
+  const detailCard = selectedCard ? {
+    ...selectedCard,
+    total: selectedCard.kind === "nonCash"
+      ? selectedCard.method ? summary.paymentMethodTotals?.[selectedCard.method] ?? 0 : netNonCashTotal
+      : cards.find(({ card }) => card.kind === selectedCard.kind)?.card.total ?? selectedCard.total,
+  } : null;
 
   const actualNum = Number(actualCash);
   const hasValidActual = actualCash.trim() !== "" && Number.isFinite(actualNum) && actualNum >= 0;
   const diff = hasValidActual
     ? Math.round((actualNum - summary.expectedCash) * 100) / 100
     : null;
+
+  const hasValidPayments = NON_CASH_PAYMENT_METHODS.every((method) => {
+    const value = paymentActuals[method] ?? "";
+    return value.trim() !== "" && Number.isFinite(Number(value));
+  });
+  const actualNonCashTotal = NON_CASH_PAYMENT_METHODS.reduce(
+    (sum, method) => sum + Number(paymentActuals[method] || 0), 0,
+  );
 
   const handleCloseShift = async () => {
     if (!canCloseThisShift) {
@@ -80,9 +126,15 @@ export function CloseShiftDialog({
       setError("عدّ النقدية الموجودة بالدرج وأدخل مبلغًا صحيحًا لا يقل عن صفر");
       return;
     }
+    if (!hasValidPayments) {
+      setError("أدخل التحصيل الفعلي لكل وسيلة دفع، أو صفر إذا لم يوجد تحصيل");
+      return;
+    }
     try {
       setLoading(true);
-      const closed = closeShift(shift.id, actualNum, note);
+      const closed = closeShift(shift.id, actualNum, note, Object.fromEntries(
+        NON_CASH_PAYMENT_METHODS.map((method) => [method, Number(paymentActuals[method])]),
+      ));
       toast.success(`تم تقفيل وإغلاق الوردية رقم #${closed.shiftNumber} بنجاح`);
       
       if (onPrintZReport) {
@@ -102,10 +154,10 @@ export function CloseShiftDialog({
   return (
     <Dialog
       open={open}
-      onClose={onClose}
-      title={`إغلاق وتقفيل الوردية رقم #${summary.shiftNumber}`}
-      width="lg"
-      footer={
+      onClose={selectedCard ? () => setSelectedCard(null) : onClose}
+      title={selectedCard ? `تفاصيل ${selectedCard.title}` : `إغلاق وتقفيل الوردية رقم #${summary.shiftNumber}`}
+      width={selectedCard ? "2xl" : "lg"}
+      footer={selectedCard ? <Button variant="outline" onClick={() => setSelectedCard(null)}>الرجوع لتقفيل الوردية</Button> :
         <div className="flex items-center justify-between w-full">
           <Button
             type="button"
@@ -120,7 +172,7 @@ export function CloseShiftDialog({
             <Button variant="outline" onClick={onClose} disabled={loading}>
               إلغاء
             </Button>
-            <Button onClick={handleCloseShift} disabled={loading || !hasValidActual || !canCloseThisShift} variant="primary">
+            <Button onClick={handleCloseShift} disabled={loading || !hasValidActual || !hasValidPayments || !canCloseThisShift} variant="primary">
               <Lock className="w-4 h-4 ml-1.5" />
               {loading ? "جاري تقفيل الوردية..." : "تأكيد وتقفيل الوردية (Z-Report)"}
             </Button>
@@ -128,7 +180,9 @@ export function CloseShiftDialog({
         </div>
       }
     >
-      <div className="space-y-5">
+      {detailCard ? (
+        <ShiftCardDetails input={{ shift: summary, salesInvoices, cashEntries, salesReturns }} card={detailCard} currency={settings.currency} />
+      ) : <div className="space-y-5">
         {!canCloseThisShift && (
           <div className="p-3.5 rounded-xl border border-red-200 dark:border-red-500/20 bg-red-50 dark:bg-red-500/10 text-sm text-red-700 dark:text-red-300 flex items-start gap-3">
             <ShieldAlert className="w-5 h-5 text-red-600 dark:text-red-400 mt-0.5 flex-shrink-0" />
@@ -153,73 +207,11 @@ export function CloseShiftDialog({
           </div>
         </div>
 
-        {/* Live Calculation Cards */}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          <div className="p-3 rounded-xl border border-line bg-surface space-y-1">
-            <span className="text-[11px] text-ink-faint">الرصيد الافتتاحي (الفكة)</span>
-            <div className="text-sm font-bold text-ink">
-              {formatCurrency(summary.openingCash, settings.currency)}
-            </div>
-          </div>
-
-          <div className="p-3 rounded-xl border border-line bg-surface space-y-1">
-            <span className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">+ تحصيلات المبيعات النقدية</span>
-            <div className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
-              {formatCurrency(summary.totalCashSales, settings.currency)}
-            </div>
-          </div>
-
-          <div className="p-3 rounded-xl border border-line bg-surface space-y-1">
-            <span className="text-[11px] text-cyan-700 dark:text-cyan-400 font-medium">+ إضافات نقدية أخرى</span>
-            <div className="text-sm font-bold text-cyan-700 dark:text-cyan-400">
-              {formatCurrency(summary.totalCashAdditions ?? 0, settings.currency)}
-            </div>
-          </div>
-
-          {/* One card per method the shop actually took money by. The single
-              "مبيعات الشبكة (فيزا)" card that stood here hid a Visa sale, an
-              InstaPay transfer and a wallet payment behind one number, which
-              is exactly what the cashier has to reconcile separately. */}
-          {nonCashByMethod.length > 0 ? (
-            nonCashByMethod.map(([method, amount]) => (
-              <div key={method} className="p-3 rounded-xl border border-line bg-surface space-y-1">
-                <span className="text-[11px] text-blue-700 dark:text-blue-400 font-medium">
-                  {PAYMENT_METHOD_LABELS[method] ?? method}
-                </span>
-                <div className="text-sm font-bold text-blue-700 dark:text-blue-400">
-                  {formatCurrency(amount, settings.currency)}
-                </div>
-              </div>
-            ))
-          ) : (
-            <div className="p-3 rounded-xl border border-line bg-surface space-y-1">
-              <span className="text-[11px] text-blue-700 dark:text-blue-400 font-medium">مبيعات غير نقدية</span>
-              <div className="text-sm font-bold text-blue-700 dark:text-blue-400">
-                {formatCurrency(summary.totalVisaSales, settings.currency)}
-              </div>
-            </div>
-          )}
-
-          <div className="p-3 rounded-xl border border-line bg-surface space-y-1">
-            <span className="text-[11px] text-indigo-700 dark:text-indigo-400 font-medium">المبيعات الآجلة</span>
-            <div className="text-sm font-bold text-indigo-700 dark:text-indigo-400">
-              {formatCurrency(summary.totalCreditSales, settings.currency)}
-            </div>
-          </div>
-
-          <div className="p-3 rounded-xl border border-line bg-surface space-y-1">
-            <span className="text-[11px] text-amber-700 dark:text-amber-400 font-medium">- المرتجعات النقدية</span>
-            <div className="text-sm font-bold text-amber-700 dark:text-amber-400">
-              {formatCurrency(summary.totalRefunds, settings.currency)}
-            </div>
-          </div>
-
-          <div className="p-3 rounded-xl border border-line bg-surface space-y-1">
-            <span className="text-[11px] text-rose-700 dark:text-rose-400 font-medium">- المصروفات النقدية</span>
-            <div className="text-sm font-bold text-rose-700 dark:text-rose-400">
-              {formatCurrency(summary.totalExpenses, settings.currency)}
-            </div>
-          </div>
+          {cards.map(({ card, tone }) => (
+            <ShiftSummaryCard key={`${card.kind}-${card.method ?? "all"}`} card={card} currency={settings.currency}
+              tone={tone} onOpen={() => setSelectedCard(card)} />
+          ))}
         </div>
 
         {/* Expected vs Actual Cash Drawer Balance */}
@@ -240,7 +232,7 @@ export function CloseShiftDialog({
                 <Input
                   type="number"
                   min={0}
-                  step="0.5"
+                  step="0.01"
                   value={actualCash}
                   onChange={(e) => {
                     setActualCash(e.target.value);
@@ -282,6 +274,53 @@ export function CloseShiftDialog({
           </div>
         </div>
 
+        <div className="p-4 rounded-xl border border-line bg-surface-muted space-y-4">
+          <div>
+            <div className="text-sm font-bold text-ink">عدّ ومطابقة التحصيلات غير النقدية</div>
+            <p className="text-xs text-ink-muted mt-1">راجع صافي كل وسيلة من الماكينة أو التطبيق بعد المرتجعات. أدخل صفر إذا لم توجد حركة، أو قيمة سالبة إذا كان الرد أكبر من التحصيل.</p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {NON_CASH_PAYMENT_METHODS.map((method) => {
+              const expected = summary.paymentMethodTotals?.[method] ?? 0;
+              const value = paymentActuals[method] ?? "";
+              const valid = value.trim() !== "" && Number.isFinite(Number(value));
+              const difference = valid ? Math.round((Number(value) - expected) * 100) / 100 : null;
+              const label = PAYMENT_METHOD_LABELS[method];
+              return (
+                <div key={method} className="p-3 rounded-lg border border-line bg-surface space-y-2">
+                  <Field label={`التحصيل الفعلي — ${label}`} required>
+                    <Input
+                      aria-label={`التحصيل الفعلي — ${label}`}
+                      type="number"
+                      step="0.01"
+                      value={value}
+                      placeholder="أدخل المبلغ الفعلي"
+                      onChange={(e) => {
+                        setPaymentActuals((prev) => ({ ...prev, [method]: e.target.value }));
+                        setError("");
+                      }}
+                    />
+                  </Field>
+                  <div className="text-xs text-ink-muted">المسجل: {formatCurrency(expected, settings.currency)}</div>
+                  <Badge tone={difference === null ? "slate" : difference === 0 ? "green" : difference < 0 ? "red" : "indigo"}>
+                    {difference === null ? "بانتظار إدخال المبلغ" : difference === 0 ? "مطابق (لا يوجد فارق)" : `${difference < 0 ? "عجز" : "زيادة"}: ${formatCurrency(Math.abs(difference), settings.currency)}`}
+                  </Badge>
+                </div>
+              );
+            })}
+          </div>
+          <div className="flex justify-between text-sm font-bold text-ink border-t border-line pt-3">
+            <span>إجمالي التحصيلات المسجلة (كاش + غير نقدي)</span>
+            <span>{formatCurrency(summary.totalCashSales + summary.totalVisaSales, settings.currency)}</span>
+          </div>
+          {hasValidActual && hasValidPayments && (
+            <div className="flex justify-between text-sm font-bold text-brand-600">
+              <span>إجمالي المبالغ الفعلية (الدرج + غير النقدي)</span>
+              <span>{formatCurrency(actualNum + actualNonCashTotal, settings.currency)}</span>
+            </div>
+          )}
+        </div>
+
         {/* Optional Note */}
         <Field label="ملاحظات تقفيل الوردية (اختياري)">
           <Input
@@ -290,7 +329,7 @@ export function CloseShiftDialog({
             placeholder="مثال: تم التقفيل وتسليم الدرج بأمر الإدارة"
           />
         </Field>
-      </div>
+      </div>}
     </Dialog>
   );
 }

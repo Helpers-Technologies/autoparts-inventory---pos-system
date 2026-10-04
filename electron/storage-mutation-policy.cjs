@@ -1,5 +1,6 @@
 "use strict";
 const { assertMoney } = require("./money-safety.cjs");
+const { assertCustomerPhoneChanges } = require("./customer-phone.cjs");
 const PREFIX = "autoparts_inventory_v1::";
 const CHUNKED = new Set(["salesInvoices", "purchaseInvoices", "stockMovements", "auditLogs", "customers", "products", "salesReturns", "purchaseReturns", "quotations", "shifts", "cashEntries", "branchStocks"]);
 const ARRAYS = new Set([...CHUNKED, "users", "suppliers", "drivers", "stocktakes", "offlineEmployees", "offlineTransactions", "vehicleMakes", "vehicleModels", "vehicleGenerations", "vehicleEngines", "productFitments", "productAlternatives", "customerVehicles", "warrantyClaims", "branches", "branchStocks", "stockTransfers", "priceTiers", "marketingCampaigns", "marketingContactLog", "shippingProviders", "shippingRates", "deliveryOrders"]);
@@ -192,6 +193,7 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
   const datasets = new Map();
   for (const name of names) {
     const before = readCollection(name, read), after = readCollection(name, projected);
+    if (name === "customers") assertCustomerPhoneChanges(before, after);
     for (const row of after) validateRow(name, row);
     if (name === "purchaseInvoices" && after.some(row => !before.some(old => old.id === row.id))) throw new Error("purchase_requires_authoritative_command");
     datasets.set(name, { before, after, diff: changes(before, after, name === "branchStocks" ? row => JSON.stringify([row.branchId, row.productId]) : undefined) });

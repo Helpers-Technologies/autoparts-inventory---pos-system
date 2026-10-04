@@ -1,9 +1,12 @@
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Printer } from "lucide-react";
 import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
 import { useSettings } from "../../store/SettingsContext";
+import { useInvoicing } from "../../store/InvoicingContext";
+import { useCollectionHydration } from "../../store/HydrationContext";
 import { formatCurrency, formatDateTime, PAYMENT_METHOD_LABELS } from "../../lib/format";
+import { NON_CASH_PAYMENT_METHODS } from "../../lib/shiftReconciliation";
 import type { CashierShift, PaymentMethod } from "../../types";
 
 interface ShiftReportModalProps {
@@ -20,14 +23,54 @@ const NON_CASH_METHOD_LABELS: Partial<Record<PaymentMethod, string>> = {
   other: "أخرى (غير نقدي)",
 };
 
-export function ShiftReportModal({ shift, open, onClose }: ShiftReportModalProps) {
+export function ShiftReportModal({ shift: requestedShift, open, onClose }: ShiftReportModalProps) {
   const { settings } = useSettings();
+  const { shifts = [], getShiftSummary } = useInvoicing();
+  const { hydrateCollections } = useCollectionHydration();
   const printRef = useRef<HTMLDivElement>(null);
+  const [loadedShiftId, setLoadedShiftId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const currentShift = shifts.find(item => item.id === requestedShift?.id) ?? requestedShift;
+  const reportShiftId = currentShift?.id;
+  const reportStatus = currentShift?.status;
 
-  if (!shift || !open) return null;
+  useEffect(() => {
+    setLoadedShiftId(null);
+    setLoadError(false);
+    if (!open || !reportShiftId || reportStatus !== "open") return;
+    let active = true;
+    void hydrateCollections(["salesInvoices", "cashEntries", "salesReturns"]).then(ok => {
+      if (!active) return;
+      if (ok) setLoadedShiftId(reportShiftId);
+      else setLoadError(true);
+    }).catch(() => { if (active) setLoadError(true); });
+    return () => { active = false; };
+  }, [open, reportShiftId, reportStatus, hydrateCollections, retry]);
+
+  if (!currentShift || !open) return null;
+  if (currentShift.status === "open" && loadedShiftId !== currentShift.id) {
+    return (
+      <Dialog open onClose={onClose} title={`تقرير الوردية الحالية المفتوحة (X-Report) — وردية #${currentShift.shiftNumber}`} width="md">
+        {loadError ? <div role="alert" className="space-y-3">
+          <p>تعذر تحميل حركات الوردية. أعد المحاولة لعرض التقرير.</p>
+          <Button onClick={() => setRetry(value => value + 1)}>إعادة المحاولة</Button>
+        </div> : <p role="status">جارٍ تحميل حركات الوردية...</p>}
+      </Dialog>
+    );
+  }
+  // Open shifts keep their initial zero-valued snapshot in storage. Derive
+  // X-Reports from live activity; closed Z-Reports retain their saved totals.
+  const shift = currentShift.status === "open" ? getShiftSummary(currentShift.id) : currentShift;
 
   const isZReport = shift.status === "closed";
-  const reportTypeTitle = isZReport ? "تقرير تقفيل الوردية (Z-Report)" : "تقرير الوردية الحالية (X-Report)";
+  const nonCashTotals = isZReport
+    ? Object.entries(shift.paymentMethodTotals ?? {}).filter(([, amount]) => (amount ?? 0) !== 0)
+    : NON_CASH_PAYMENT_METHODS.map(method => [method, shift.paymentMethodTotals?.[method] ?? 0] as const);
+  const reconciledMethods: PaymentMethod[] = [...NON_CASH_PAYMENT_METHODS];
+  if (shift.closingPaymentMethodActuals?.bank !== undefined) reconciledMethods.push("bank");
+  if (shift.closingPaymentMethodActuals?.other !== undefined) reconciledMethods.push("other");
+  const reportTypeTitle = isZReport ? "تقرير تقفيل الوردية (Z-Report)" : "تقرير الوردية الحالية المفتوحة (X-Report)";
 
   const handlePrint = () => {
     const printContent = printRef.current?.innerHTML;
@@ -156,10 +199,8 @@ export function ShiftReportModal({ shift, open, onClose }: ShiftReportModalProps
             <span>+ إضافات نقدية أخرى:</span>
             <span className="font-bold">{formatCurrency(shift.totalCashAdditions ?? 0, settings.currency)}</span>
           </div>
-          {shift.paymentMethodTotals && Object.keys(shift.paymentMethodTotals).length > 0 ? (
-            Object.entries(shift.paymentMethodTotals)
-              .filter(([, amount]) => (amount ?? 0) !== 0)
-              .map(([method, amount]) => (
+          {!isZReport || (shift.paymentMethodTotals && Object.keys(shift.paymentMethodTotals).length > 0) ? (
+            nonCashTotals.map(([method, amount]) => (
                 <div key={method} className="flex justify-between py-1 text-blue-700 dark:text-blue-400">
                   <span>{NON_CASH_METHOD_LABELS[method as PaymentMethod] ?? method}:</span>
                   <span className="font-bold">{formatCurrency(amount ?? 0, settings.currency)}</span>
@@ -219,6 +260,33 @@ export function ShiftReportModal({ shift, open, onClose }: ShiftReportModalProps
             </>
           )}
         </div>
+
+        {isZReport && shift.closingPaymentMethodActuals && (
+          <div className="p-3 rounded-lg border border-line space-y-3 text-xs">
+            <div className="font-bold text-ink">مطابقة التحصيلات غير النقدية</div>
+            {reconciledMethods.map((method) => {
+              const actual = shift.closingPaymentMethodActuals?.[method];
+              if (actual === undefined) return null;
+              const expected = shift.paymentMethodTotals?.[method] ?? 0;
+              const difference = shift.paymentMethodDifferences?.[method] ?? Math.round((actual - expected) * 100) / 100;
+              return (
+                <div key={method} className="space-y-1 border-b border-line-soft pb-2">
+                  <div className="font-semibold">{PAYMENT_METHOD_LABELS[method]}</div>
+                  <div className="flex justify-between"><span>المسجل:</span><span>{formatCurrency(expected, settings.currency)}</span></div>
+                  <div className="flex justify-between"><span>الفعلي:</span><span>{formatCurrency(actual, settings.currency)}</span></div>
+                  <div className={`flex justify-between font-bold ${difference < 0 ? "text-rose-600" : difference > 0 ? "text-blue-600" : "text-emerald-600"}`}>
+                    <span>{difference === 0 ? "مطابق" : difference < 0 ? "عجز:" : "زيادة:"}</span>
+                    <span>{formatCurrency(Math.abs(difference), settings.currency)}</span>
+                  </div>
+                </div>
+              );
+            })}
+            <div className="flex justify-between font-bold text-sm">
+              <span>إجمالي المبالغ الفعلية (الدرج + غير النقدي):</span>
+              <span>{formatCurrency((shift.closingCashActual ?? 0) + reconciledMethods.reduce((sum, method) => sum + (shift.closingPaymentMethodActuals?.[method] ?? 0), 0), settings.currency)}</span>
+            </div>
+          </div>
+        )}
 
         {shift.note && (
           <div className="text-xs text-ink-muted bg-surface p-2.5 rounded-lg border border-line">

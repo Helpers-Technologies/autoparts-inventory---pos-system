@@ -20,7 +20,6 @@ describe("FIN-02 invalid money has no financial or inventory effects", () => {
     const actions = [
       () => result.current.recordSalesReceipt("missing", amount),
       () => result.current.recordPurchasePayment("missing", amount),
-      () => result.current.applyCustomerCredit("missing", "missing", amount),
       () => result.current.addCashEntry({ type: "manual-add", amount, description: "FIN02", date: "2026-10-03" }),
       () => result.current.addSalesReturn({ originalInvoiceId: "missing", originalInvoiceNumber: "missing", refundCash: false, customerId: "missing", customerName: "missing", lines: [], total: amount, date: "2026-10-03" }),
       () => result.current.addPurchaseReturn({ originalInvoiceId: "missing", originalInvoiceNumber: "missing", supplierId: "missing", supplierName: "missing", lines: [], total: amount, date: "2026-10-03" }),

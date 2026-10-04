@@ -169,6 +169,7 @@ const {
   describeKey: describeRendererMutationKey,
   authorizeStorageBatch,
 } = require("./storage-mutation-policy.cjs");
+const { prepareCloudArchiveRestore, commitCloudArchiveRestore, archiveRestoreErrorCode } = require("./cloud-archive-restore.cjs");
 const {
   collectMacAddresses,
   pickPrimaryMac,
@@ -949,7 +950,10 @@ async function interruptProjectionUpgrade() {
 function projectionQueriesAvailable() {
   if (!["COMPLETE", "NOT_REQUIRED"].includes(projectionUpgradeStatus.state)) return false;
   try {
-    return openDatabase().prepare("SELECT version FROM pf_projection_completion WHERE singleton=1").get()?.version === queryProjection.VERSION;
+    const database = openDatabase();
+    if (database.prepare("SELECT version FROM pf_projection_completion WHERE singleton=1").get()?.version !== queryProjection.VERSION) return false;
+    require("./sales-numbering.cjs").repairPlaceholderSalesNumbers(database, queryProjection);
+    return true;
   } catch { return false; }
 }
 
@@ -3367,8 +3371,10 @@ function getCloudArchivePassphrase() {
 }
 
 let cloudArchiveInFlight = false;
+let cloudArchiveRestoreInFlight = false;
 
 async function syncCloudArchive({ force = false } = {}) {
+  if (cloudArchiveRestoreInFlight) return { ok: false, error: "restore_in_progress" };
   // Same rule as syncCommerceOnline: a test harness must never publish the
   // shop it is driving. This one carries the WHOLE encrypted state, so a
   // fixture uploaded here would overwrite the customer's real off-site backup
@@ -3471,7 +3477,7 @@ async function fetchCloudArchive(passphrase) {
       // honest message for the overwhelmingly likely case is the passphrase.
       return { ok: false, error: "wrong_passphrase" };
     }
-    if (!parsed?.state || typeof parsed.state !== "object") {
+    if (parsed?.archiveVersion !== 1 || !parsed?.state || typeof parsed.state !== "object" || Array.isArray(parsed.state)) {
       return { ok: false, error: "invalid_archive" };
     }
     return {
@@ -4555,14 +4561,12 @@ function createWindow() {
     });
   }
 
-  // Electron on Linux (X11/Wayland) doesn't auto-apply the desktop's display
-  // scale the way it does on macOS/Windows, so the same UI renders noticeably
-  // smaller. Bump the zoom factor there to keep text readable.
-  if (process.platform === "linux") {
-    win.webContents.on("did-finish-load", () => {
-      win.webContents.setZoomFactor(1.3);
-    });
-  }
+  // Explicit shortcuts work even when the app menu is hidden. Keep Linux's
+  // readable baseline and retain the chosen scale across renderer reloads.
+  require("./window-zoom.cjs").installWindowZoom(
+    win.webContents,
+    process.platform === "linux" ? 1.3 : 1,
+  );
 
   if (isDev) {
     win.loadURL(process.env.ELECTRON_RENDERER_URL);
@@ -5441,7 +5445,7 @@ function buildInvoicePrintHtml(route) {
                   .join("")
               : `<div class="total-row"><span>${isSales ? "تم استلام" : "تم سداد"}</span><span class="mono paid-highlight">${escapeHtml(formatCurrency(amountPaid, settings.currency))}</span></div>`
           }
-          ${isSales && overpayment > 0 ? `<div class="total-row credit-row"><span>رصيد للعميل من هذه الفاتورة</span><span class="mono">له ${escapeHtml(formatCurrency(overpayment, settings.currency))}</span></div>` : ""}
+          ${isSales && overpayment > 0 ? `<div class="total-row credit-row"><span>مبلغ دائن مستحق للرد من هذه الفاتورة</span><span class="mono">له ${escapeHtml(formatCurrency(overpayment, settings.currency))}</span></div>` : ""}
           ${paymentLog.length > 0 || overpayment > 0 ? `<div class="total-row bold-row"><span>${isSales ? "إجمالي المسدّد" : "إجمالي ما تم سداده"}</span><span class="mono paid-highlight">${escapeHtml(formatCurrency(totalCollected, settings.currency))}</span></div>` : ""}
           ${
             isSales && customerBalanceTotal !== null && partyName
@@ -5453,10 +5457,10 @@ function buildInvoicePrintHtml(route) {
                       : ""
                 }"><span>${
                   customerBalanceTotal < 0
-                    ? `رصيد حساب للعميل (${escapeHtml(partyName)})`
+                    ? `مبلغ دائن مستحق للرد للعميل (${escapeHtml(partyName)})`
                     : customerBalanceTotal > 0
-                      ? `رصيد حساب على العميل (${escapeHtml(partyName)})`
-                      : `رصيد حساب العميل (${escapeHtml(partyName)})`
+                      ? `مديونية العميل (${escapeHtml(partyName)})`
+                      : `صافي حساب العميل (${escapeHtml(partyName)})`
                 }</span><span class="mono">${
                   customerBalanceTotal < 0
                     ? `له ${escapeHtml(formatCurrency(-customerBalanceTotal, settings.currency))}`
@@ -5757,6 +5761,7 @@ function registerIpc() {
 
   ipcMain.handle("storage:get-batch", (event) => {
     if (!canReadRendererStorage(event)) return {};
+    projectionQueriesAvailable();
     rendererPurchaseRevisions.set(event.sender.id, purchaseRevision);
     const handlerStarted = performance.now();
     const queryStarted = performance.now();
@@ -6295,9 +6300,8 @@ function registerIpc() {
     if (input.paymentType === "account" && !input.collectOnDelivery && !isFeatureLicensed("creditSales")) {
       return { ok: false, error: "feature_not_licensed" };
     }
-    if ((Number(command?.customerCredit?.amount) || 0) > 0 && !isFeatureLicensed("creditPayment")) {
-      return { ok: false, error: "feature_not_licensed" };
-    }
+    if (command?.customerCredit) return { ok: false, error: "customer_balance_payment_removed" };
+    if (!["cash", "card", "instapay", "vodafone"].includes(input.paymentMethod || "cash")) return { ok: false, error: "payment_method_unavailable" };
     const requestedLines = Array.isArray(input.lines) ? input.lines : [];
     if (!requestedLines.length || requestedLines.length > 500) return { ok: false, error: "invalid_lines" };
 
@@ -6309,6 +6313,10 @@ function registerIpc() {
       queryProjection.ensureEntity(db, "salesInvoices");
       const customer = queryProjection.catalogDetail(db, "customers", String(input.customerId || ""));
       if (!customer || customer.archived) return { ok: false, error: "customer_not_found" };
+      const quotationId = String(command?.quotationId || "");
+      const quotations = quotationId ? readJsonKey(`${STORE_PREFIX}quotations`, []) : [];
+      const quotation = quotationId ? quotations.find(row => row.id === quotationId) : null;
+      if (quotationId && (!quotation || quotation.status === "converted")) return { ok: false, error: "quotation_unavailable" };
 
       const productDetails = new Map();
       const lines = requestedLines.map((raw, index) => {
@@ -6386,9 +6394,6 @@ function registerIpc() {
       const amountReceivedInput = input.collectOnDelivery ? 0 : Math.max(0, Number(input.amountReceived) || 0);
       const overpaymentInput = input.collectOnDelivery ? 0 : Math.max(0, Number(input.overpayment) || 0);
       const initialPaid = amountReceivedInput + overpaymentInput;
-      const requestedCredit = Math.max(0, Number(command?.customerCredit?.amount) || 0);
-      const availableCredit = Math.max(0, -(Number(customer.financialSummary?.balance) || 0));
-      const creditToApply = Math.min(requestedCredit, availableCredit, Math.max(0, calculatedTotal - amountReceivedInput));
       markSaleStage("validationAndCatalogMs");
 
       const rows = {};
@@ -6420,27 +6425,16 @@ function registerIpc() {
       updateCatalogProducts(productUpdates, rows);
       markSaleStage("productStockMs");
 
-      const branchId = String(input.branchId || "");
+      const branches = readJsonKey(`${STORE_PREFIX}branches`, []);
+      const defaultBranch = branches.find(branch => branch.id === user.branchId && branch.active !== false)
+        || branches.find(branch => branch.isMain && branch.active !== false)
+        || branches.find(branch => branch.active !== false);
+      const branchId = String(input.branchId || defaultBranch?.id || "");
       const branchStockPatches = branchId
         ? updateBranchStockRows(branchId, soldByProduct, rows, createdAt)
         : [];
       markSaleStage("branchStockMs");
 
-      const historicalUpdates = new Map();
-      if (creditToApply > 0) {
-        let remainingCredit = creditToApply;
-        const sources = db.prepare("SELECT id FROM pf_query_records WHERE entity='salesInvoices' AND party_id=? AND cancelled=0 AND overpayment>0 ORDER BY date DESC,id DESC").all(customer.id);
-        for (const source of sources) {
-          if (remainingCredit <= 0) break;
-          const invoice = queryProjection.recordDetail(db, "salesInvoices", source.id);
-          const used = Math.min(remainingCredit, Number(invoice?.overpayment) || 0);
-          if (used <= 0) continue;
-          historicalUpdates.set(source.id, { ...invoice, overpayment: Math.max(0, Number(invoice.overpayment) - used) || undefined });
-          remainingCredit -= used;
-        }
-        if (remainingCredit > 0.005) throw new Error("credit_changed");
-        updateCanonicalRecords("salesInvoices", historicalUpdates, rows);
-      }
       markSaleStage("customerDuesMs");
 
       let invoiceNumber = "";
@@ -6449,29 +6443,17 @@ function registerIpc() {
       const cashEntries = [];
       const auditEntries = [];
       const tx = db.transaction(() => {
-        db.exec("CREATE TABLE IF NOT EXISTS pf_invoice_sequences(scope TEXT PRIMARY KEY,last_value INTEGER NOT NULL,updated_at TEXT NOT NULL)");
-        let sequence = db.prepare("SELECT last_value FROM pf_invoice_sequences WHERE scope='global'").get()?.last_value;
-        if (!Number.isInteger(sequence)) {
-          sequence = 1000;
-          const numbers = db.prepare("SELECT number FROM pf_query_records WHERE entity='salesInvoices'").all();
-          for (const row of numbers) {
-            const parsed = Number.parseInt(String(row.number || "").replace(/\D/g, ""), 10);
-            if (Number.isFinite(parsed)) sequence = Math.max(sequence, parsed);
-          }
-        }
-        do {
-          sequence += 1;
-          invoiceNumber = `INV-${sequence}`;
-        } while (db.prepare("SELECT 1 present FROM pf_query_records WHERE entity='salesInvoices' AND number=? COLLATE NOCASE").get(invoiceNumber));
-        db.prepare("INSERT INTO pf_invoice_sequences(scope,last_value,updated_at) VALUES('global',?,?) ON CONFLICT(scope) DO UPDATE SET last_value=excluded.last_value,updated_at=excluded.updated_at").run(sequence, createdAt);
+        invoiceNumber = require("./sales-numbering.cjs").allocateSalesNumber(db, createdAt);
         markSaleStage("invoiceSequenceMs");
 
-        const paid = Math.min(calculatedTotal, amountReceivedInput + creditToApply);
+        const paid = Math.min(calculatedTotal, amountReceivedInput);
         const remaining = Math.max(0, calculatedTotal - paid);
         invoice = {
           ...input,
           id: invoiceId,
           invoiceNumber,
+          branchId: branchId || undefined,
+          branchName: input.branchName || branches.find(branch => branch.id === branchId)?.name,
           date,
           customerId: customer.id,
           customerName: customer.name,
@@ -6486,7 +6468,6 @@ function registerIpc() {
           createdAt,
           paymentLog: [
             ...(initialPaid > 0 ? [{ id: `slog_${crypto.randomUUID()}`, date, amount: initialPaid, paymentMethod: input.paymentMethod || "cash" }] : []),
-            ...(creditToApply > 0 ? [{ id: `slog_cr_${crypto.randomUUID()}`, date, amount: creditToApply, paymentMethod: "credit", notes: "رصيد دائن مستخدم" }] : []),
           ],
         };
         appendChunkedRows("salesInvoices", [invoice], rows);
@@ -6508,6 +6489,9 @@ function registerIpc() {
         if (command?.deliveryOrder) {
           const orders = readJsonKey(`${STORE_PREFIX}deliveryOrders`, []);
           rows[`${STORE_PREFIX}deliveryOrders`] = JSON.stringify([{ ...command.deliveryOrder, invoiceId, invoiceNumber }, ...orders.filter((order) => order?.id !== command.deliveryOrder.id)]);
+        }
+        if (quotationId) {
+          writeWholeChunkedRows("quotations", quotations.map(row => row.id === quotationId ? { ...row, status: "converted", convertedInvoiceId: invoiceId } : row), rows);
         }
         assertMoney(invoice);
         assertMoney([...productUpdates.values()]);
@@ -6538,6 +6522,15 @@ function registerIpc() {
         markSaleStage("canonicalSqlWritesMs");
         inject("before_projection");
         queryProjection.syncChangedEntities(db, rows, previousProjectionRows);
+        // A legacy collection can become chunked during this sale. Its old
+        // rows have no physical chunk to diff; rebuild only affected indexes
+        // inside the transaction before publishing the allocated number.
+        let saleProjectionRebuilt = false;
+        for (const entity of ["products", "salesInvoices", "stockMovements", "cashEntries", ...(quotationId ? ["quotations"] : [])]) {
+          try { queryProjection.ensureEntity(db, entity); }
+          catch { queryProjection.rebuildEntity(db, entity); saleProjectionRebuilt = true; }
+        }
+        if (saleProjectionRebuilt) queryProjection.adoptCurrentProjection(db);
         markSaleStage("projectionAndDashboardSyncMs");
         inject("before_commit");
       });
@@ -6573,7 +6566,7 @@ function registerIpc() {
       return { ok: true, invoice, productPatches, branchStockPatches, cashEntries, movements, auditEntries, committedRows, timings: HW_E2E ? saleTimings : undefined };
     } catch (error) {
       if (HW_E2E) console.error("[sales:create] rejected:", error?.message || error);
-      const known = new Set(["invalid_sale_line", "invalid_total", "insufficient_stock", "insufficient_branch_stock", "branch_stock_missing", "credit_changed", "product_not_found", "customer_not_found", "discount_code_unavailable", "discount_code_value_changed", "discount_code_limit_reached", "discount_code_customer_limit_reached"]);
+      const known = new Set(["invalid_sale_line", "invalid_total", "insufficient_stock", "insufficient_branch_stock", "branch_stock_missing", "product_not_found", "customer_not_found", "discount_code_unavailable", "discount_code_value_changed", "discount_code_limit_reached", "discount_code_customer_limit_reached"]);
       return { ok: false, error: known.has(error?.message) ? error.message : "sale_failed" };
     }
   });
@@ -6722,6 +6715,22 @@ function registerIpc() {
     createMobilePairingOnline(event, payload),
   );
   // ── Cloud archive ────────────────────────────────────────────────────
+  function prepareOwnerCloudRestore(event, state) {
+    return prepareCloudArchiveRestore(state, {
+      user: getSessionUser(event),
+      normalize: (key, value) => {
+        if (key === BRANCHES_STORAGE_KEY) {
+          const branches = JSON.parse(value);
+          if (!Array.isArray(branches) || !branches.length) throw new Error("invalid_branches_payload");
+          if (branches.length > getBranchLicenseStatusInternal().branchLimit) throw new Error("branch_activation_required");
+          // Restoring archived branch identities is not creating a new branch.
+          // The snapshot validator checks identities and stock references.
+          return value;
+        }
+        return normalizeRendererStorageValue(key, value);
+      },
+    });
+  }
   // Owner-only throughout: the passphrase is the single thing standing between
   // the archive and anyone who obtains it, and a restore replaces every record
   // in the shop.
@@ -6770,6 +6779,12 @@ function registerIpc() {
     // Never hand the renderer the actual records for a preview — it only needs
     // to know what it is about to overwrite itself with.
     if (!result.ok) return result;
+    try {
+      prepareOwnerCloudRestore(event, result.state);
+    } catch (error) {
+      console.warn("[cloud-archive:preview-restore] rejected:", error?.message);
+      return { ok: false, error: archiveRestoreErrorCode(error) };
+    }
     return {
       ok: true,
       capturedAt: result.capturedAt,
@@ -6781,36 +6796,37 @@ function registerIpc() {
   ipcMain.handle("cloud-archive:restore", async (event, payload) => {
     const user = getSessionUser(event);
     if (user?.role !== "owner") return { ok: false, error: "not_authorized" };
-    const archive = await fetchCloudArchive(String(payload?.passphrase || ""));
-    if (!archive.ok) return archive;
-    // Same write path and same key filter as storage:import, so a crafted
-    // archive can no more reach a protected key than a crafted backup file.
-    let allowed;
+    if (cloudArchiveRestoreInFlight || cloudArchiveInFlight) return { ok: false, error: "restore_in_progress" };
+    cloudArchiveRestoreInFlight = true;
     try {
-      allowed = authorizedRendererRows(event, archive.state);
-      if (Object.keys(allowed).length !== Object.keys(archive.state).length) throw new Error("incomplete_archive");
-      assertPendingBranchStockIntegrity(allowed);
-    } catch {
-      return { ok: false, error: "invalid_archive" };
+      const archive = await fetchCloudArchive(String(payload?.passphrase || ""));
+      if (!archive.ok) return archive;
+      let allowed;
+      try {
+        // Re-check the owner session after the network request as well.
+        allowed = prepareOwnerCloudRestore(event, archive.state);
+      } catch (error) {
+        console.warn("[cloud-archive:restore] rejected:", error?.message);
+        return { ok: false, error: archiveRestoreErrorCode(error) };
+      }
+      commitCloudArchiveRestore(openDatabase(), allowed, (database, changed) => {
+        queryProjection.invalidateChangedEntities(database, changed);
+        cleanupMfaForMissingUsers();
+      });
+      // Beforeunload and provider debounce timers still hold the old shop.
+      // Revoke their write authority before returning success/reloading.
+      rendererSessions.clear();
+      rendererPurchaseRevisions.clear();
+      purchaseRevision += 1;
+      const restored = Object.keys(allowed).length;
+      console.log(JSON.stringify({ event: "cloud_archive_restored", keyCount: restored, capturedAt: archive.capturedAt }));
+      return { ok: true, keyCount: restored, capturedAt: archive.capturedAt, requiresReload: true };
+    } catch (error) {
+      console.error("[cloud-archive:restore] transaction failed:", error?.message);
+      return { ok: false, error: "restore_failed" };
+    } finally {
+      cloudArchiveRestoreInFlight = false;
     }
-    const insert = openDatabase().prepare(
-      "INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
-    );
-    const now = new Date().toISOString();
-    openDatabase().transaction(() => {
-      for (const [key, value] of Object.entries(allowed)) insert.run(key, value, now);
-      queryProjection.invalidateChangedEntities(openDatabase(), allowed);
-    })();
-    const restored = Object.keys(allowed).length;
-    // The audit log lives in the renderer's own store (autoparts_inventory_v1::
-    // auditLogs) and has just been overwritten by the archive, so there is no
-    // durable place to record this from here — the renderer writes the entry
-    // after it reloads.
-    console.log(JSON.stringify({
-      event: "cloud_archive_restored", keyCount: restored, capturedAt: archive.capturedAt,
-    }));
-    // The renderer holds the old state in memory; only a reload is honest.
-    return { ok: true, keyCount: restored, capturedAt: archive.capturedAt, requiresReload: true };
   });
 
   ipcMain.handle("license:list-mobile-devices", (event) =>

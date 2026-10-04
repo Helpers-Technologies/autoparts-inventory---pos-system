@@ -1,3 +1,4 @@
+import { CustomerCreditorInfo } from "../components/ui/CustomerCreditorInfo";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -148,15 +149,13 @@ export function DuesPage() {
   const toast = useToast();
   const { currentUser } = useAuth();
   const { customers, suppliers } = useCatalog();
-  const { salesInvoices, purchaseInvoices, settleAllDues, settleSupplierDues } = useInvoicing();
+  const { salesInvoices, purchaseInvoices, settleSupplierDues } = useInvoicing();
   const { settings } = useSettings();
-  const { customerBalance, customerCredit, supplierBalance, supplierCredit } = useReporting();
+  const { customerBalance, supplierBalance, supplierCredit } = useReporting();
   const { customerVehicles, branches } = useAutoPartsPro();
   const { vehicleMakes, vehicleModels } = useVehicleCatalog();
-  const creditPaymentEnabled = useFeatures().isEnabled("creditPayment");
 
   const canViewSales = hasPermission(currentUser, "salesInvoices");
-  const canReceiveSales = hasPermission(currentUser, "salesInvoices", "receive");
   const canViewPurchases = hasPermission(currentUser, "purchaseInvoices");
   const canPayPurchases = hasPermission(currentUser, "purchaseInvoices", "pay");
 
@@ -625,6 +624,7 @@ export function DuesPage() {
           </>
         }
       />
+      <CustomerCreditorInfo />
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
         <StatCard
@@ -1162,29 +1162,6 @@ export function DuesPage() {
                         <TD>{row.lastActivity ? formatDate(row.lastActivity) : "—"}</TD>
                         <TD className="text-end">
                           <div className="inline-flex items-center gap-1.5 justify-end">
-                            {row.type === "customer" &&
-                              canReceiveSales &&
-                              creditPaymentEnabled &&
-                              customerCredit(row.id) > 0 &&
-                              row.openInvoices > 0 && (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  className="text-emerald-700 dark:text-emerald-400 border-emerald-300 dark:border-emerald-500/40 hover:bg-emerald-50 dark:bg-emerald-500/10 gap-1"
-                                  title={`تسوية الرصيد الدائن ${formatCurrency(customerCredit(row.id), settings.currency)} من مستحقات ${row.name}`}
-                                  onClick={() =>
-                                    setSettleTarget({
-                                      id: row.id,
-                                      name: row.name,
-                                      type: "customer",
-                                      credit: customerCredit(row.id),
-                                    })
-                                  }
-                                >
-                                  <Shuffle className="w-3.5 h-3.5" />
-                                  تسوية
-                                </Button>
-                              )}
                             {row.type === "supplier" &&
                               canPayPurchases &&
                               supplierCredit(row.id) > 0 &&
@@ -1396,9 +1373,7 @@ export function DuesPage() {
             return;
           }
           const settled =
-            settleTarget.type === "customer"
-              ? settleAllDues(settleTarget.id)
-              : settleSupplierDues(settleTarget.id);
+            settleSupplierDues(settleTarget.id);
           if (settled > 0) {
             toast.success(
               "تسوية الرصيد",

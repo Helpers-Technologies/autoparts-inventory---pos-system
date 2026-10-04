@@ -18,7 +18,7 @@ import { useSettings } from "../store/SettingsContext";
 import { useToast } from "../components/ui/Toast";
 import { todayISO, uid } from "../lib/utils";
 import type { CashEntryType, PaymentMethod } from "../types";
-import { formatCurrency, formatDate, PAYMENT_METHOD_LABELS } from "../lib/format";
+import { formatCurrency, formatDate, PAYMENT_METHOD_LABELS, PAYMENT_METHOD_OPTIONS } from "../lib/format";
 import { cashBalanceByMethod, drawerCashFrom } from "../lib/cashBalance";
 import { hasPermission } from "../lib/permissions";
 import { useFeatures } from "../lib/useFeatures";
@@ -699,7 +699,7 @@ export function CashboxPage() {
           </Field>
           <Field label="طريقة الدفع">
             <Select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}>
-              {Object.entries(PAYMENT_METHOD_LABELS).filter(([k]) => k !== "credit").map(([k, v]) => (
+              {Object.entries(PAYMENT_METHOD_OPTIONS).filter(([k]) => k !== "credit").map(([k, v]) => (
                 <option key={k} value={k}>{v}</option>
               ))}
             </Select>
@@ -972,7 +972,7 @@ function CashboxInvoiceDetails({
           />
           <Select value={methodFilter} onChange={(event) => setMethodFilter(event.target.value)} aria-label="فلترة طريقة الدفع">
             <option value="all">كل طرق الدفع</option>
-            {summary.map(([methodKey]) => (
+            {summary.filter(([methodKey]) => methodKey !== "other" && methodKey !== "bank").map(([methodKey]) => (
               <option key={methodKey} value={methodKey}>{PAYMENT_METHOD_LABELS[methodKey] ?? methodKey}</option>
             ))}
           </Select>

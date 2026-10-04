@@ -164,11 +164,11 @@ describe("PROBE-C — cashbox manual entry", () => {
         amount: 250,
         description: "إيداع بنكي",
         date: "2026-06-11",
-        paymentMethod: "bank",
+        paymentMethod: "card",
       });
     });
     const entry = result.current.cashEntries.find((c) => c.id === "cash_probe_1");
-    expect(entry?.paymentMethod).toBe("bank");
+    expect(entry?.paymentMethod).toBe("card");
   });
 });
 
@@ -231,7 +231,7 @@ describe("PROBE-E — employeeSalesStats month boundaries (TZ-sensitive)", () =>
 // ── P07b: paying the balance after a return must settle to zero ───────────────
 
 describe("PROBE-RET — pay after return reaches zero (not the returned amount)", () => {
-  it("sales: 1000 invoice, paid 600, return 250, then pay 150 → remaining 0, paid", async () => {
+  it("sales: 1000 invoice, paid 600, return 250, then pay 400 → remaining 0, paid", async () => {
     const { result } = mountStore();
     let pid = "";
     act(() => { pid = result.current.addProduct(baseProduct({ name: "ريت-بيع", quantity: 1000 })).id; });
@@ -251,8 +251,8 @@ describe("PROBE-RET — pay after return reaches zero (not the returned amount)"
         lines: [makeLine(pid, 25, 10)], total: 250, refundCash: false,
       });
     });
-    expect(result.current.salesInvoices.find((s) => s.id === invId)!.remaining).toBe(150);
-    act(() => { result.current.recordSalesReceipt(invId, 150); });
+    expect(result.current.salesInvoices.find((s) => s.id === invId)!.remaining).toBe(400);
+    act(() => { result.current.recordSalesReceipt(invId, 400); });
     const inv = result.current.salesInvoices.find((s) => s.id === invId)!;
     expect(inv.remaining).toBe(0);
     expect(inv.status).toBe("paid");
@@ -288,7 +288,7 @@ describe("PROBE-RET — pay after return reaches zero (not the returned amount)"
 // ── P08/P09/P10: dues, credits & settlement (control group) ──────────────────
 
 describe("PROBE-F — customer dues / credit lifecycle", () => {
-  it("P08: settleAllDues moves overpayment credit to the oldest unpaid invoice", async () => {
+  it("P08: unpaid invoices and creditor amounts remain separate without a settlement action", async () => {
     const { result } = mountStore();
     let inv1 = "";
     await act(async () => {
@@ -308,13 +308,11 @@ describe("PROBE-F — customer dues / credit lifecycle", () => {
         paymentType: "cash", priceType: "wholesale",
       }));
     });
-    let settled = 0;
-    act(() => { settled = result.current.settleAllDues("CUST-PF"); });
-    expect(settled).toBe(30);
+    expect(result.current).not.toHaveProperty("settleAllDues");
     const i1 = result.current.salesInvoices.find((i) => i.id === inv1)!;
-    expect(i1.amountReceived).toBe(30);
-    expect(i1.remaining).toBe(70);
-    expect(result.current.customerCredit("CUST-PF")).toBe(0);
+    expect(i1.amountReceived).toBe(0);
+    expect(i1.remaining).toBe(100);
+    expect(result.current.customerCredit("CUST-PF")).toBe(30);
   });
 
   it("P09: overpaying a receipt produces credit, full cash in, consistent balance", async () => {
@@ -339,7 +337,7 @@ describe("PROBE-F — customer dues / credit lifecycle", () => {
     expect(result.current.currentCashBalance()).toBe(opening + 130);
   });
 
-  it("P10: cancel-with-credit then settle uses the credit on a later invoice", async () => {
+  it("P10: cancellation payable cannot be used to pay a later invoice", async () => {
     const { result } = mountStore();
     let invA = "", invB = "";
     await act(async () => {
@@ -360,12 +358,10 @@ describe("PROBE-F — customer dues / credit lifecycle", () => {
         paymentType: "account", priceType: "wholesale",
       })).id;
     });
-    let settled = 0;
-    act(() => { settled = result.current.settleAllDues("CUST-PF10"); });
-    expect(settled).toBe(150);
+    expect(result.current).not.toHaveProperty("settleAllDues");
     const b = result.current.salesInvoices.find((i) => i.id === invB)!;
-    expect(b.status).toBe("paid");
-    expect(result.current.customerCredit("CUST-PF10")).toBe(50);
+    expect(b.status).toBe("unpaid");
+    expect(result.current.customerCredit("CUST-PF10")).toBe(200);
   });
 });
 

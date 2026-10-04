@@ -63,9 +63,19 @@ export const CASH_PAYMENT_METHODS = [
   "card",
   "instapay",
   "vodafone",
-  "bank",
-  "other",
 ] as const;
+
+/** Available choices for new payments. Legacy labels remain for saved records. */
+export const PAYMENT_METHOD_OPTIONS: Record<string, string> = Object.fromEntries(
+  CASH_PAYMENT_METHODS.map((method) => [method, PAYMENT_METHOD_LABELS[method]]),
+);
+
+export function assertPaymentMethodAvailable(method?: string): void {
+  if (method === undefined) return;
+  if (!(CASH_PAYMENT_METHODS as readonly string[]).includes(method)) {
+    throw new Error("وسيلة الدفع غير متاحة. اختر كاش أو فيزا أو إنستاباي أو محفظة إلكترونية");
+  }
+}
 
 /**
  * Labels the shop has renamed or added, keyed `list:value`.
@@ -147,4 +157,3 @@ export function resolvePaymentLabel(paymentMethod: string, notes?: string): stri
   if (paymentMethod === "other" && notes === "رصيد دائن مستخدم") return "رصيد";
   return PAYMENT_METHOD_LABELS[paymentMethod] ?? paymentMethod;
 }
-

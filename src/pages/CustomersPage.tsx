@@ -1,3 +1,4 @@
+import { CustomerCreditorInfo } from "../components/ui/CustomerCreditorInfo";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Pencil,
@@ -36,6 +37,7 @@ import { hasPermission } from "../lib/permissions";
 import { AddressFields, type AddressDraft } from "../features/shipping/AddressFields";
 import { defaultCustomerAddress } from "../lib/shipping";
 import { normalizePhoneInput, uid } from "../lib/utils";
+import { normalizeCustomerPhone } from "@partflow/customer-phone";
 
 type Segment = "all" | "debtors" | "creditors" | "inactive";
 type SortKey = "recent" | "purchases" | "balance" | "name" | "new";
@@ -55,6 +57,14 @@ interface CustomerRow {
 
 export function CustomersPage() {
   const { customers, addCustomer, updateCustomer, deleteCustomer, archiveCustomer, nextCustomerCode } = useCatalog();
+  const duplicatedPhones = useMemo(() => {
+    const counts = new Map<string, number>();
+    customers.forEach(customer => {
+      const phone = normalizeCustomerPhone(customer.phone);
+      if (phone) counts.set(phone, (counts.get(phone) ?? 0) + 1);
+    });
+    return [...counts].filter(([, count]) => count > 1).map(([phone]) => phone);
+  }, [customers]);
   const { salesInvoices } = useInvoicing();
   const { currentUser } = useAuth();
   const { settings } = useSettings();
@@ -314,14 +324,18 @@ export function CustomersPage() {
     };
     const otherAddresses = editing?.addresses?.filter((item) => item.id !== previousDefault?.id).map((item) => ({ ...item, isDefault: false })) ?? [];
     const payload = { ...form, address: address.addressLine, addresses: [address, ...otherAddresses] };
-    if (editing) {
-      updateCustomer(editing.id, payload);
-      toast.success("تم تحديث العميل");
-    } else {
-      addCustomer(payload);
-      toast.success("تم إضافة العميل");
+    try {
+      if (editing) {
+        updateCustomer(editing.id, payload);
+        toast.success("تم تحديث العميل");
+      } else {
+        addCustomer(payload);
+        toast.success("تم إضافة العميل");
+      }
+      setOpen(false);
+    } catch (error) {
+      toast.error("تعذر حفظ العميل", error instanceof Error ? error.message : "راجع بيانات العميل وأعد المحاولة");
     }
-    setOpen(false);
   }
   function handleDelete() {
     if (!toDelete) return;
@@ -340,7 +354,7 @@ export function CustomersPage() {
       <AutoPartsHero
         icon={Users}
         title="عملاء المحل وحساباتهم"
-        description="قاعدة بيانات العملاء مع سياراتهم وأرصدتهم وسجل مشترياتهم وكشوف حساباتهم — تابع تعاملات كل عميل من مكان واحد."
+        description="قاعدة بيانات العملاء مع سياراتهم ومديونياتهم والمبالغ المستحقة للرد وسجل مشترياتهم وكشوف حساباتهم — تابع تعاملات كل عميل من مكان واحد."
         actions={
           canAddCustomer ? (
             <Button onClick={openNew} className="h-10 bg-amber-400 text-slate-950 hover:bg-amber-300">
@@ -350,6 +364,7 @@ export function CustomersPage() {
           ) : null
         }
       />
+      <CustomerCreditorInfo />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
         <StatCard
@@ -399,6 +414,11 @@ export function CustomersPage() {
           ) : undefined}
         />
         <CardBody className="space-y-3">
+          {duplicatedPhones.length > 0 && (
+            <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
+              توجد أرقام موبايل مكررة في السجلات القديمة: <span dir="ltr">{duplicatedPhones.join("، ")}</span>. عدّل رقم أحد العملاء لكل رقم مكرر. الفواتير والسجلات محفوظة.
+            </div>
+          )}
           {/* Controls: search + sort */}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[240px]">
@@ -621,6 +641,7 @@ export function CustomersPage() {
           </Field>
           <Field label="اسم العميل" required>
             <Input
+              aria-label="اسم العميل"
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
             />
@@ -631,9 +652,10 @@ export function CustomersPage() {
               // phone number. normalizePhoneInput also folds Arabic-Indic and
               // Persian digits, which is what an Arabic keyboard produces.
               type="tel"
+              aria-label="موبايل العميل"
               value={form.phone ?? ""}
               onChange={(e) => setForm({ ...form, phone: normalizePhoneInput(e.target.value) })}
-              maxLength={11}
+              maxLength={20}
               inputMode="numeric"
               dir="ltr"
               className="text-start font-mono"

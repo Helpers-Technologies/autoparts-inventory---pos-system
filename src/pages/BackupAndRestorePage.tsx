@@ -4,6 +4,8 @@ import {
   CloudUpload, CloudDownload, CheckCircle, AlertCircle, FileUp
 } from "lucide-react";
 import { cn } from "../lib/utils";
+import { CLOUD_ARCHIVE_ERRORS, cloudArchiveErrorMessage } from "../lib/cloudArchive";
+import { CustomerPhoneConflictError } from "@partflow/customer-phone";
 import { PageHeader } from "../components/layout/AppLayout";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
@@ -232,21 +234,7 @@ export function BackupAndRestorePage() {
     return () => { active = false; };
   }, [currentUser?.id, currentUser?.role, cloudArchiveRefreshKey]);
 
-  const CLOUD_ARCHIVE_ERRORS: Record<string, string> = {
-    not_authorized: "النسخ الاحتياطي السحابي متاح للمالك فقط",
-    cloud_backup_not_licensed: "ميزة النسخة السحابية غير مفعلة على الترخيص الحالي",
-    passphrase_too_short: "كلمة سر النسخة يجب ألا تقل عن 12 حرفًا",
-    invalid_password: "كلمة مرور حسابك غير صحيحة",
-    passphrase_not_set: "اضبط كلمة سر النسخة السحابية أولًا",
-    passphrase_required: "اكتب كلمة سر النسخة السحابية",
-    wrong_passphrase: "كلمة سر النسخة غير صحيحة",
-    archive_not_found: "لا توجد نسخة سحابية محفوظة بعد",
-    archive_too_large: "حجم بيانات المتجر تجاوز الحد المسموح للنسخة السحابية",
-    license_inactive: "ترخيص البرنامج غير نشط",
-    not_configured: "خدمة السحابة غير مهيأة في هذا الإصدار",
-    online_service_unavailable: "تعذر الاتصال بالخدمة؛ تحقق من الإنترنت",
-    timeout: "انتهت مهلة الاتصال بالخدمة",
-  };
+
 
   async function saveCloudPassphrase() {
     if (cloudPassphrase.length < 12) {
@@ -297,28 +285,40 @@ export function BackupAndRestorePage() {
     if (!api) return;
     setCloudArchiveBusy(true);
     setCloudRestoreError("");
-    const result = await api(cloudRestorePassphrase);
-    setCloudArchiveBusy(false);
-    if (result.ok) {
-      setCloudRestorePreview(result);
-      return;
-    }
     setCloudRestorePreview(null);
-    setCloudRestoreError(CLOUD_ARCHIVE_ERRORS[result.error] || "تعذر قراءة النسخة السحابية");
+    try {
+      const result = await api(cloudRestorePassphrase);
+      if (result.ok) setCloudRestorePreview(result);
+      else setCloudRestoreError(cloudArchiveErrorMessage(result.error, "تعذر قراءة النسخة السحابية"));
+    } catch {
+      setCloudRestoreError("تعذر الاتصال بالبرنامج لفحص النسخة؛ أعد المحاولة");
+    } finally {
+      setCloudArchiveBusy(false);
+    }
   }
 
   async function confirmCloudRestore() {
     const api = window.desktopAPI?.license?.restoreCloudArchive;
     if (!api) return;
     setCloudArchiveBusy(true);
-    const result = await api(cloudRestorePassphrase);
-    setCloudArchiveBusy(false);
-    if (!result.ok) {
-      setCloudRestoreError(CLOUD_ARCHIVE_ERRORS[result.error] || "تعذر استعادة النسخة السحابية");
-      return;
+    setCloudRestoreError("");
+    let reloadPending = false;
+    try {
+      const result = await api(cloudRestorePassphrase);
+      if (!result.ok) {
+        setCloudRestorePreview(null);
+        setCloudRestoreError(cloudArchiveErrorMessage(result.error, "تعذر استعادة النسخة السحابية"));
+        return;
+      }
+      toast.success("تمت الاستعادة", "سيتم إعادة تشغيل الواجهة؛ سجل الدخول لعرض البيانات المستعادة");
+      reloadPending = true;
+      setTimeout(() => window.location.reload(), 1200);
+    } catch {
+      setCloudRestorePreview(null);
+      setCloudRestoreError("تعذر تأكيد نتيجة الاستعادة؛ أعد فتح البرنامج للتحقق من البيانات قبل المحاولة مجددًا");
+    } finally {
+      if (!reloadPending) setCloudArchiveBusy(false);
     }
-    toast.success("تمت الاستعادة", "سيتم إعادة تشغيل الواجهة الآن");
-    setTimeout(() => window.location.reload(), 1200);
   }
 
   // Product import
@@ -401,17 +401,29 @@ export function BackupAndRestorePage() {
     if (!dataImportEnabled || !canAddCustomer) return;
     const valid = customerRows.filter((r) => !r.error);
     if (!valid.length) return;
-    valid.forEach((r) => {
-      addCustomer({
-        code: undefined,
-        name: r.name,
-        phone: r.phone || undefined,
-        address: r.address || undefined,
-        notes: r.notes || undefined,
-        archived: false,
-      });
-    });
-    toast.success(`تم استيراد ${valid.length} عميل`);
+    let imported = 0, skipped = 0;
+    for (const [index, r] of valid.entries()) {
+      try {
+        addCustomer({
+          code: undefined,
+          name: r.name,
+          phone: r.phone || undefined,
+          address: r.address || undefined,
+          notes: r.notes || undefined,
+          archived: false,
+        });
+        imported++;
+      } catch (error) {
+        if (error instanceof CustomerPhoneConflictError) {
+          skipped++;
+          continue;
+        }
+        setCustomerRows(valid.slice(index));
+        toast.error("تعذر استيراد باقي العملاء", error instanceof Error ? error.message : "راجع بيانات الملف");
+        return;
+      }
+    }
+    toast.success(`تم استيراد ${imported} عميل`, skipped ? `تم تخطي ${skipped} عميل لأن رقم الموبايل مسجل بالفعل` : undefined);
     setCustomerImported(true);
     setCustomerRows([]);
   }
@@ -786,6 +798,7 @@ export function BackupAndRestorePage() {
                         </Button>
                         <input
                           ref={customerFileRef}
+                          aria-label="ملف العملاء CSV"
                           type="file"
                           accept=".csv,.txt"
                           className="hidden"
@@ -979,7 +992,7 @@ export function BackupAndRestorePage() {
       {/* Cloud restore */}
       <Dialog
         open={cloudRestoreDialogOpen}
-        onClose={() => setCloudRestoreDialogOpen(false)}
+        onClose={() => { if (!cloudArchiveBusy) setCloudRestoreDialogOpen(false); }}
         title="استعادة من النسخة السحابية"
       >
         <div className="space-y-4" dir="rtl">
@@ -987,7 +1000,9 @@ export function BackupAndRestorePage() {
             <Input
               type="password"
               value={cloudRestorePassphrase}
-              onChange={(e) => setCloudRestorePassphrase(e.target.value)}
+              aria-label="كلمة سر النسخة السحابية"
+              disabled={cloudArchiveBusy}
+              onChange={(e) => { setCloudRestorePassphrase(e.target.value); setCloudRestorePreview(null); setCloudRestoreError(""); }}
               placeholder="نفس الكلمة المستخدمة عند التفعيل"
               autoComplete="off"
             />
@@ -1003,16 +1018,16 @@ export function BackupAndRestorePage() {
             </div>
           )}
           <div className="flex gap-2 justify-end">
-            <Button variant="outline" onClick={() => setCloudRestoreDialogOpen(false)}>
+            <Button variant="outline" disabled={cloudArchiveBusy} onClick={() => setCloudRestoreDialogOpen(false)}>
               إلغاء
             </Button>
             {!cloudRestorePreview ? (
               <Button onClick={previewCloudRestore} disabled={cloudArchiveBusy || !cloudRestorePassphrase}>
-                معاينة
+                {cloudArchiveBusy ? "جارٍ الفحص…" : "معاينة"}
               </Button>
             ) : (
               <Button onClick={confirmCloudRestore} disabled={cloudArchiveBusy}>
-                استعادة الآن
+                {cloudArchiveBusy ? "جارٍ الاستعادة…" : "استعادة الآن"}
               </Button>
             )}
           </div>

@@ -8,6 +8,8 @@ db.exec("CREATE TABLE kv_store(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_
 const put=db.prepare("INSERT INTO kv_store VALUES(?,?,?)");
 const prefix="autoparts_inventory_v1::";
 const now="2026-09-27T00:00:00.000Z";
+// First-run canonical writes must succeed before a projection exists.
+assert.doesNotThrow(() => projection.syncChangedEntities(db, { [prefix + "customers"]: "[]" }));
 const collections={
   salesInvoices:[
     {id:"s2",invoiceNumber:"INV-2",date:"2026-09-27",customerId:"c1",customerName:"Ahmed",total:20,amountReceived:5,remaining:15,status:"partial",lines:[{id:"l2",productId:"p1",productName:"Brake Pad",quantity:1,subtotal:20,costPrice:10}]},
@@ -24,6 +26,26 @@ for(const [entity,rows] of Object.entries(collections)){
 put.run(`${prefix}settings`,JSON.stringify({openingBalance:0}),now);
 projection.createSchema(db);
 projection.runUpgrade(db);
+// Empty history manifest writes must leave the completed index usable.
+const emptyEntries = { [prefix + "salesReturns"]: '"__partflow_chunked__"', [prefix + "salesReturns#meta"]: JSON.stringify({ chunks: 0, size: 500, total: 0 }) };
+db.transaction(() => {
+  const previous = projection.captureChangedEntities(db, emptyEntries);
+  for (const [key, value] of Object.entries(emptyEntries)) db.prepare("UPDATE kv_store SET value=?,updated_at=? WHERE key=?").run(value, now, key);
+  projection.syncChangedEntities(db, emptyEntries, previous);
+})();
+assert.doesNotThrow(() => projection.ensureEntity(db, "salesReturns"));
+// The first supplier/customer chunk has no old physical row on fresh installs.
+const emptyCatalog = "suppliers";
+db.prepare("DELETE FROM kv_store WHERE key=?").run(prefix + emptyCatalog + "#0000");
+db.prepare("UPDATE kv_store SET value=? WHERE key=?").run(JSON.stringify({ chunks: 0, size: 500, total: 0 }), prefix + emptyCatalog + "#meta");
+projection.rebuildEntity(db, emptyCatalog);
+db.transaction(() => {
+  const entries = { [prefix + emptyCatalog + "#0000"]: JSON.stringify(collections.suppliers), [prefix + emptyCatalog + "#meta"]: JSON.stringify({ chunks: 1, size: 500, total: 1 }) };
+  const previous = projection.captureChangedEntities(db, entries);
+  for (const [key, value] of Object.entries(entries)) db.prepare("INSERT INTO kv_store VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").run(key, value, now);
+  projection.syncChangedEntities(db, entries, previous);
+})();
+assert.equal(projection.catalogDetail(db, "suppliers", "v1").name, "Vendor");
 assert.equal(projection.queryPage(db,"salesInvoices",{page:0,pageSize:1}).rows[0].id,"s2");
 assert.equal(projection.queryPage(db,"salesInvoices",{outstanding:true,page:0,pageSize:30}).total,1);
 assert.equal(projection.recordDetail(db,"salesInvoices","s1").invoiceNumber,"INV-1");
@@ -61,5 +83,22 @@ const markerBefore=db.prepare("SELECT * FROM pf_query_projection_meta WHERE enti
 db.prepare("UPDATE kv_store SET value='not-json',updated_at=? WHERE key=?").run("2026-09-27T00:00:02.000Z",`${prefix}salesInvoices#0000`);
 assert.throws(()=>projection.rebuildEntity(db,"salesInvoices"));
 assert.deepEqual(db.prepare("SELECT * FROM pf_query_projection_meta WHERE entity='salesInvoices'").get(),markerBefore);
+const returns=[
+  {id:"ret-card",returnNumber:"RET-CARD",date:"2026-10-04",customerId:"c1",customerName:"Ahmed",originalInvoiceId:"s1",originalInvoiceNumber:"INV-1",total:4,refundCash:false,refundAmount:4,refundPayments:[{paymentMethod:"card",amount:4}],lines:[]},
+  {id:"ret-unpaid",returnNumber:"RET-UNPAID",date:"2026-10-04",customerId:"c1",customerName:"Ahmed",originalInvoiceId:"s2",originalInvoiceNumber:"INV-2",total:3,refundCash:false,refundAmount:0,refundPayments:[],lines:[]},
+  {id:"ret-old",returnNumber:"RET-OLD",date:"2026-09-27",customerId:"c1",customerName:"Ahmed",originalInvoiceId:"s2",originalInvoiceNumber:"INV-2",total:2,refundCash:false,lines:[]},
+];
+db.transaction(()=>{
+  const entries={[`${prefix}salesReturns#0000`]:JSON.stringify(returns),[`${prefix}salesReturns#meta`]:JSON.stringify({chunks:1,size:500,total:3})};
+  const previous=projection.captureChangedEntities(db,entries);
+  for(const [key,value] of Object.entries(entries)) db.prepare("UPDATE kv_store SET value=?,updated_at=? WHERE key=?").run(value,"2026-10-04T09:00:00Z",key);
+  projection.syncChangedEntities(db,entries,previous);
+})();
+const cardReturns=projection.queryPage(db,"salesReturns",{refundMode:"card",page:0,pageSize:30});
+assert.equal(cardReturns.total,1);
+assert.deepEqual(cardReturns.rows[0].refundPaymentMethods,["card"]);
+assert.equal(cardReturns.rows[0].refundAmount,4);
+assert.equal(projection.queryPage(db,"salesReturns",{refundMode:"no-refund",page:0,pageSize:30}).rows[0].id,"ret-unpaid");
+assert.equal(projection.queryPage(db,"salesReturns",{refundMode:"historical",page:0,pageSize:30}).rows[0].id,"ret-old");
 console.log(JSON.stringify({ok:true,records:db.prepare("SELECT COUNT(*) count FROM pf_query_records").get().count,integrity:db.pragma("integrity_check",{simple:true})}));
 db.close();

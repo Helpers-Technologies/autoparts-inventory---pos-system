@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
@@ -8,6 +9,18 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
 export default defineConfig({
   base: './',
   plugins: [react()],
+  resolve: {
+    alias: {
+      '@partflow/customer-phone': fileURLToPath(new URL('./electron/customer-phone.cjs', import.meta.url)),
+    },
+  },
+  // This browser-safe module is shared with Electron's CommonJS storage
+  // policy. Dev serves source modules as ESM, so pre-bundle it just as the
+  // production build does; otherwise named imports abort before React mounts.
+  optimizeDeps: {
+    entries: ['./index.html'],
+    include: ['@partflow/customer-phone'],
+  },
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },

@@ -355,7 +355,7 @@ function visitCanonical(db, entity, visitor) {
 
 function rowArgs(entity, row, chunkIndex, ordinal) {
   const config = ENTITY_CONFIG[entity] || {};
-  const paid = entity === "salesInvoices" ? row.amountReceived : entity === "purchaseInvoices" ? row.amountPaid : row.amount;
+  const paid = entity === "salesInvoices" ? row.amountReceived : entity === "purchaseInvoices" ? row.amountPaid : entity === "salesReturns" ? row.refundAmount : row.amount;
   return {
     entity,
     id: text(row.id || row.clientOpId || `${chunkIndex}:${ordinal}`),
@@ -366,7 +366,7 @@ function rowArgs(entity, row, chunkIndex, ordinal) {
     partyId: text(row[config.partyId]),
     partyName: text(row[config.partyName]),
     driverName: text(row.driverName || (entity === "quotations" ? row.vehicleLabel : row.originalInvoiceNumber)), status: text(row.status || row.type),
-    paymentType: text(row.paymentType || (entity === "salesReturns" ? (row.refundCash ? "cash" : "credit") : "")), paymentMethod: text(row.paymentMethod || (entity === "quotations" ? row.priceTierName : "")),
+    paymentType: text(row.paymentType || (entity === "salesReturns" ? (Array.isArray(row.refundPayments) ? row.refundPayments.length > 0 ? "refund" : "debt" : row.refundCash ? "cash" : "credit") : "")), paymentMethod: text(row.paymentMethod || (entity === "salesReturns" && Array.isArray(row.refundPayments) ? [...new Set(row.refundPayments.map((payment) => payment.paymentMethod))].join(",") : entity === "quotations" ? row.priceTierName : "")),
     branchId: text(row.branchId),
     dueDate: text(row.paymentDueDate || row.dueDate || row.validUntil),
     referenceId: text(row.originalInvoiceId || row.referenceId),
@@ -730,6 +730,9 @@ function captureChangedEntities(db, entries) {
 
 function syncChangedEntities(db, entries, previous = {}) {
   if (!entries || typeof entries !== "object") return;
+  // First-run canonical writes precede the initial projection upgrade.
+  // They must be durable even though no derived schema exists yet.
+  if (!tableExists(db, "pf_query_projection_meta")) return;
   for (const entity of Object.keys(ENTITY_CONFIG)) {
     const marker = db.prepare("SELECT * FROM pf_query_projection_meta WHERE entity=?").get(entity);
     if (!marker) continue;
@@ -741,6 +744,13 @@ function syncChangedEntities(db, entries, previous = {}) {
       return match ? { key, index: Number(match[1]), value } : null;
     }).filter(Boolean);
     if (!chunks.length || related.some(([key, value]) => key === base && value !== TOMBSTONE)) {
+      // Hydrating an empty history may persist only its tombstone/manifest.
+      // Refresh that empty projection in this transaction so sales:create
+      // stays available after visiting the invoice list.
+      if (canonicalState(db, entity).count === 0) {
+        rebuildEntity(db, entity);
+        continue;
+      }
       db.prepare("DELETE FROM pf_query_projection_meta WHERE entity=?").run(entity);
       continue;
     }
@@ -749,7 +759,10 @@ function syncChangedEntities(db, entries, previous = {}) {
         const prepared = statements(db);
         let projectedCountDelta = 0;
         for (const chunk of chunks) {
-          const oldRows = previous[chunk.key] == null ? null : JSON.parse(previous[chunk.key]);
+          const opensAppendChunk = Number(marker.canonical_count) % 500 === 0
+            && chunk.index === Math.ceil(Number(marker.canonical_count) / 500);
+          const oldRows = previous[chunk.key] == null && opensAppendChunk
+            ? [] : previous[chunk.key] == null ? null : JSON.parse(previous[chunk.key]);
           const nextRows = JSON.parse(chunk.value);
           if (!Array.isArray(oldRows) || !Array.isArray(nextRows)) throw new Error("invalid_catalog_chunk");
           const oldMap = new Map(oldRows.map((row, ordinal) => [text(row?.id), { row, ordinal, json: JSON.stringify(row) }]));
@@ -897,7 +910,12 @@ function filtersFor(entity, input = {}) {
   if (input.branchId) { clauses.push("branch_id = @branchId"); params.branchId = text(input.branchId); }
   if (input.payment === "account") clauses.push("payment_type = 'account'");
   else if (input.payment) { clauses.push("payment_method = @payment"); params.payment = text(input.payment); }
-  if (input.refundMode) { clauses.push("payment_type = @refundMode"); params.refundMode = text(input.refundMode); }
+  if (input.refundMode) {
+    params.refundMode = text(input.refundMode);
+    if (input.refundMode === "no-refund") clauses.push("payment_type = 'debt'");
+    else if (input.refundMode === "historical") clauses.push("payment_type = 'credit'");
+    else clauses.push("(instr(',' || payment_method || ',', ',' || @refundMode || ',') > 0 OR (payment_method = '' AND payment_type = @refundMode))");
+  }
   if (input.from) { clauses.push("date >= @from"); params.from = text(input.from); }
   if (input.to) { clauses.push("date <= @toEnd"); params.toEnd = `${text(input.to)}\uffff`; }
   if (input.dueFrom) { clauses.push("due_date >= @dueFrom"); params.dueFrom = text(input.dueFrom); }
@@ -914,7 +932,7 @@ function summaryToObject(row, entity) {
   if (entity === "salesInvoices") return { ...common, invoiceNumber: row.number, customerId: row.party_id, customerName: row.party_name, driverName: row.driver_name || undefined, paymentType: row.payment_type, paymentMethod: row.payment_method || undefined, total: row.total, amountReceived: row.paid, remaining: row.remaining, overpayment: row.overpayment, cancelled: Boolean(row.cancelled), lines: [] };
   if (entity === "purchaseInvoices") return { ...common, invoiceNumber: row.number, supplierId: row.party_id, supplierName: row.party_name, total: row.total, amountPaid: row.paid, remaining: row.remaining, overpayment: row.overpayment, lines: [] };
   if (entity === "stockMovements") return { ...common, productId: row.party_id, productName: row.party_name, type: row.status, quantity: row.quantity, referenceId: row.number || undefined };
-  if (entity === "salesReturns") return { ...common, returnNumber: row.number, customerId: row.party_id, customerName: row.party_name, originalInvoiceId: row.reference_id, originalInvoiceNumber: row.driver_name, total: row.total, refundCash: row.payment_type === "cash", lines: [] };
+  if (entity === "salesReturns") return { ...common, returnNumber: row.number, customerId: row.party_id, customerName: row.party_name, originalInvoiceId: row.reference_id, originalInvoiceNumber: row.driver_name, total: row.total, refundCash: row.payment_type === "cash" || row.payment_method.split(",").includes("cash"), ...(row.payment_type === "refund" || row.payment_type === "debt" ? { refundAmount: row.paid, refundPaymentMethods: row.payment_method ? row.payment_method.split(",") : [] } : {}), lines: [] };
   if (entity === "purchaseReturns") return { ...common, returnNumber: row.number, supplierId: row.party_id, supplierName: row.party_name, originalInvoiceId: row.reference_id, originalInvoiceNumber: row.driver_name, total: row.total, lines: [] };
   if (entity === "quotations") return { ...common, quotationNumber: row.number, customerId: row.party_id, customerName: row.party_name, vehicleLabel: row.driver_name || undefined, validUntil: row.due_date || undefined, priceTierName: row.payment_method || undefined, total: row.total, lines: [] };
   return { ...common, number: row.number, partyId: row.party_id, partyName: row.party_name, total: row.total, remaining: row.remaining, archived: Boolean(row.archived) };

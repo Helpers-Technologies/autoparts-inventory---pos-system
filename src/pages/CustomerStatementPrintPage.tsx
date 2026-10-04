@@ -26,8 +26,8 @@ export function CustomerStatementPrintPage() {
     // BUG-05: refunds reference the RETURN id, and the store caps them at the
     // amount actually paid — so the statement must use the real refund entries
     // (madin) plus the full return value (daen) instead of assuming a net-zero
-    // cash return. Credit settlements (settleAllDues) move money between
-    // invoices with no cash entry at all, so they are reconstructed per invoice.
+    // refund. Historical credit settlements moved money between invoices
+    // without a payment entry, so they are reconstructed per invoice.
     const returnIdsByInvoice = new Map<string, Set<string>>();
     partyReturns.forEach((r) => {
       const set = returnIdsByInvoice.get(r.originalInvoiceId) ?? new Set<string>();
@@ -86,7 +86,7 @@ export function CustomerStatementPrintPage() {
           madin: ce.amount < 0 ? Math.abs(ce.amount) : 0,
           daen: ce.amount > 0 ? ce.amount : 0,
         })),
-      // Credit settlements: recognized money with no cash entry (settleAllDues)
+      // Historical credit settlements: recognized money without a payment entry.
       ...invoices.flatMap((inv) => {
         const cashNet = cashNetByRef.get(inv.id) ?? 0;
         const refundsNet = [...(returnIdsByInvoice.get(inv.id) ?? [])].reduce(

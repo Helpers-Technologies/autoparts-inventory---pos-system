@@ -21,6 +21,7 @@ import { useFeatures } from "../../lib/useFeatures";
 import { AppLayoutControlsProvider } from "./AppLayoutControls";
 import { UpdateBanner } from "../updates/UpdateBanner";
 import { useMobileStockOps } from "../../features/mobile/useMobileStockOps";
+import { useLicenseTiming } from "../../lib/useLicenseTiming";
 
 const WHATS_NEW_KEY = "whatsNew_lastSeenVersion";
 
@@ -40,7 +41,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const isPos = location.pathname === "/pos";
   const [posSidebarOpen, setPosSidebarOpen] = useState(false);
   const [renewDismissed, setRenewDismissed] = useState(false);
-  const [subDaysLeft, setSubDaysLeft] = useState<number | null>(null);
+  const { subscriptionRemainingDays: subDaysLeft } = useLicenseTiming(licenseStatus?.license);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // "What's New": after the installed version changes, show the highlights of
@@ -95,27 +96,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [isLocked]);
 
-  // Proactive renewal reminder: warn when a limited subscription is within 14
-  // days of expiry so the owner can renew before the system locks. Computed in
-  // an effect (re-checked hourly) to keep render pure.
-  const expiresAt =
-    licenseStatus?.license?.subscriptionType === "limited"
-      ? licenseStatus.license.subscriptionExpiresAt
-      : null;
-  useEffect(() => {
-    if (!expiresAt) {
-      setSubDaysLeft(null);
-      return;
-    }
-    const compute = () =>
-      setSubDaysLeft(
-        Math.ceil((new Date(expiresAt).getTime() - Date.now()) / 86400000),
-      );
-    compute();
-    const id = window.setInterval(compute, 60 * 60 * 1000);
-    return () => window.clearInterval(id);
-  }, [expiresAt]);
+  // Share the signed expiry and day counter with the licence details page.
   const showRenewBanner =
+    licenseStatus?.state === "active" &&
     subDaysLeft !== null &&
     subDaysLeft >= 0 &&
     subDaysLeft <= 14 &&

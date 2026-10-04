@@ -12,7 +12,7 @@
  * TC-MSD-001 through TC-MSD-006
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { renderHook, act, cleanup } from "@testing-library/react";
+import { renderHook, act, cleanup, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { webcrypto } from "node:crypto";
 import { AppProvider, useApp } from "../../../src/store/AppContext";
@@ -22,6 +22,7 @@ import * as storage from "../../../src/lib/storage";
 import { useCatalog } from "../../../src/store/CatalogContext";
 import { useInvoicing } from "../../../src/store/InvoicingContext";
 import { prepareDeliveryOrder } from "../../../src/store/ShippingContext";
+import { cashBalanceByMethod, drawerCashFrom } from "../../../src/lib/cashBalance";
 
 if (!globalThis.crypto?.subtle) {
   Object.defineProperty(globalThis, "crypto", { value: webcrypto });
@@ -83,6 +84,46 @@ afterEach(() => {
 });
 
 describe("sale commit durability", () => {
+  it.each(["cash", "card", "instapay", "vodafone"] as const)("returns a %s payment to its original channel, without creating spendable credit", async (paymentMethod) => {
+    const { result } = mountStore();
+    let productId = "";
+    act(() => { productId = result.current.addProduct(baseProduct({ quantity: 20 })).id; });
+    let invoiceId = "";
+    await act(async () => {
+      invoiceId = (await result.current.addSalesInvoice({ invoiceNumber: `REFUND-${paymentMethod}`, date: "2026-10-04", customerId: "refund-customer", customerName: "عميل",
+        lines: [line(productId, 1, 100)], total: 100, amountReceived: 100, paymentMethod, paymentType: "cash", priceType: "wholesale" })).id;
+    });
+    const beforeDrawer = drawerCashFrom(cashBalanceByMethod(result.current.cashEntries, result.current.settings.openingBalance));
+    let returnId = "";
+    act(() => {
+      const invoice = result.current.salesInvoices.find((item) => item.id === invoiceId)!;
+      const ret = result.current.addSalesReturn({ originalInvoiceId: invoiceId, originalInvoiceNumber: invoice.invoiceNumber,
+        customerId: invoice.customerId, customerName: invoice.customerName, date: "2026-10-04", lines: invoice.lines, total: 100, refundCash: false });
+      returnId = ret.id;
+      expect(ret.refundPayments).toEqual([{ paymentMethod, amount: 100 }]);
+      expect(ret.refundAmount).toBe(100);
+    });
+    expect(result.current.cashEntries.find((item) => item.referenceId === returnId)).toMatchObject({ amount: -100, paymentMethod });
+    const afterDrawer = drawerCashFrom(cashBalanceByMethod(result.current.cashEntries, result.current.settings.openingBalance));
+    expect(afterDrawer).toBe(beforeDrawer - (paymentMethod === "cash" ? 100 : 0));
+    expect(result.current.salesInvoices.find((item) => item.id === invoiceId)).toMatchObject({ amountReceived: 0, remaining: 0, status: "paid" });
+    expect(result.current.customerCredit("refund-customer")).toBe(0);
+    expect(result.current.products.find((item) => item.id === productId)?.quantity).toBe(20);
+    // Returns use the provider's two-second persistence debounce.
+    await waitFor(() => {
+      expect(storage.lsGet<import("../../../src/types").SalesReturn[]>("salesReturns", []).find((ret) => ret.id === returnId)?.refundPayments).toEqual([{ paymentMethod, amount: 100 }]);
+      expect(storage.lsGet<import("../../../src/types").CashEntry[]>("cashEntries", []).find((entry) => entry.referenceId === returnId)).toMatchObject({ paymentMethod, amount: -100 });
+    }, { timeout: 4000 });
+  });
+
+  it("rejects a missing original invoice before altering stock or recording any refund", () => {
+    const { result } = mountStore();
+    const before = { products: result.current.products, returns: result.current.salesReturns, cash: result.current.cashEntries };
+    expect(() => result.current.addSalesReturn({ originalInvoiceId: "missing", originalInvoiceNumber: "missing", customerId: "missing", customerName: "missing", date: "2026-10-04", lines: [], total: 100, refundCash: true })).toThrow();
+    expect(result.current.products).toBe(before.products);
+    expect(result.current.salesReturns).toBe(before.returns);
+    expect(result.current.cashEntries).toBe(before.cash);
+  });
   it("persists explicit branch consumption and delivery with the invoice", async () => {
     const { result } = mountStore();
     let productId = "";
@@ -171,7 +212,7 @@ describe("sale commit durability", () => {
     expect(result.current.auditLogs).toBe(before.auditLogs);
   });
 
-  it("settles credit in the sale commit without booking it as cash", async () => {
+  it("rejects removed balance payment and preserves the creditor amount", async () => {
     const { result } = mountStore();
     let productId = "";
     act(() => {
@@ -186,26 +227,15 @@ describe("sale commit durability", () => {
       });
     });
     const cashBefore = result.current.currentCashBalance();
-    let invoiceId = "";
-    await act(async () => {
-      const invoice = await result.current.addSalesInvoice({
-        invoiceNumber: "CREDIT-TARGET", date: "2026-09-15",
-        customerId: "credit-customer", customerName: "عميل",
-        lines: [line(productId, 1, 100)], total: 100, amountReceived: 60,
-        paymentType: "account", priceType: "wholesale",
-      }, { customerCredit: { customerId: "credit-customer", amount: 40 } });
-      invoiceId = invoice.id;
-      expect(invoice.remaining).toBe(0);
-      expect(invoice.amountReceived).toBe(100);
-    });
-    expect(result.current.currentCashBalance()).toBe(cashBefore + 60);
-    expect(result.current.customerCredit("credit-customer")).toBe(0);
-    const persisted = storage.lsGet<import("../../../src/types").SalesInvoice[]>(
-      "salesInvoices", [],
-    );
-    expect(persisted.find((invoice) => invoice.id === invoiceId)?.remaining).toBe(0);
-    expect(persisted.find((invoice) => invoice.invoiceNumber === "CREDIT-SOURCE")?.overpayment)
-      .toBeUndefined();
+    await expect(result.current.addSalesInvoice({
+      invoiceNumber: "CREDIT-TARGET", date: "2026-09-15", customerId: "credit-customer", customerName: "Customer",
+      lines: [line(productId, 1, 100)], total: 100, amountReceived: 60, paymentType: "account", priceType: "wholesale",
+    }, { customerCredit: { customerId: "credit-customer", amount: 40 } } as unknown as NonNullable<Parameters<typeof result.current.addSalesInvoice>[1]>)).rejects.toThrow();
+    expect(result.current.currentCashBalance()).toBe(cashBefore);
+    expect(result.current.customerCredit("credit-customer")).toBe(40);
+    expect(result.current).not.toHaveProperty("applyCustomerCredit");
+    expect(result.current).not.toHaveProperty("settleAllDues");
+
   });
 });
 
@@ -400,7 +430,7 @@ describe("money and stock defects — TC-MSD", () => {
     const debtAfterReturn = result.current.customerBalance(customerId);
     expect(debtAfterReturn).toBe(600);
 
-    act(() => { result.current.settleAllDues(customerId); });
+    expect(result.current).not.toHaveProperty("settleAllDues");
 
     // Settling may only ever reduce what the customer owes.
     expect(result.current.customerBalance(customerId)).toBeLessThanOrEqual(debtAfterReturn);

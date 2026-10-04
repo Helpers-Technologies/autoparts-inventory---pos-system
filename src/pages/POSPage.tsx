@@ -104,7 +104,7 @@ import {
   vehicleDisplayName,
 } from "../store/AutoPartsProContext";
 import { useVehicleCatalog } from "../store/VehicleCatalogContext";
-import { computeCreditPaymentView } from "../store/_pure";
+import { computeSalesPaymentView } from "../store/_pure";
 import { OpenShiftDialog } from "../components/shifts/OpenShiftDialog";
 import { CloseShiftDialog } from "../components/shifts/CloseShiftDialog";
 import { ShiftReportModal } from "../components/shifts/ShiftReportModal";
@@ -318,7 +318,6 @@ export function POSPage() {
   const vehicleCatalog = useVehicleCatalog();
   const { isEnabled } = useFeatures();
   const multiSalePricesEnabled = isEnabled("multiSalePrices");
-  const creditPaymentEnabled = isEnabled("creditPayment");
   const creditSalesEnabled = isEnabled("creditSales");
   const returnsEnabled = isEnabled("returns");
   const barcodeSystemEnabled = isEnabled("barcodeSystem");
@@ -434,7 +433,6 @@ export function POSPage() {
   const [customerId, setCustomerId] = useState("");
   const [paymentType, setPaymentType] = useState<SalesPaymentType>("cash");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
-  const [useCredit, setUseCredit] = useState(false);
   const [discount, setDiscount] = useState<number>(0);
   const [discountCodeInput, setDiscountCodeInput] = useState("");
   const [appliedDiscountCodeId, setAppliedDiscountCodeId] = useState("");
@@ -678,18 +676,10 @@ export function POSPage() {
   );
   const itemsNet = Math.max(0, gross - (discount || 0));
   const invoiceNet = itemsNet + (delivery.shippingFee || 0);
-  const creditAvailable = customerId
-    ? Math.max(0, -(queryBackedCustomers
-        ? Number(selectedCustomer?.financialSummary?.balance || 0)
-        : customerBalance(customerId)))
-    : 0;
-
-  const { creditApplied, remainingDue, customerChange } =
-    computeCreditPaymentView({
+  const { remainingDue, customerChange } =
+    computeSalesPaymentView({
       invoiceNet,
       amountReceived,
-      creditAvailable,
-      useCredit,
     });
 
   // Auto-adjust amountReceived on cash / discount change
@@ -702,19 +692,13 @@ export function POSPage() {
       setAmountReceived(0);
       return;
     }
-    const cr = useCredit ? Math.min(creditAvailable, invoiceNet) : 0;
-    setAmountReceived(Math.max(0, invoiceNet - cr));
+    setAmountReceived(invoiceNet);
   }, [
     paymentType,
     invoiceNet,
-    useCredit,
-    creditAvailable,
     delivery.collectOnDelivery,
   ]);
 
-  useEffect(() => {
-    if (delivery.collectOnDelivery) setUseCredit(false);
-  }, [delivery.collectOnDelivery]);
 
   useEffect(() => {
     if (!appliedDiscountCodeId) return;
@@ -1248,8 +1232,6 @@ export function POSPage() {
               ...deliveryOrders.filter((item) => item.id !== deliveryOrder.id),
             ]
           : undefined,
-        customerCredit:
-          creditApplied > 0 ? { customerId, amount: creditApplied } : undefined,
       });
     } catch (error) {
       toast.error(
@@ -1345,7 +1327,7 @@ export function POSPage() {
     setAppliedDiscountCodeId("");
     setNotes(held.notes);
     setPaymentType(held.paymentType);
-    setPaymentMethod(held.paymentMethod);
+    setPaymentMethod(held.paymentMethod === "other" || held.paymentMethod === "bank" ? "cash" : held.paymentMethod);
     setSelectedVehicleId(held.selectedVehicleId);
     setSelectedBranchId(held.selectedBranchId);
     setDelivery(held.delivery ?? EMPTY_DELIVERY);
@@ -1388,7 +1370,7 @@ export function POSPage() {
     setDiscountCodeInput("");
     setAppliedDiscountCodeId("");
     setAmountReceived(0);
-    setUseCredit(false);
+
     setNotes("");
     setDelivery(EMPTY_DELIVERY);
     setBarcodeInput("");
@@ -1399,7 +1381,7 @@ export function POSPage() {
 
   return (
     <div
-      className="flex h-full min-h-0 flex-col gap-2 overflow-hidden"
+      className="flex h-full min-h-0 flex-col gap-2 overflow-x-hidden overflow-y-auto lg:overflow-hidden"
       dir="rtl"
     >
       <DeliveryReviewDialog
@@ -1534,7 +1516,7 @@ export function POSPage() {
                 className="h-8 text-xs px-2.5"
               >
                 <FileText className="w-3.5 h-3.5 ml-1 text-brand-600" />
-                تقرير الوردية
+                تقرير الوردية الحالية المفتوحة
               </Button>
 
               <Button
@@ -1574,13 +1556,14 @@ export function POSPage() {
       {/* Main resizable split */}
       <div
         ref={splitContainerRef}
-        className="flex-1 min-h-0 flex flex-col lg:flex-row gap-4 lg:gap-2"
+        className="flex-none lg:flex-1 min-h-0 flex flex-col lg:flex-row gap-4 lg:gap-2 lg:overflow-hidden"
         style={
           { ["--pos-cart-w" as string]: `${cartWidth}%` } as React.CSSProperties
         }
       >
         {/* Cart & payment panel (right in RTL) — resizable width */}
-        <div className="w-full lg:w-[var(--pos-cart-w)] lg:shrink-0 flex flex-col min-h-0 bg-surface border border-line rounded-xl shadow-sm overflow-hidden">
+        <div className="w-full lg:w-[var(--pos-cart-w)] shrink-0 flex flex-col h-[max(480px,75dvh)] lg:h-full min-h-0 bg-surface border border-line rounded-xl shadow-sm overflow-hidden">
+          <div data-testid="pos-checkout-scroll" className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col">
           {/* Cart Header with Customer & Barcode */}
           <div className="p-2.5 border-b border-line bg-surface-muted/30 space-y-2 shrink-0">
             {/* Top row: Customer & Vehicle side-by-side */}
@@ -1596,10 +1579,11 @@ export function POSPage() {
                   options={customers.map((c) => ({
                     value: c.id,
                     label: c.name,
+                    description: c.phone?.trim() || undefined,
                     searchText: `${c.code ?? ""} ${c.phone ?? ""}`,
                   }))}
                   placeholder="اختر العميل..."
-                  searchPlaceholder="ابحث باسم العميل..."
+                  searchPlaceholder="ابحث باسم العميل أو الكود أو الموبايل..."
                   minChars={0}
                   onSearchQuery={searchCustomers}
                   className="flex-1 min-w-0 text-xs"
@@ -1746,7 +1730,7 @@ export function POSPage() {
           </div>
 
           {/* Cart Table Container */}
-          <div className="min-h-[150px] flex-1 overflow-y-auto p-2">
+          <div className="min-h-[150px] grow shrink-0 p-2">
             {lines.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-ink-faint p-8 text-center space-y-2">
                 <ShoppingBag className="w-12 h-12 stroke-[1.2]" />
@@ -2120,20 +2104,6 @@ export function POSPage() {
                 </div>
               </div>
 
-              {!delivery.collectOnDelivery &&
-              creditPaymentEnabled &&
-              creditAvailable > 0 ? (
-                <label className="flex w-fit cursor-pointer items-center gap-1.5 text-[10px] font-semibold text-brand-600">
-                  <input
-                    type="checkbox"
-                    checked={useCredit}
-                    onChange={(event) => setUseCredit(event.target.checked)}
-                    className="h-3.5 w-3.5 accent-brand-600"
-                  />
-                  استخدام الرصيد الدائن ({formatCurrency(creditAvailable)})
-                </label>
-              ) : null}
-
               <div
                 className={
                   cartWidth >= 58
@@ -2211,29 +2181,29 @@ export function POSPage() {
                     />
                   </div>
                 )}
-
-                <div className="grid grid-cols-[auto_minmax(210px,1fr)] gap-1.5">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={holdCurrentInvoice}
-                    disabled={lines.length === 0}
-                    className="h-11 px-3 text-xs font-bold"
-                    title="تعليق الفاتورة الحالية (F8)"
-                  >
-                    <Pause className="h-3.5 w-3.5" /> تعليق
-                  </Button>
-                  <Button
-                    type="button"
-                    onClick={() => submitSale()}
-                    disabled={lines.length === 0 || !activeShift}
-                    className="h-11 min-w-0 bg-blue-600 px-4 text-sm font-bold text-white shadow-md hover:bg-blue-700"
-                  >
-                    <DollarSign className="h-4 w-4" /> إتمام البيع (F10)
-                  </Button>
-                </div>
               </div>
             </div>
+          </div>
+          </div>
+          <div data-testid="pos-checkout-actions" className="shrink-0 grid grid-cols-[auto_minmax(0,1fr)] gap-1.5 border-t border-line bg-surface p-2.5">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={holdCurrentInvoice}
+              disabled={lines.length === 0}
+              className="h-11 px-3 text-xs font-bold"
+              title="تعليق الفاتورة الحالية (F8)"
+            >
+              <Pause className="h-3.5 w-3.5" /> تعليق
+            </Button>
+            <Button
+              type="button"
+              onClick={() => submitSale()}
+              disabled={lines.length === 0 || !activeShift}
+              className="h-11 min-w-0 bg-blue-600 px-4 text-sm font-bold text-white shadow-md hover:bg-blue-700"
+            >
+              <DollarSign className="h-4 w-4" /> إتمام البيع (F10)
+            </Button>
           </div>
         </div>
 
@@ -2251,7 +2221,7 @@ export function POSPage() {
         </div>
 
         {/* Product grid catalog (left in RTL) — fills the remaining width */}
-        <div className="w-full lg:flex-1 lg:min-w-0 flex flex-col min-h-0 bg-surface border border-line rounded-xl shadow-sm overflow-hidden">
+        <div className="w-full shrink-0 lg:shrink lg:flex-1 lg:min-w-0 flex flex-col h-[max(400px,65dvh)] lg:h-full min-h-0 bg-surface border border-line rounded-xl shadow-sm overflow-hidden">
           {/* Search & Category Header */}
           <div className="p-3 border-b border-line bg-surface-muted/20 space-y-2 shrink-0">
             {/* Search Input on top */}

@@ -8,6 +8,7 @@ import { cn } from "../../lib/utils";
 interface Option {
   value: string;
   label: string;
+  description?: string;
   searchText?: string;
   image?: string;
 }
@@ -277,6 +278,7 @@ export function SearchableSelect({
                     }}
                     type="button"
                     onClick={() => select(o.value)}
+                    aria-label={o.description ? `${o.label} ${o.description}` : o.label}
                     onMouseEnter={() => setActiveIndex(idx)}
                     className={cn(
                       "w-full text-right px-3 py-2.5 text-xs rounded-md transition-colors flex items-center justify-between gap-2 my-0.5 border border-transparent",
@@ -300,9 +302,14 @@ export function SearchableSelect({
                           />
                         </div>
                       )}
-                      <span className="text-xs font-medium text-right leading-relaxed text-ink break-words" title={o.label}>
-                        {o.label}
-                      </span>
+                      {o.description ? (
+                        <span className="flex flex-col gap-0.5 min-w-0 text-right">
+                          <span className="text-xs font-medium leading-relaxed text-ink break-words" title={o.label}>{o.label}</span>
+                          <span dir="auto" className="text-[11px] text-ink-muted leading-relaxed text-right">{o.description}</span>
+                        </span>
+                      ) : (
+                        <span className="text-xs font-medium text-right leading-relaxed text-ink break-words" title={o.label}>{o.label}</span>
+                      )}
                     </div>
                     {isSelected && <Check className="w-3.5 h-3.5 text-brand-600 shrink-0" />}
                   </button>

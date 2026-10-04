@@ -1,3 +1,4 @@
+import { isPhysicalCash, selectShiftActivity } from "../lib/shiftActivity";
 import type {
   Product,
   InvoiceLine,
@@ -81,38 +82,10 @@ export function calculateCustomerAccountBalance(
     );
 }
 
-export interface CreditPaymentView {
-  /** Credit drawn from the customer's balance toward THIS invoice. */
-  creditApplied: number;
-  /** Cash received + credit applied. */
-  totalEffective: number;
-  /** Amount still owed after cash + credit. */
-  remainingDue: number;
-  /** Surplus that becomes the customer's change / new credit. */
-  customerChange: number;
-}
-
-/**
- * Resolve how a sales invoice is settled when the customer pays partly (or
- * wholly) from their own credit balance ("الدفع بالرصيد الدائن"). Mirrors the
- * derived figures in SalesInvoiceNewPage so the credit-payment math is
- * unit-testable. creditApplied is capped at both the available credit AND the
- * invoice net (you can never apply more credit than the invoice is worth).
- */
-export function computeCreditPaymentView(args: {
-  invoiceNet: number;
-  amountReceived: number;
-  creditAvailable: number;
-  useCredit: boolean;
-}): CreditPaymentView {
+export function computeSalesPaymentView(args: { invoiceNet: number; amountReceived: number }) {
   const net = Math.max(0, args.invoiceNet);
-  const avail = Math.max(0, args.creditAvailable);
-  const cash = Math.max(0, args.amountReceived);
-  const creditApplied = args.useCredit ? Math.min(avail, net) : 0;
-  const totalEffective = cash + creditApplied;
-  const remainingDue = Math.max(0, net - totalEffective);
-  const customerChange = Math.max(0, totalEffective - net);
-  return { creditApplied, totalEffective, remainingDue, customerChange };
+  const totalEffective = Math.max(0, args.amountReceived);
+  return { totalEffective, remainingDue: Math.max(0, net - totalEffective), customerChange: Math.max(0, totalEffective - net) };
 }
 
 export interface EmployeeStatementRow {
@@ -611,32 +584,10 @@ export function computeShiftSummary(args: {
   cashEntries: CashEntry[];
   salesReturns: SalesReturn[];
 }): import("../types").CashierShift {
-  const { shift, salesInvoices, cashEntries, salesReturns } = args;
+  const { shift } = args;
 
-  const start = shift.openedAt;
-  const end = shift.closedAt || new Date().toISOString();
-
-  // Find sales invoices for this shift
-  const shiftInvoices = salesInvoices.filter((inv) => {
-    if (inv.cancelled) return false;
-    if (inv.shiftId) return inv.shiftId === shift.id;
-    // Fallback matching by cashier ID and date range
-    if (inv.createdByUserId !== shift.cashierId) return false;
-    return inv.createdAt >= start && inv.createdAt <= end;
-  });
-
+  const { shiftInvoices, shiftEntries, isSalesRefund } = selectShiftActivity(args);
   const salesInvoiceIds = shiftInvoices.map((inv) => inv.id);
-  const invoiceIdSet = new Set(salesInvoiceIds);
-  const shiftReturnIds = new Set(
-    salesReturns
-      .filter(
-        (ret) =>
-          invoiceIdSet.has(ret.originalInvoiceId) &&
-          ret.createdAt >= start &&
-          ret.createdAt <= end,
-      )
-      .map((ret) => ret.id),
-  );
   const totalSalesAmount = shiftInvoices.reduce(
     (sum, inv) => sum + inv.total,
     0,
@@ -645,27 +596,6 @@ export function computeShiftSummary(args: {
     (sum, inv) => sum + (inv.paymentType === "account" ? inv.remaining : 0),
     0,
   );
-
-  const shiftEntries = cashEntries.filter((entry) => {
-    if (entry.shiftId) return entry.shiftId === shift.id;
-    // دعم السجلات القديمة قبل إضافة shiftId دون خلط ورديات الكاشير الأخرى.
-    return Boolean(
-      entry.referenceId &&
-      (invoiceIdSet.has(entry.referenceId) ||
-        shiftReturnIds.has(entry.referenceId)),
-    );
-  });
-  const isPhysicalCash = (entry: CashEntry) =>
-    !entry.paymentMethod || entry.paymentMethod === "cash";
-  const isSalesRefund = (entry: CashEntry) =>
-    entry.amount < 0 &&
-    entry.type === "adjustment" &&
-    Boolean(
-      (entry.referenceId &&
-        (invoiceIdSet.has(entry.referenceId) ||
-          shiftReturnIds.has(entry.referenceId))) ||
-      /مبيعات|فاتورة مبيعات/.test(entry.description),
-    );
 
   // تحصيلات المبيعات النقدية منفصلة عن أي عهدة/إضافة أخرى لتبقى قراءة التقرير واضحة.
   const totalCashSales = shiftEntries
@@ -703,6 +633,10 @@ export function computeShiftSummary(args: {
     paymentMethodTotals[method] =
       Math.round(((paymentMethodTotals[method] ?? 0) + entry.amount) * 100) /
       100;
+  }
+  for (const entry of shiftEntries.filter((item) => !isPhysicalCash(item) && item.paymentMethod !== "credit" && isSalesRefund(item))) {
+    const method = entry.paymentMethod ?? "other";
+    paymentMethodTotals[method] = Math.round(((paymentMethodTotals[method] ?? 0) + entry.amount) * 100) / 100;
   }
   const totalRefunds = shiftEntries
     .filter((entry) => isPhysicalCash(entry) && isSalesRefund(entry))
