@@ -710,6 +710,12 @@ export interface PurchaseReturn {
   supplierName: string;
   lines: ReturnLine[];
   total: number;
+  inventoryCostAdjustments?: Array<{
+    productId: ID;
+    inventoryCost: number;
+    supplierCredit: number;
+    difference: number;
+  }>;
   notes?: string;
   createdAt: string;
 }

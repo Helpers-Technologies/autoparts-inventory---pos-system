@@ -1782,3 +1782,36 @@ test("Sahl pilot prevents two concurrent sales of the last available stock", asy
       final.cashEntries.reduce((sum, entry) => sum + entry.amount, 0)]).toEqual([0, 0, 1, 1000]);
   } finally { await shop.close(); }
 });
+
+test("Sahl pilot keeps purchase return valuation when a mixed inventory cost would reach zero", async () => {
+  test.setTimeout(240_000);
+  const shop = await auditShop("sahl-purchase-return-cost");
+  try {
+    const before = shop.inspect();
+    expect(before.products.find(row => row.id === "A100")).toMatchObject({ quantity: 6, avgCost: 60 });
+    await route(shop.page, "/purchases/cost-order-80");
+    await button(shop.page, /إنشاء مرتجع|مرتجع/).first().click();
+    const dialog = shop.page.getByRole("dialog");
+    await dialog.getByRole("spinbutton").fill("5");
+    await dialog.getByRole("button", { name: "اعتماد المرتجع", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    const returned = shop.inspect();
+    expect([stock(returned), stock(returned, "main"), supplierBalance(returned)]).toEqual([1, 1, money(800)]);
+    expect(returned.products.find(row => row.id === "A100")?.avgCost).toBe(60);
+    expect(returned.purchaseReturns[0]).toMatchObject({ total: 400, inventoryCostAdjustments: [{
+      productId: "A100", supplierCredit: 400, inventoryCost: 300, difference: 100,
+    }] });
+    const sold = await shop.page.evaluate(async () => window.desktopAPI!.sales!.create({
+      operationId: crypto.randomUUID(),
+      invoice: {
+        date: new Date().toISOString().slice(0, 10), customerId: "customer", customerName: "AUD Customer",
+        branchId: "main", paymentType: "cash", paymentMethod: "cash", priceType: "retail",
+        lines: [{ id: "line", productId: "A100", productName: "AUD A100", quantity: 1, price: 100, subtotal: 100, unit: "unit" }],
+        total: 100, amountReceived: 100,
+      },
+    }));
+    expect(sold.ok).toBe(true);
+    expect(sold.invoice?.lines[0].costPrice).toBe(60);
+    expect(stock(shop.inspect())).toBe(0);
+  } finally { await shop.close(); }
+});

@@ -69,3 +69,40 @@ it.each([
     .toEqual([8, remaining, credit, collected]);
   expect(app().salesReturns[0]).toMatchObject({ refundCash: false, refundAmount: 0, refundPayments: [] });
 });
+
+it("preserves a positive inventory value when an expensive purchase return exceeds the mixed cost pool", async () => {
+  const fixture = fresh();
+  const app = () => fixture.h.result.current;
+  let supplier!: ReturnType<ReturnType<typeof useApp>["addSupplier"]>;
+  act(() => {
+    app().updateProduct(fixture.p.id, { quantity: 0, purchasePrice: 40, avgCost: 40 });
+    supplier = app().addSupplier({ name: "Mixed cost supplier" });
+  });
+  const purchase = (price: number) => {
+    let invoice!: ReturnType<ReturnType<typeof useApp>["addPurchaseInvoice"]>;
+    act(() => {
+      invoice = app().addPurchaseInvoice({
+        invoiceNumber: `P-${price}`, date: "2026-10-15",
+        supplierId: supplier.id, supplierName: supplier.name, amountPaid: 0,
+        lines: [{ id: "purchase-line", productId: fixture.p.id, productName: fixture.p.name,
+          unit: "unit", quantity: 10, price, subtotal: 10 * price }],
+        total: 10 * price,
+      });
+    });
+    return invoice;
+  };
+  purchase(40);
+  const expensive = purchase(80);
+  await sale(fixture, 14, 100, 1400);
+  expect(app().products.find(row => row.id === fixture.p.id)).toMatchObject({ quantity: 6, avgCost: 60 });
+
+  act(() => app().addPurchaseReturn({
+    originalInvoiceId: expensive.id, originalInvoiceNumber: expensive.invoiceNumber,
+    supplierId: supplier.id, supplierName: supplier.name, date: expensive.date, total: 400,
+    lines: [{ ...expensive.lines[0], id: "purchase-return", sourceLineId: "purchase-line", quantity: 5, subtotal: 400 }],
+  }));
+  expect(app().products.find(row => row.id === fixture.p.id)).toMatchObject({ quantity: 1, avgCost: 60 });
+  expect(app().purchaseInvoices.find(row => row.id === expensive.id)?.remaining).toBe(400);
+  const finalSale = await sale(fixture);
+  expect(finalSale.lines[0].costPrice).toBe(60);
+});

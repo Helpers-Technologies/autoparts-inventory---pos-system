@@ -1,5 +1,6 @@
+export { weightedAverageCostDelta as applyWeightedAverageCostDelta } from "@partflow/inventory-units";
 import { salesReturnAmounts } from "@partflow/sales-return-settlement";
-import { decimalMoneyProduct, createDecimalMoneyAccumulator, decimalMoneyNumber, moneyAdd, moneySubtract, moneySum, moneyMultiply } from "@partflow/decimal-money";
+import { moneyAdd, moneySubtract, moneySum, moneyMultiply } from "@partflow/decimal-money";
 import { isPhysicalCash, selectShiftActivity } from "../lib/shiftActivity";
 import type {
   Product,
@@ -307,34 +308,6 @@ export function adjustStockCartonDelta(
  * running value negative, and the last known cost is kept once stock hits
  * zero rather than collapsing to 0.
  */
-export function applyWeightedAverageCostDelta(args: {
-  currentQty: number;
-  currentAvgCost: number;
-  removeQty?: number;
-  removeValue?: number;
-  addQty?: number;
-  addValue?: number;
-}): number {
-  const {
-    currentQty,
-    currentAvgCost,
-    removeQty = 0,
-    removeValue = 0,
-    addQty = 0,
-    addValue = 0,
-  } = args;
-  const afterRemoveQty = Math.max(0, currentQty - removeQty);
-  // Average cost is a Number quotient, rather than an exact invoice obligation.
-  // Preserve that established valuation policy; payment/credit arithmetic stays exact.
-  const pool = createDecimalMoneyAccumulator(decimalMoneyProduct(currentQty, currentAvgCost));
-  pool.add(removeValue,-1);
-  const afterRemoveValue = Math.max(0, decimalMoneyNumber(pool.value()));
-  const finalQty = afterRemoveQty + addQty;
-  const finalValue = afterRemoveValue + addValue;
-  if (!Number.isFinite(finalValue)) throw new Error("invalid_money:derived_overflow");
-  return finalQty > 0 ? finalValue / finalQty : currentAvgCost;
-}
-
 export function applyPieceDeduction(
   p: Product,
   pieces: number,

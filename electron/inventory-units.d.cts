@@ -9,3 +9,20 @@ export function changeBranchLines<T extends {branchId:string;productId:string;qu
 export function adjustmentBranches<T extends {branchId:string;productId:string;quantity:number;looseQuantity?:number}>(rows:T[],branches:Array<{id:string;isMain?:boolean}>,product:{id:string;quantity:number;looseQuantity?:number;piecesPerUnit?:number},previousProduct?:{quantity:number;looseQuantity?:number;piecesPerUnit?:number}):T[];
 export function inventoryValue(product:ProductUnits):{purchase:number;wholesale:number;retail:number};
 export function stockAdjustment<T extends ProductUnits>(product:T,delta:number,looseDelta?:number):{product:T;quantity:number;looseDelta:number;piecesPerUnit?:number};
+
+export interface WeightedAverageCostInput {
+  currentQty: number;
+  currentAvgCost: number;
+  removeQty?: number;
+  removeValue?: number;
+  addQty?: number;
+  addValue?: number;
+}
+
+export function weightedAverageCostDelta(input: WeightedAverageCostInput): number;
+
+export function purchaseReturnValuation(
+  product: Pick<ProductUnits, "quantity" | "looseQuantity" | "piecesPerUnit" | "avgCost" | "purchasePrice">,
+  removedBaseUnits: number,
+  supplierCredit: number,
+): { avgCost: number; adjustment?: { inventoryCost: number; supplierCredit: number; difference: number } };

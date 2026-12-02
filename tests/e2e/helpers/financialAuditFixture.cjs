@@ -65,6 +65,18 @@ async function seed(db) {
     branches: [{ id: "main", name: "AUD Main", code: "MAIN", isMain: true, active: true, createdAt },
       { id: "other", name: "AUD Other", code: "OTHER", active: true, createdAt }],
   };
+  if (scenario === "sahl-purchase-return-cost") {
+    Object.assign(products[0], { quantity: 6, purchasePrice: 80, avgCost: 60, retailPrice: 100, wholesalePrice: 100 });
+    branchStocks[0].quantity = 6;
+    const date = createdAt.slice(0, 10);
+    rows.purchaseInvoices = [80, 40].map(price => ({
+      id: `cost-order-${price}`, invoiceNumber: `AUD-PO-${price}`, date, createdAt, branchId: "main",
+      supplierId: "supplier", supplierName: "AUD Supplier", total: 10 * price,
+      amountPaid: 0, remaining: 10 * price, status: "unpaid",
+      lines: [{ id: `cost-purchase-${price}`, productId: "A100", productName: "AUD A100", unit: "unit",
+        quantity: 10, price, subtotal: 10 * price }],
+    }));
+  }
   if (scenario === "sahl-return-debt-first") {
     rows.settings.openingBalance = 0;
     products[0].wholesalePrice = 100;

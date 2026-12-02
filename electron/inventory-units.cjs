@@ -1,4 +1,6 @@
 "use strict";
+
+const { createDecimalMoneyAccumulator, decimalMoneyNumber, decimalMoneyProduct, moneyProportion, moneySubtract } = require("./decimal-money.cjs");
 function pieceCount(product, required = false) {
   const value = product.piecesPerUnit;
   if (value === undefined || value === null || value === 0) {
@@ -55,6 +57,42 @@ function changeBranchLines(rows, branchId, lines, products, direction = -1) {
   for(const [id,delta] of deltas){const product=products.find(p=>p.id===id),index=next.findIndex(r=>r.branchId===branchId&&r.productId===id);if(index<0&&delta<0)throw new Error('branch_stock_missing');const row=index<0?{branchId,productId:id,quantity:0}:next[index];const updated=changeStockBaseUnits(product,row,delta);if(index<0)next.push(updated);else next[index]=updated;}
   return next;
 }
+function remainingCostPool(quantity, avgCost, removedValue) {
+  const pool = createDecimalMoneyAccumulator(decimalMoneyProduct(quantity, avgCost));
+  pool.add(removedValue, -1);
+  return decimalMoneyNumber(pool.value());
+}
+
+function weightedAverageCostDelta({
+  currentQty, currentAvgCost, removeQty = 0, removeValue = 0, addQty = 0, addValue = 0,
+}) {
+  const remainingQty = Math.max(0, currentQty - removeQty);
+  const remainingValue = Math.max(0, remainingCostPool(currentQty, currentAvgCost, removeValue));
+  const finalQty = remainingQty + addQty;
+  const finalValue = remainingValue + addValue;
+  if (!Number.isFinite(finalValue)) throw new Error("invalid_money:derived_overflow");
+  return finalQty > 0 ? finalValue / finalQty : currentAvgCost;
+}
+
+function purchaseReturnValuation(product, removedBaseUnits, supplierCredit) {
+  const pieces = pieceCount(product);
+  const previousUnits = stockBaseUnits(product);
+  const remainingUnits = moneySubtract(previousUnits, removedBaseUnits);
+  const avgCost = product.avgCost ?? product.purchasePrice;
+  if (remainingUnits <= 0) return { avgCost };
+
+  // Work in base units so fractional boxes cannot change the threshold through
+  // JS division. The resulting average is still a price per purchased unit.
+  const residual = remainingCostPool(previousUnits, avgCost, decimalMoneyProduct(supplierCredit, pieces));
+  if (removedBaseUnits > 0 && avgCost > 0 && residual <= 0) {
+    const inventoryCost = moneyProportion(avgCost, removedBaseUnits, pieces, "return-allocation");
+    return { avgCost, adjustment: {
+      inventoryCost, supplierCredit, difference: moneySubtract(supplierCredit, inventoryCost),
+    } };
+  }
+  return { avgCost: Math.max(0, residual) / remainingUnits };
+}
+
 function inventoryValue(product) {
   const pieces = pieceCount(product);
   const loose = product.looseQuantity ?? 0;
@@ -107,4 +145,4 @@ function adjustmentBranches(rows, branches, product, previousProduct) {
   }
   return next;
 }
-module.exports={pieceCount,saleLineCost,validateSaleCost,editedSaleLineCost,stockBaseUnits,lineBaseUnits,changeStockBaseUnits,changeBranchLines,inventoryValue,stockAdjustment,adjustmentBranches};
+module.exports={pieceCount,saleLineCost,validateSaleCost,editedSaleLineCost,stockBaseUnits,lineBaseUnits,changeStockBaseUnits,changeBranchLines,inventoryValue,stockAdjustment,adjustmentBranches,weightedAverageCostDelta,purchaseReturnValuation};

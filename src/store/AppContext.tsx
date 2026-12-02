@@ -1,5 +1,5 @@
 import { canApplyDebtFirst } from "@partflow/sales-return-settlement";
-import { saleLineCost, editedSaleLineCost, stockAdjustment, inventoryValue, lineBaseUnits, changeStockBaseUnits, changeBranchLines, adjustmentBranches } from "@partflow/inventory-units";
+import { saleLineCost, editedSaleLineCost, stockAdjustment, inventoryValue, purchaseReturnValuation, lineBaseUnits, changeStockBaseUnits, changeBranchLines, adjustmentBranches } from "@partflow/inventory-units";
 import { decimalMoneySum, decimalMoneyNumber, moneyAdd, moneySubtract, moneySum, moneyMultiply, splitSalesTender } from "@partflow/decimal-money";
 import { validateReturnLines, salesReturnSubtotal, salesReturnUnitPrice, sameFinancialValue } from "../lib/returnValidation";
 import { returnBranchStocks } from "../lib/returnBranchStock";
@@ -3438,31 +3438,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!original) throw new Error("الفاتورة الأصلية غير موجودة");
     const lines = validateReturnLines(original.lines, r.lines);
     if (r.supplierId !== original.supplierId || !sameFinancialValue(r.total, moneySum(lines.map((line) => line.subtotal)))) throw new Error("بيانات المرتجع لا تطابق الفاتورة الأصلية");
-    for (const productId of new Set(lines.map((line) => line.productId))) {
-      const quantity = moneySum(lines.filter((line) => line.productId === productId).map((line) => line.quantity));
-      const product = products.find((item) => item.id === productId);
-      if (!product || quantity > product.quantity) throw new Error("الرصيد المتاح بالمخزون غير كافٍ للإرجاع");
-    }
     r = { ...r, lines, originalInvoiceNumber: original.invoiceNumber, supplierName: original.supplierName };
     const settledInvoice = settlePurchaseInvoiceReturn(original, r);
-    const nextProducts = products.map((p) => {
-        const matchingLines = r.lines.filter((x) => x.productId === p.id);
-        if (matchingLines.length === 0) return p;
-        const totalQty = matchingLines.reduce((sum, l) => sum + l.quantity, 0);
-        const totalValue = matchingLines.reduce((sum, l) => sum + l.price * l.quantity, 0);
-        return {
-          ...p,
-          quantity: Math.max(0, p.quantity - totalQty),
-          avgCost: applyWeightedAverageCostDelta({
-            currentQty: p.quantity,
-            currentAvgCost: p.avgCost ?? p.purchasePrice,
-            removeQty: totalQty,
-            removeValue: totalValue,
-          }),
-        };
-      });
+    const linesByProduct = new Map<string, typeof lines>();
+    for (const line of lines) {
+      if (!products.some(product => product.id === line.productId)) throw new Error("الرصيد المتاح بالمخزون غير كافٍ للإرجاع");
+      const group = linesByProduct.get(line.productId) ?? [];
+      group.push(line);
+      linesByProduct.set(line.productId, group);
+    }
+
+    const inventoryCostAdjustments: NonNullable<PurchaseReturn["inventoryCostAdjustments"]> = [];
+    const nextProducts = products.map(product => {
+      const matchingLines = linesByProduct.get(product.id);
+      if (!matchingLines) return product;
+      const removedBaseUnits = moneySum(matchingLines.map(line => lineBaseUnits(product, line)));
+      const nextStock = changeStockBaseUnits(product, product, -removedBaseUnits);
+      const valuation = purchaseReturnValuation(product, removedBaseUnits, moneySum(matchingLines.map(line => line.subtotal)));
+      if (valuation.adjustment) inventoryCostAdjustments.push({ productId: product.id, ...valuation.adjustment });
+      return { ...nextStock, avgCost: valuation.avgCost };
+    });
     const branchSnapshot = shutdownPersistenceEntries(liveStateRef.current, unloadedDeferredKeysRef.current);
-    const nextBranchStocks = returnBranchStocks(branchSnapshot.branchStocks as BranchStock[] ?? [], branchSnapshot.branches as Branch[] ?? DEFAULT_BRANCHES, original.branchId, nextProducts.filter(product => r.lines.some(line => line.productId === product.id)).map(product => ({ productId: product.id, quantity: product.quantity - products.find(old => old.id === product.id)!.quantity })));
+    const nextBranchStocks = returnBranchStocks(
+      branchSnapshot.branchStocks as BranchStock[] ?? [], branchSnapshot.branches as Branch[] ?? DEFAULT_BRANCHES,
+      original.branchId, lines.map(line => ({ ...line, quantity: -line.quantity })), products,
+    );
     const id = uid("pr");
     const purchaseReturnNums = purchaseReturns.map((x) => parseInt(x.returnNumber.replace(/\D/g, ""), 10)).filter((n) => !isNaN(n));
     const currentMax = purchaseReturnNums.length ? purchaseReturnNums.reduce((a, b) => (a > b ? a : b), 0) : 0;
@@ -3473,6 +3473,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const full: PurchaseReturn = {
       ...r,
+      inventoryCostAdjustments: inventoryCostAdjustments.length > 0 ? inventoryCostAdjustments : undefined,
       id,
       returnNumber: num,
       createdAt: new Date().toISOString(),
@@ -3485,6 +3486,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       quantity: -l.quantity,
       referenceId: id,
       referenceType: "purchase",
+      isRetailUnit: l.isRetailUnit,
       branchId: original.branchId,
       date: r.date,
       reason: `مرتجع توريد ${num}`,
@@ -3494,7 +3496,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       products: nextProducts,
       purchaseInvoices: purchaseInvoices.map(invoice => invoice.id === original.id ? settledInvoice : invoice),
       branchStocks: nextBranchStocks,
-      auditLogs: financialMutationAudit("return_purchase_created", `${num} — ${r.supplierName}`, `الإجمالي: ${r.total}`),
+      auditLogs: financialMutationAudit("return_purchase_created", `${num} — ${r.supplierName}`,
+        inventoryCostAdjustments.length
+          ? `الإجمالي: ${r.total} · فرق تكلفة المخزون: ${moneySum(inventoryCostAdjustments.map(row => row.difference))}`
+          : `الإجمالي: ${r.total}`),
     };
     return { full, documentId: full.id, entries, movements, publish() {
       localStorage.setItem("seq_purchase_return", nextPRNum.toString());
