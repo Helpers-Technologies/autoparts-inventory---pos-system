@@ -1,3 +1,4 @@
+import { canApplyDebtFirst } from "@partflow/sales-return-settlement";
 import { saleLineCost, editedSaleLineCost, stockAdjustment, inventoryValue, lineBaseUnits, changeStockBaseUnits, changeBranchLines, adjustmentBranches } from "@partflow/inventory-units";
 import { decimalMoneySum, decimalMoneyNumber, moneyAdd, moneySubtract, moneySum, moneyMultiply, splitSalesTender } from "@partflow/decimal-money";
 import { validateReturnLines, salesReturnSubtotal, salesReturnUnitPrice, sameFinancialValue } from "../lib/returnValidation";
@@ -1135,14 +1136,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const attachCashEntryToActiveShift = useCallback((entry: CashEntry): CashEntry => {
     const cashier = currentUserRef.current;
-    const branchId = cashier?.role === "owner" ? undefined : cashier?.branchId;
+    const branchId = entry.branchId ?? (cashier?.role === "owner" ? undefined : cashier?.branchId);
     const cashierShift = cashier
       ? shifts.find((shift) => shift.status === "open" && shift.cashierId === cashier.id &&
           (!branchId || !shift.branchId || shift.branchId === branchId))
       : undefined;
     return {
       ...entry,
-      branchId: entry.branchId ?? branchId,
+      branchId,
       createdByUserId: entry.createdByUserId ?? cashier?.id,
       shiftId: entry.shiftId ?? cashierShift?.id,
       createdAt: entry.createdAt ?? new Date().toISOString(),
@@ -3358,7 +3359,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     r = { ...r, lines, originalInvoiceNumber: original.invoiceNumber, customerName: original.customerName };
     if (r.total < 0 || r.total > original.total - previousReturnsTotal + 0.005) throw new Error("قيمة المرتجع تتجاوز المتاح للإرجاع من الفاتورة");
-    const settlement = settleSalesInvoiceReturn(original, { ...r, refundCash: true }, previousReturnsTotal);
+    const canReduceDebt = canApplyDebtFirst(original);
+    if (r.settlementMode === "debt-first" && !canReduceDebt) throw new Error("تغيّر رصيد الفاتورة. حدّث الفاتورة وأعد اختيار التسوية.");
+    const refundCollected = r.refundCash !== false || !canReduceDebt;
+    const settlement = settleSalesInvoiceReturn(original, { ...r, refundCash: refundCollected }, previousReturnsTotal);
     const refundPayments = getSalesRefundPayments(original, settlement.cashRefund, salesReturns, cashEntries);
     const refundAmount = moneySum(refundPayments.map((payment) => payment.amount));
     if (refundAmount < settlement.cashRefund && !sameFinancialValue(refundAmount, settlement.cashRefund)) throw new Error("تعذر تحديد وسيلة التحصيل الأصلية لكل المبلغ المطلوب رده");
@@ -3377,6 +3381,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const full: SalesReturn = {
       ...r,
+      settlementMode: refundCollected ? "original-payment" : "debt-first",
+      creditCreated: refundCollected ? undefined : Math.max(0, moneySubtract(settlement.invoice.overpayment ?? 0, original.overpayment ?? 0)),
       refundCash: refundPayments.some((payment) => payment.paymentMethod === "cash"),
       refundPayments,
       refundAmount,
@@ -3401,7 +3407,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       ? [...refundPayments.map((payment) => attachCashEntryToActiveShift({
         id: uid("cash_sr"), type: "adjustment", amount: -payment.amount,
         description: `رد مبلغ مرتجع مبيعات ${num} — ${r.customerName}`,
-        referenceId: id, date: r.date, paymentMethod: payment.paymentMethod,
+        referenceId: id, date: r.date, paymentMethod: payment.paymentMethod, branchId: original.branchId,
       })), ...cashEntries] : cashEntries;
     const entries = {
       salesReturns: [full, ...salesReturns],

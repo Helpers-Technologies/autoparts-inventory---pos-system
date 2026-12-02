@@ -126,8 +126,8 @@ export function SalesInvoiceDetailPage() {
   const totalCustomerBalance = customerBalance(inv.customerId);
   const totalCollected = inv.amountReceived + (inv.overpayment ?? 0);
   const linkedReturns = salesReturns.filter((r) => r.originalInvoiceId === inv.id);
-  const cashReturnTotal = linkedReturns.filter((r) => r.refundCash).reduce((a, r) => a + r.total, 0);
-  const creditReturnTotal = linkedReturns.filter((r) => !r.refundCash).reduce((a, r) => a + r.total, 0);
+  const cashReturnTotal = linkedReturns.filter((r) => r.refundAmount !== undefined ? r.refundAmount > 0 : r.refundCash).reduce((a, r) => a + r.total, 0);
+  const creditReturnTotal = linkedReturns.filter((r) => r.refundAmount !== undefined ? r.refundAmount === 0 : !r.refundCash).reduce((a, r) => a + r.total, 0);
   const canCreateReturn = canAddReturn && returnsEnabled && !inv.cancelled && hasReturnableSalesQuantity(inv.lines, linkedReturns.flatMap(item => item.lines));
   const priceTypeLabel = salesInvoicePriceTypeLabel(inv);
   const paymentDisplay = salesPaymentDisplay(inv);
@@ -283,10 +283,10 @@ export function SalesInvoiceDetailPage() {
             {(inv.shippingFee ?? 0) > 0 && <AmountRow label="رسوم التوصيل" value={`+ ${formatCurrency(inv.shippingFee!, settings.currency)}`} valueClass="text-brand-600" />}
             {((inv.discount ?? 0) > 0 || (inv.shippingFee ?? 0) > 0) && <AmountRow label="إجمالي الفاتورة" value={formatCurrency(inv.total, settings.currency)} bold />}
             {creditReturnTotal > 0 && (
-              <AmountRow label="خصم مرتجع (معفو من الرصيد)" value={`- ${formatCurrency(creditReturnTotal, settings.currency)}`} valueClass="text-rose-600 dark:text-rose-400" />
+              <AmountRow label="مرتجعات مسوّاة على حساب العميل" value={`- ${formatCurrency(creditReturnTotal, settings.currency)}`} valueClass="text-rose-600 dark:text-rose-400" />
             )}
             {cashReturnTotal > 0 && (
-              <AmountRow label="مرتجع نقدي / مسترد كاش" value={`- ${formatCurrency(cashReturnTotal, settings.currency)}`} valueClass="text-rose-600 dark:text-rose-400" />
+              <AmountRow label="مرتجعات عبر وسائل التحصيل" value={`- ${formatCurrency(cashReturnTotal, settings.currency)}`} valueClass="text-rose-600 dark:text-rose-400" />
             )}
             {/* دفعات من سجل الدفع */}
             {(inv.paymentLog ?? []).length > 0 ? (

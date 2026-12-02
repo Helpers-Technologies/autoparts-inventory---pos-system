@@ -6320,6 +6320,17 @@ function registerIpc() {
             requireBranchAccess(mutationUser, original?.branchId);
             if (entity === invoiceEntity) requireBranchAccess(mutationUser, document.branchId);
           }
+          if (entity === "salesReturns") {
+            const original = readEffectiveCollection("salesInvoices").find(row => row.id === document.originalInvoiceId);
+            const settled = readEffectiveCollection("salesInvoices", allowed).find(row => row.id === document.originalInvoiceId);
+            const previousReturns = readEffectiveCollection("salesReturns");
+            if (previousReturns.some(row => row.id === documentId)) throw new Error("sales_return_already_recorded");
+            require("./sales-return-settlement.cjs").validateSalesReturnSettlement({
+              original, settled, returned: document, previousReturns,
+              cashEntries: readEffectiveCollection("cashEntries"),
+              postedEntries: readEffectiveCollection("cashEntries", allowed),
+            });
+          }
           receipt = { entity, documentId };
         }
         const previousProjectionRows = queryProjection.captureChangedEntities(db, allowed);

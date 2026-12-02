@@ -47,3 +47,25 @@ it('PFPOST-H02 loads legacy whole-box rows without redistributing historical mis
  const rows=[{branchId:'main',productId:'p',quantity:59,updatedAt:'historical'},{branchId:'other',productId:'p',quantity:40,updatedAt:'historical'}];
  expect(reconcileBranchStocks(rows,[{id:'p',quantity:99,looseQuantity:11,piecesPerUnit:12}],[{id:'main',isMain:true},{id:'other'}])).toEqual(rows);
 });
+
+it.each([
+  { collected: 100, remaining: 100, credit: 0 },
+  { collected: 250, remaining: 0, credit: 50 },
+])("applies a sales return to debt first with $collected collected", async ({ collected, remaining, credit }) => {
+  const fixture = fresh();
+  const app = () => fixture.h.result.current;
+  act(() => app().updateProduct(fixture.p.id, { quantity: 10 }));
+  const invoice = await sale(fixture, 3, 100, 0);
+  await act(async () => { await app().recordSalesReceipt(invoice.id, collected, "cash"); });
+  act(() => app().addSalesReturn({
+    date: invoice.date, originalInvoiceId: invoice.id, originalInvoiceNumber: invoice.invoiceNumber,
+    customerId: invoice.customerId, customerName: invoice.customerName, total: 100, refundCash: false,
+    lines: [{ ...invoice.lines[0], id: "ret-1", sourceLineId: invoice.lines[0].id, quantity: 1, subtotal: 100 }],
+  }));
+  const settled = app().salesInvoices.find(row => row.id === invoice.id)!;
+  expect([app().products.find(row => row.id === fixture.p.id)?.quantity,
+    settled.remaining, settled.overpayment ?? 0,
+    app().cashEntries.reduce((sum, entry) => sum + entry.amount, 0)])
+    .toEqual([8, remaining, credit, collected]);
+  expect(app().salesReturns[0]).toMatchObject({ refundCash: false, refundAmount: 0, refundPayments: [] });
+});

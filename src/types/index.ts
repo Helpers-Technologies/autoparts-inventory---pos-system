@@ -689,6 +689,8 @@ export interface SalesReturn {
   lines: ReturnLine[];
   total: number;
   refundCash: boolean;
+  settlementMode?: "debt-first" | "original-payment";
+  creditCreated?: number;
   /** Actual refunds through the original payment channels. */
   refundPayments?: { paymentMethod: PaymentMethod; amount: number }[];
   refundAmount?: number;

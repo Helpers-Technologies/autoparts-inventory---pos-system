@@ -65,6 +65,11 @@ async function seed(db) {
     branches: [{ id: "main", name: "AUD Main", code: "MAIN", isMain: true, active: true, createdAt },
       { id: "other", name: "AUD Other", code: "OTHER", active: true, createdAt }],
   };
+  if (scenario === "sahl-return-debt-first") {
+    rows.settings.openingBalance = 0;
+    products[0].wholesalePrice = 100;
+    products[0].retailPrice = 100;
+  }
   if (scenario === "pos-line-prices") {
     rows.settings.features.multiSalePrices = true;
     products[0].retailPrice = 110;

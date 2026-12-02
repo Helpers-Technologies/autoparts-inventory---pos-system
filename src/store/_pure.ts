@@ -1,3 +1,4 @@
+import { salesReturnAmounts } from "@partflow/sales-return-settlement";
 import { decimalMoneyProduct, createDecimalMoneyAccumulator, decimalMoneyNumber, moneyAdd, moneySubtract, moneySum, moneyMultiply } from "@partflow/decimal-money";
 import { isPhysicalCash, selectShiftActivity } from "../lib/shiftActivity";
 import type {
@@ -551,20 +552,9 @@ export function settleSalesInvoiceReturn(
   /** Cumulative total of ALL previous returns on this invoice (FIX-02). */
   previousReturnsTotal = 0,
 ) {
-  // Keep original lines and total unchanged — returns are shown as separate records.
-  // FIX-02: effectiveTotal must account for ALL returns (previous + current),
-  // not just the current one. Without this, a 2nd return on the same invoice
-  // would compute effectiveTotal = originalTotal − currentReturn, ignoring
-  // the amount already reduced by earlier returns.
-  const totalReturned = moneyAdd(previousReturnsTotal, ret.total);
-  const returnTotal = Math.min(invoice.total, totalReturned);
-  const paidAndCredit = moneyAdd(invoice.amountReceived, invoice.overpayment ?? 0);
-  const cashRefund = ret.refundCash ? Math.min(ret.total, paidAndCredit) : 0;
-  const paidAndCreditAfterReturn = Math.max(0, moneySubtract(paidAndCredit, cashRefund));
-  const effectiveTotal = Math.max(0, moneySubtract(invoice.total, returnTotal));
-  const amountReceived = Math.min(effectiveTotal, paidAndCreditAfterReturn);
-  const overpayment = Math.max(0, moneySubtract(paidAndCreditAfterReturn, amountReceived));
-  const remaining = Math.max(0, moneySubtract(effectiveTotal, amountReceived));
+  // Original totals stay on the invoice. Separate return documents reduce what is owed.
+  const { effectiveTotal, amountReceived, remaining, overpayment, cashRefund } =
+    salesReturnAmounts(invoice, ret.total, ret.refundCash, previousReturnsTotal);
 
   return {
     invoice: {

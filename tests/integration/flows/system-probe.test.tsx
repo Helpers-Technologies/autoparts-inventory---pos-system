@@ -249,7 +249,7 @@ describe("PROBE-RET — pay after return reaches zero (not the returned amount)"
       result.current.addSalesReturn({
         originalInvoiceId: invId, originalInvoiceNumber: "INV-RET-S",
         customerId: "C-RET", customerName: "عميل", date: "2026-06-02",
-        lines: [makeLine(pid, 25, 10)], total: 250, refundCash: false,
+        lines: [makeLine(pid, 25, 10)], total: 250, refundCash: true,
       });
     });
     expect(result.current.salesInvoices.find((s) => s.id === invId)!.remaining).toBe(400);

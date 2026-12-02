@@ -74,7 +74,9 @@ export function CustomerStatementPrintPage() {
         key: `ret-${r.id}`,
         date: r.date,
         sortKey: `${r.date}-3-${r.returnNumber}`,
-        description: r.refundCash ? `مرتجع كاش ${r.returnNumber}` : `مرتجع ${r.returnNumber}`,
+        description: r.settlementMode === "debt-first"
+          ? `مرتجع ${r.returnNumber} — ${(r.creditCreated ?? 0) > 0 ? "خصم من المديونية ورصيد دائن" : "خصم من المديونية"}`
+          : r.refundCash ? `مرتجع كاش ${r.returnNumber}` : `مرتجع ${r.returnNumber}`,
         madin: 0,
         daen: r.total,
       })),

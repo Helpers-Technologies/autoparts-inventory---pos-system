@@ -17,6 +17,7 @@
       "@partflow/customer-phone": ["./electron/customer-phone.d.cts"],
       "@partflow/decimal-money": ["./electron/decimal-money.d.cts"],
       "@partflow/inventory-units": ["./electron/inventory-units.d.cts"],
+      "@partflow/sales-return-settlement": ["./electron/sales-return-settlement.d.cts"],
       "@partflow/delivery-settlement": ["./electron/delivery-settlement.d.cts"]
     },
     "allowImportingTsExtensions": true,

@@ -1,3 +1,4 @@
+import { canApplyDebtFirst } from "@partflow/sales-return-settlement";
 import { financialErrorMessage } from "../../lib/moneySafety";
 import { moneySum, moneySubtract, moneyAdd } from "@partflow/decimal-money";
 import { salesReturnSubtotal, salesReturnUnitPrice, sameFinancialValue } from "../../lib/returnValidation";
@@ -31,6 +32,14 @@ export function SalesReturnDialog({
   const toast = useToast();
   const [quantities, setQuantities] = useState<Record<string, number>>({});
   const [saving, setSaving] = useState(false);
+  const canReduceDebt = canApplyDebtFirst(invoice);
+  const [refundCollected, setRefundCollected] = useState(() => !canReduceDebt);
+  const settlementChanged = !refundCollected && !canReduceDebt;
+
+  function closeDialog() {
+    if (saving) return;
+    onClose();
+  }
   // Products deleted since the sale can't be checked — fail open rather than
   // blocking a legitimate return over data we no longer have.
   function isProductReturnable(productId: string): boolean {
@@ -56,23 +65,39 @@ export function SalesReturnDialog({
     );
 
   const selectedLines = invoice.lines.filter((l) => (quantities[l.id] || 0) > 0);
-  let total=0,maxReturnable=0,refundAmount=0,calculationError:string|undefined;
-  let refundPayments:RefundPayment[]=[];
+  let total = 0;
+  let maxReturnable = 0;
+  let refundable = 0;
+  let collected = 0;
+  let refundAmount = 0;
+  let debtReduction = 0;
+  let customerCredit = 0;
+  let calculationError: string | undefined;
+  let refundPayments: RefundPayment[] = [];
   const subtotals = new Map<string, number>();
   try {
     for (const line of selectedLines) {
       subtotals.set(line.id, salesReturnSubtotal(invoice, line, quantities[line.id], previousLines));
     }
     total = moneySum([...subtotals.values()]);
-    const previousReturnsTotal=moneySum(previousReturns.map(r=>r.total));
-    maxReturnable=Math.max(0,moneySubtract(invoice.total,previousReturnsTotal));
-    refundPayments=getSalesRefundPayments(invoice,total,salesReturns,cashEntries);
-    refundAmount=moneySum(refundPayments.map(payment=>payment.amount));
-  } catch(error){calculationError=financialErrorMessage(error)||'invalid_money';}
+    const previousReturnsTotal = moneySum(previousReturns.map(r => r.total));
+    maxReturnable = Math.max(0, moneySubtract(invoice.total, previousReturnsTotal));
+    collected = moneyAdd(invoice.amountReceived, invoice.overpayment ?? 0);
+    if (refundCollected) {
+      refundable = Math.min(total, collected);
+      refundPayments = getSalesRefundPayments(invoice, refundable, salesReturns, cashEntries);
+      refundAmount = moneySum(refundPayments.map(payment => payment.amount));
+    } else {
+      debtReduction = Math.min(total, invoice.remaining);
+      customerCredit = moneySubtract(total, debtReduction);
+    }
+  } catch (error) {
+    calculationError = financialErrorMessage(error) || "invalid_money";
+  }
 
   async function handleSave() {
-    if (saving) return;
-    if(calculationError){toast.error('تعذر إنشاء المرتجع',calculationError);return;}
+    if (saving || settlementChanged) return;
+    if (calculationError){toast.error('تعذر إنشاء المرتجع',calculationError);return;}
     if (isExpired) {
       toast.error(
         "تجاوزت الفاتورة مهلة المرتجعات",
@@ -96,7 +121,6 @@ export function SalesReturnDialog({
       );
       return;
     }
-    const refundable = Math.min(total, moneyAdd(invoice.amountReceived,invoice.overpayment??0));
     if (refundAmount < refundable && !sameFinancialValue(refundAmount, refundable)) {
       toast.error("تعذر تحديد وسيلة رد المبلغ", "التحصيل الأصلي يتضمن دفعات تاريخية غير نقدية غير موثقة. راجع سجل التحصيل قبل اعتماد المرتجع.");
       return;
@@ -129,7 +153,8 @@ export function SalesReturnDialog({
       customerName: invoice.customerName,
       lines: returnLines,
       total,
-      refundCash: true,
+      refundCash: refundCollected,
+      settlementMode: refundCollected ? "original-payment" as const : "debt-first" as const,
       };
       if (addSalesReturnAwait) await addSalesReturnAwait(request);
       else addSalesReturn(request);
@@ -148,7 +173,7 @@ export function SalesReturnDialog({
   return (
     <Dialog
       open={open}
-      onClose={() => { if (!saving) onClose(); }}
+      onClose={closeDialog}
       title={`إنشاء مرتجع - فاتورة ${invoice.invoiceNumber}`}
       width="lg"
       footer={
@@ -156,17 +181,22 @@ export function SalesReturnDialog({
           <div className="flex-1 text-right text-lg font-bold text-ink">
             الإجمالي: {formatCurrency(total, settings.currency)}
           </div>
-          <Button variant="outline" onClick={onClose} disabled={saving}>
+          <Button variant="outline" onClick={closeDialog} disabled={saving}>
             إلغاء
           </Button>
-          <Button onClick={handleSave} disabled={saving || selectedLines.length === 0 || isExpired || Boolean(calculationError)}>
+          <Button onClick={handleSave} disabled={saving || selectedLines.length === 0 || isExpired || Boolean(calculationError) || settlementChanged}>
             اعتماد المرتجع
           </Button>
         </>
       }
     >
       <div className="space-y-4">
-        {calculationError&&<div role="alert" className="text-red-600">{calculationError}</div>}
+        {calculationError && <div role="alert" className="text-red-600">{calculationError}</div>}
+        {settlementChanged && (
+          <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+            تغيّر رصيد الفاتورة. أغلق المرتجع وافتحه من جديد لمراجعة التسوية المتاحة.
+          </p>
+        )}
         {isExpired && (
           <div className="p-3.5 rounded-xl border border-red-200 dark:border-red-500/20 bg-red-50 dark:bg-red-500/10 text-sm text-red-700 dark:text-red-300 flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400 mt-0.5 flex-shrink-0" />
@@ -215,7 +245,7 @@ export function SalesReturnDialog({
                         type="number"
                         min={0}
                         max={l.availableQty}
-                        disabled={isExpired || !returnable}
+                        disabled={saving || isExpired || !returnable}
                         title={!returnable ? "هذا المنتج غير قابل للإرجاع حسب سياسة المنتج" : undefined}
                         className="w-full border-line rounded-md text-sm p-1.5 focus:border-brand-500 focus:ring-brand-500 disabled:opacity-50"
                         value={q || ""}
@@ -236,18 +266,53 @@ export function SalesReturnDialog({
           </TBody>
         </Table>
 
-        <div className="bg-surface-muted border border-line rounded-lg p-4 space-y-2">
-          <div className="text-sm font-semibold text-ink">وسيلة الإرجاع (تلقائية حسب التحصيل الأصلي)</div>
-          {refundPayments.length > 0 ? refundPayments.map((payment) => (
-            <div key={payment.paymentMethod} className="flex justify-between text-sm text-ink-muted">
-              <span>{PAYMENT_METHOD_LABELS[payment.paymentMethod] ?? payment.paymentMethod}</span>
-              <strong>{formatCurrency(payment.amount, settings.currency)}</strong>
+        {canReduceDebt && (
+          <fieldset disabled={saving} className="min-w-0 space-y-2">
+            <legend className="mb-2 text-sm font-semibold text-ink">تسوية المرتجع</legend>
+            <label className="flex items-start gap-2 text-sm text-ink">
+              <input type="radio" name="sales-return-settlement" checked={!refundCollected}
+                onChange={() => setRefundCollected(false)} className="mt-0.5 accent-brand-600" />
+              <span>خصم من المديونية المتبقية أولًا</span>
+            </label>
+            <label className="flex items-start gap-2 text-sm text-ink has-[:disabled]:text-ink-muted">
+              <input type="radio" name="sales-return-settlement" checked={refundCollected}
+                disabled={collected <= 0} onChange={() => setRefundCollected(true)}
+                className="mt-0.5 accent-brand-600" />
+              <span>رد المبلغ عبر وسائل التحصيل الأصلية</span>
+            </label>
+          </fieldset>
+        )}
+
+        {!refundCollected ? (
+          <div aria-live="polite" className="bg-surface-muted border border-line rounded-lg p-4 space-y-2 text-sm text-ink">
+            <div className="flex justify-between gap-3">
+              <span>خصم من المديونية</span>
+              <strong>{formatCurrency(debtReduction, settings.currency)}</strong>
             </div>
-          )) : <p className="text-sm text-ink-muted">
-            {total === 0 ? `وسيلة الشراء: ${PAYMENT_METHOD_LABELS[invoice.paymentMethod ?? "cash"] ?? invoice.paymentMethod}` : "لا يوجد مبلغ محصل متاح للرد على هذه الفاتورة."}
-          </p>}
-          <p className="text-xs text-ink-faint">يرد المبلغ المدفوع بنفس وسيلة التحصيل، وتقل المديونية بمقدار الجزء غير المدفوع من المرتجع. عند تعدد وسائل التحصيل يوزع الرد عليها تلقائيًا.</p>
-        </div>
+            {customerCredit > 0 && (
+              <div className="flex justify-between gap-3">
+                <span>رصيد دائن للعميل</span>
+                <strong>{formatCurrency(customerCredit, settings.currency)}</strong>
+              </div>
+            )}
+            <p className="text-ink-muted">{collected <= 0
+              ? "لا يوجد مبلغ محصل متاح للرد على هذه الفاتورة."
+              : "يبقى المبلغ المحصل في الخزينة."}</p>
+          </div>
+        ) : (
+          <div className="bg-surface-muted border border-line rounded-lg p-4 space-y-2">
+            <div className="text-sm font-semibold text-ink">وسيلة الإرجاع (تلقائية حسب التحصيل الأصلي)</div>
+            {refundPayments.length > 0 ? refundPayments.map((payment) => (
+              <div key={payment.paymentMethod} className="flex justify-between text-sm text-ink-muted">
+                <span>{PAYMENT_METHOD_LABELS[payment.paymentMethod] ?? payment.paymentMethod}</span>
+                <strong>{formatCurrency(payment.amount, settings.currency)}</strong>
+              </div>
+            )) : <p className="text-sm text-ink-muted">
+              {total === 0 ? `وسيلة الشراء: ${PAYMENT_METHOD_LABELS[invoice.paymentMethod ?? "cash"] ?? invoice.paymentMethod}` : "لا يوجد مبلغ محصل متاح للرد على هذه الفاتورة."}
+            </p>}
+            <p className="text-xs text-ink-faint">يرد المبلغ المدفوع بنفس وسيلة التحصيل، وتقل المديونية بمقدار الجزء غير المدفوع من المرتجع. عند تعدد وسائل التحصيل يوزع الرد عليها تلقائيًا.</p>
+          </div>
+        )}
       </div>
     </Dialog>
   );

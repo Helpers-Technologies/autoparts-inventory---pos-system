@@ -186,20 +186,20 @@ async function fillPurchase(page: Page, quantity: number, unitCost: number, paid
   await page.locator('input[type="number"]').last().fill(String(paid));
 }
 
-async function fillSale(page: Page) {
+async function fillSale(page: Page, checkout = { openingCash: "1000", discount: "10", received: "100" }) {
   await route(page, "/pos");
   const search = page.getByPlaceholder("ابحث عن منتج بالاسم أو الرمز...");
   await expect(search).toBeVisible();
   const opening = page.getByPlaceholder("مثال: 500");
-  await opening.fill("1000");
+  await opening.fill(checkout.openingCash);
   await button(page, /بدء الوردية الآن/).click();
   await search.fill("AUD A100");
   const item = page.getByTestId("pos-product-tile").filter({ hasText: "AUD A100" });
   for (let count = 0; count < 3; count++) await item.click();
   await page.getByTestId("pos-customer-select").getByRole("button").first().click();
   await button(page, /AUD Customer/).last().click();
-  await page.locator("label").filter({ hasText: "الخصم" }).locator("input").fill("10");
-  await page.locator("label").filter({ hasText: "المدفوع" }).locator("input").fill("100");
+  await page.locator("label").filter({ hasText: "الخصم" }).locator("input").fill(checkout.discount);
+  await page.locator("label").filter({ hasText: "المدفوع" }).locator("input").fill(checkout.received);
   await page.getByRole("combobox", { name: "طريقة التحصيل المتوقعة" }).selectOption("cash");
 }
 
@@ -1707,5 +1707,78 @@ test("encrypted synthetic backup restores the opening ledger after restart", asy
     expect(after.salesInvoices).toEqual([]);
     expect(after.cashEntries).toEqual([]);
     expect(after.stockMovements).toEqual([]);
+  } finally { await shop.close(); }
+});
+
+test("Sahl pilot settles returns from remaining debt before refunding existing collections", async () => {
+  test.setTimeout(240_000);
+  const shop = await auditShop("sahl-return-debt-first");
+  try {
+    await fillSale(shop.page, { openingCash: "0", discount: "0", received: "0" });
+    await button(shop.page, /إتمام البيع/).click();
+    await expect(button(shop.page, "عملية بيع جديدة")).toBeVisible();
+    const sale = shop.inspect().salesInvoices[0];
+    expect(sale).toMatchObject({ total: 300, remaining: 300, amountReceived: 0 });
+    await route(shop.page, "/sales/" + sale.id);
+    await button(shop.page, "تسجيل دفعة").click();
+    const payment = shop.page.getByRole("dialog", { name: "تسجيل دفعة" });
+    await payment.locator('input[type="number"]').fill("100");
+    await payment.getByRole("button", { name: "تسجيل", exact: true }).click();
+    await expect(payment).toBeHidden();
+    const collected = shop.inspect();
+    expect(collected.salesInvoices[0]).toMatchObject({ remaining: 200, amountReceived: 100 });
+    expect(collected.cashEntries.reduce((sum, row) => sum + row.amount, 0)).toBe(100);
+
+    await button(shop.page, "إنشاء مرتجع").click();
+    const returned = shop.page.getByRole("dialog");
+    await returned.getByRole("spinbutton").fill("1");
+    await expect(returned.getByRole("radio", { name: "خصم من المديونية المتبقية أولًا" })).toBeChecked();
+    await test.info().attach("sales-return-debt-preview", { body: await returned.screenshot(), contentType: "image/png" });
+    const save = returned.getByRole("button", { name: "اعتماد المرتجع", exact: true });
+    shop.fault({ channel: "storage:set-batch", requireMutationProof: true, match: key + "salesReturns#0000", failKey: key + "salesReturns#0000" });
+    await save.click();
+    await expect.poll(shop.faultPending).toBe(false);
+    await expect(shop.page.getByText("تعذّر حفظ مرتجع المبيعات.").last()).toBeVisible();
+    const rejected = shop.inspect();
+    expect(rejected.salesReturns).toEqual([]);
+    expect(rejected.salesInvoices).toEqual(collected.salesInvoices);
+    expect(rejected.cashEntries).toEqual(collected.cashEntries);
+    expect(stock(rejected)).toBe(7);
+    shop.fault({ channel: "storage:set-batch", requireMutationProof: true, match: key + "salesReturns#0000", drop: true });
+    await save.click();
+    await expect(returned).toBeHidden();
+    const committed = shop.inspect();
+    expect([stock(committed), committed.salesInvoices[0].remaining,
+      committed.cashEntries.reduce((sum, row) => sum + row.amount, 0)]).toEqual([8, 100, 100]);
+    expect(committed.salesReturns).toHaveLength(1);
+    expect(committed.salesReturns[0]).toMatchObject({ refundCash: false, refundAmount: 0 });
+    await expect.poll(() => shop.page.evaluate(async () =>
+      (await window.desktopAPI!.query!.statement("customer", "customer", {})).balance)).toBe(100);
+    await route(shop.page, "/customers/customer/statement");
+    await expect(shop.page.getByText(/مرتجع.*خصم من المديونية/)).toBeVisible();
+    await route(shop.page, "/cashbox");
+    await expect(shop.page.getByText("الرصيد الحالي", { exact: true }).locator("..")).toContainText("100.00");
+  } finally { await shop.close(); }
+});
+
+test("Sahl pilot prevents two concurrent sales of the last available stock", async () => {
+  const shop = await auditShop("sahl-return-debt-first");
+  try {
+    const outcomes = await shop.page.evaluate(async () => {
+      const invoice = {
+        date: new Date().toISOString().slice(0, 10), customerId: "customer", customerName: "AUD Customer",
+        branchId: "main", paymentType: "cash", paymentMethod: "cash", priceType: "retail",
+        lines: [{ id: "line", productId: "A100", productName: "AUD A100", quantity: 10, price: 100, subtotal: 1000, unit: "unit" }],
+        total: 1000, amountReceived: 1000,
+      };
+      return await Promise.all([0, 1].map(() => window.desktopAPI!.sales!.create({
+        invoice, operationId: crypto.randomUUID(),
+      })));
+    });
+    expect(outcomes.filter(outcome => outcome.ok)).toHaveLength(1);
+    expect(outcomes.find(outcome => !outcome.ok)?.error).toMatch(/insufficient_(branch_)?stock/);
+    const final = shop.inspect();
+    expect([stock(final), stock(final, "main"), final.salesInvoices.length,
+      final.cashEntries.reduce((sum, entry) => sum + entry.amount, 0)]).toEqual([0, 0, 1, 1000]);
   } finally { await shop.close(); }
 });
