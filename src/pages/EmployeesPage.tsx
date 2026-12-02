@@ -1,3 +1,4 @@
+import { employeeMonthlyCommission } from "../store/_pure";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Banknote, BriefcaseBusiness, Pencil, Plus, UserRoundCog } from "lucide-react";
@@ -15,6 +16,9 @@ import { useCatalog } from "../store/CatalogContext";
 import { useInvoicing } from "../store/InvoicingContext";
 import { useSettings } from "../store/SettingsContext";
 import { useUsers } from "../store/UsersContext";
+import { useShipping } from "../store/ShippingContext";
+import { driverDeliverySummary, driverDeliverySummaries } from "../lib/driverDelivery";
+import { formatSalesSummaryCurrency as formatDeliveryCurrency } from "../lib/salesInvoiceSummary";
 
 type EmployeeKind = "user" | "driver" | "offline";
 type EmployeeRow = {
@@ -29,6 +33,7 @@ type EmployeeRow = {
   advance: number;
   commission: number;
   net: number;
+  delivery?: ReturnType<typeof driverDeliverySummary>;
 };
 
 function currentMonth() {
@@ -41,7 +46,8 @@ export function EmployeesPage() {
     drivers, updateDriver, offlineEmployees, offlineTransactions,
     addOfflineEmployee, updateOfflineEmployee, addOfflineTransaction, deleteOfflineTransaction,
   } = useCatalog();
-  const { salesInvoices, cashEntries } = useInvoicing();
+  const { salesInvoices, salesReturns = [], cashEntries } = useInvoicing();
+  const { orders } = useShipping();
   const { settings } = useSettings();
   const toast = useToast();
   const [month, setMonth] = useState(currentMonth);
@@ -50,6 +56,7 @@ export function EmployeesPage() {
   const [form, setForm] = useState({ salary: "", bonus: "", penalty: "", advance: "" });
 
   const rows = useMemo<EmployeeRow[]>(() => {
+    const deliveryByDriver = driverDeliverySummaries(orders, cashEntries, month);
     const paidFor = (kind: EmployeeKind, id: string) => Math.abs(
       cashEntries
         .filter((entry) => entry.referenceId === `payroll:${kind}:${id}:${month}` && entry.amount < 0)
@@ -57,10 +64,7 @@ export function EmployeesPage() {
     );
     const userRows = users.filter((user) => user.role !== "owner").map((user) => {
       const cfg = user.monthlyConfigs?.[month] ?? {};
-      const sales = salesInvoices
-        .filter((invoice) => !invoice.cancelled && invoice.createdByUserId === user.id && invoice.date.slice(0, 7) === month)
-        .reduce((sum, invoice) => sum + invoice.total, 0);
-      const commission = Math.round((sales * (cfg.commissionPct ?? user.salesCommissionPct ?? 0) / 100) * 100) / 100;
+      const commission = employeeMonthlyCommission(user,month,salesInvoices,salesReturns,cashEntries).commission;
       const salary = user.monthlySalary ?? 0;
       const bonus = cfg.bonus ?? 0;
       const penalty = cfg.penalty ?? 0;
@@ -73,7 +77,7 @@ export function EmployeesPage() {
       const bonus = cfg.bonus ?? 0;
       const penalty = cfg.penalty ?? 0;
       const advance = cfg.advance ?? 0;
-      return { key: `driver:${driver.id}`, id: driver.id, kind: "driver" as const, name: driver.name, subtitle: "سائق بدون حساب نظام", salary, bonus, penalty, advance, commission: 0, net: Math.max(0, salary + bonus - penalty - advance - paidFor("driver", driver.id)) };
+      return { key: `driver:${driver.id}`, id: driver.id, kind: "driver" as const, name: driver.name, subtitle: "سائق بدون حساب نظام", salary, bonus, penalty, advance, commission: 0, delivery: deliveryByDriver.get(driver.id) ?? { earned: 0, paid: 0, remaining: 0 }, net: Math.max(0, salary + bonus - penalty - advance - paidFor("driver", driver.id)) };
     });
     const offlineRows = offlineEmployees.filter((employee) => !employee.archived).map((employee) => {
       const tx = offlineTransactions.filter((item) => item.employeeId === employee.id && item.month === month);
@@ -84,7 +88,7 @@ export function EmployeesPage() {
       return { key: `offline:${employee.id}`, id: employee.id, kind: "offline" as const, name: employee.name, subtitle: employee.jobTitle || "موظف بدون حساب نظام", salary: employee.basicSalary, bonus, penalty, advance, commission: 0, net: Math.max(0, employee.basicSalary + bonus - penalty - advance - paidFor("offline", employee.id)) };
     });
     return [...userRows, ...driverRows, ...offlineRows].sort((a, b) => a.name.localeCompare(b.name, "ar"));
-  }, [users, drivers, offlineEmployees, offlineTransactions, month, salesInvoices, cashEntries]);
+  }, [users, drivers, offlineEmployees, offlineTransactions, month, salesInvoices, salesReturns, cashEntries, orders]);
 
   const totals = rows.reduce((result, row) => ({ salary: result.salary + row.salary, bonus: result.bonus + row.bonus + row.commission, deductions: result.deductions + row.penalty + row.advance, net: result.net + row.net }), { salary: 0, bonus: 0, deductions: 0, net: 0 });
 
@@ -122,17 +126,29 @@ export function EmployeesPage() {
 
   return (
     <>
-      <PageHeader title="الموظفين والمرتبات" description="المستخدمون والسائقون والموظفون بدون حساب في مكان واحد" actions={<><Input type="month" value={month} onChange={(event) => setMonth(event.target.value || currentMonth())} className="w-40" /><Button onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" /> إضافة موظف بدون حساب</Button></>} />
+      <PageHeader stackOnNarrow title="الموظفين والمرتبات" description="المستخدمون والسائقون والموظفون بدون حساب في مكان واحد" actions={<><Input type="month" value={month} onChange={(event) => setMonth(event.target.value || currentMonth())} className="w-40" /><Button className="whitespace-nowrap" onClick={() => setAddOpen(true)}><Plus className="h-4 w-4" /> إضافة موظف بدون حساب</Button></>} />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Summary label="إجمالي المرتبات" value={totals.salary} currency={settings.currency} />
         <Summary label="البونص والعمولات" value={totals.bonus} currency={settings.currency} tone="green" />
         <Summary label="الخصومات والسلف" value={totals.deductions} currency={settings.currency} tone="red" />
         <Summary label="المتبقي للصرف" value={totals.net} currency={settings.currency} tone="blue" />
       </div>
+      <p className="text-xs text-ink-muted">أجر توصيل سائق الفرع يُصرف من الخزنة عند تأكيد توريد الأوردر، ويظهر منفصلًا عن المرتب حتى لا يُصرف مرتين.</p>
       <Card>
         <CardBody className="p-0">
-          <Table><THead><TR><TH>الموظف</TH><TH>النوع</TH><TH className="text-end">المرتب</TH><TH className="text-end">البونص / العمولة</TH><TH className="text-end">الخصم</TH><TH className="text-end">السلفة</TH><TH className="text-end">المتبقي للصرف</TH><TH className="w-40" /></TR></THead>
-            <TBody>{rows.map((row) => <TR key={row.key}><TD><div className="font-semibold text-ink">{row.name}</div><div className="text-xs text-ink-faint">{row.subtitle}</div></TD><TD><Badge tone={row.kind === "user" ? "blue" : row.kind === "driver" ? "indigo" : "slate"}>{row.kind === "user" ? "مستخدم نظام" : row.kind === "driver" ? "سائق" : "بدون حساب"}</Badge></TD><TD className="text-end">{formatCurrency(row.salary, settings.currency)}</TD><TD className="text-end text-emerald-600">+{formatCurrency(row.bonus + row.commission, settings.currency)}</TD><TD className="text-end text-rose-600">-{formatCurrency(row.penalty, settings.currency)}</TD><TD className="text-end text-amber-600">-{formatCurrency(row.advance, settings.currency)}</TD><TD className="text-end font-bold text-brand-600">{formatCurrency(row.net, settings.currency)}</TD><TD><div className="flex justify-end gap-1"><Button size="sm" variant="outline" onClick={() => openEdit(row)}><Pencil className="h-3.5 w-3.5" /> الاستحقاقات</Button>{row.kind === "user" && <Link to={`/employees/${row.id}`}><Button size="sm" variant="ghost">الملف</Button></Link>}{row.kind === "driver" && <Link to={`/drivers/${row.id}`}><Button size="sm" variant="ghost">الملف</Button></Link>}</div></TD></TR>)}</TBody>
+          <Table><THead><TR><TH>الموظف</TH><TH>النوع</TH><TH className="text-end">المرتب</TH><TH className="text-end">البونص / العمولة</TH><TH className="text-end">أجر التوصيل</TH><TH className="text-end">المصروف للتوصيل</TH><TH className="text-end">الخصم</TH><TH className="text-end">السلفة</TH><TH className="text-end">المتبقي للصرف</TH><TH className="w-40" /></TR></THead>
+            <TBody>{rows.map((row) => <TR key={row.key}>
+              <TD><div className="font-semibold text-ink">{row.name}</div><div className="text-xs text-ink-faint">{row.subtitle}</div></TD>
+              <TD><Badge tone={row.kind === "user" ? "blue" : row.kind === "driver" ? "indigo" : "slate"}>{row.kind === "user" ? "مستخدم نظام" : row.kind === "driver" ? "سائق" : "بدون حساب"}</Badge></TD>
+              <TD className="text-end">{formatCurrency(row.salary, settings.currency)}</TD>
+              <TD className="text-end text-emerald-600">+{formatCurrency(row.bonus + row.commission, settings.currency)}</TD>
+              <TD className="text-end">{row.delivery ? <>{formatDeliveryCurrency(row.delivery.earned, settings.currency)}{row.delivery.remaining > 0 && <div className="text-xs text-amber-700">بانتظار التوريد: {formatDeliveryCurrency(row.delivery.remaining, settings.currency)}</div>}</> : "—"}</TD>
+              <TD className="text-end text-emerald-600">{row.delivery ? formatDeliveryCurrency(row.delivery.paid, settings.currency) : "—"}</TD>
+              <TD className="text-end text-rose-600">-{formatCurrency(row.penalty, settings.currency)}</TD>
+              <TD className="text-end text-amber-600">-{formatCurrency(row.advance, settings.currency)}</TD>
+              <TD className="text-end font-bold text-brand-600">{formatCurrency(row.net, settings.currency)}</TD>
+              <TD><div className="flex justify-end gap-1"><Button size="sm" variant="outline" onClick={() => openEdit(row)}><Pencil className="h-3.5 w-3.5" /> الاستحقاقات</Button>{row.kind === "user" && <Link to={`/employees/${row.id}`}><Button size="sm" variant="ghost">الملف</Button></Link>}{row.kind === "driver" && <Link to={`/drivers/${row.id}`}><Button size="sm" variant="ghost">الملف</Button></Link>}</div></TD>
+            </TR>)}</TBody>
           </Table>
         </CardBody>
       </Card>

@@ -10,6 +10,9 @@ export default defineConfig({
   resolve: {
     alias: {
       "@partflow/customer-phone": fileURLToPath(new URL("./electron/customer-phone.cjs", import.meta.url)),
+      "@partflow/decimal-money": fileURLToPath(new URL("./electron/decimal-money.cjs", import.meta.url)),
+      "@partflow/inventory-units": fileURLToPath(new URL("./electron/inventory-units.cjs", import.meta.url)),
+      "@partflow/delivery-settlement": fileURLToPath(new URL("./electron/delivery-settlement.cjs", import.meta.url)),
     },
   },
   define: {

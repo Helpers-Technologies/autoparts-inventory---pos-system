@@ -1,4 +1,5 @@
 ﻿import { useNavigate } from "react-router-dom";
+import { useState } from "react";
 import { ClipboardList, Plus } from "lucide-react";
 import { PageHeader } from "../components/layout/AppLayout";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
@@ -6,8 +7,10 @@ import { Button } from "../components/ui/Button";
 import { Badge } from "../components/ui/Badge";
 import { Table, TBody, TD, TH, THead, TR } from "../components/ui/Table";
 import { EmptyState } from "../components/ui/EmptyState";
+import { Select } from "../components/ui/Input";
 import { useCatalog } from "../store/CatalogContext";
 import { useAuth } from "../store/AuthContext";
+import { useAutoPartsPro } from "../store/AutoPartsProContext";
 import { formatDate } from "../lib/format";
 import { hasPermission } from "../lib/permissions";
 import { todayISO } from "../lib/utils";
@@ -15,27 +18,37 @@ import { todayISO } from "../lib/utils";
 export function StocktakesPage() {
   const { stocktakes, products, addStocktake } = useCatalog();
   const { currentUser } = useAuth();
+  const { branches, branchStocks } = useAutoPartsPro();
+  const branchOptions = branches.filter(branch => branch.active &&
+    (!currentUser?.branchId || currentUser.role === "owner" || branch.id === currentUser.branchId));
+  const [selectedBranch, setSelectedBranch] = useState("");
+  const branchId = branchOptions.find(branch => branch.id === selectedBranch)?.id
+    ?? branchOptions.find(branch => branch.isMain)?.id ?? branchOptions[0]?.id;
+  const desktop = Boolean(window.desktopAPI);
   const navigate = useNavigate();
   const canAdjust = hasPermission(currentUser, "inventory", "adjust");
 
   function handleNew() {
+    if (desktop && !branchId) return;
+    const snapshot = new Map(branchStocks.filter(row => row.branchId === branchId).map(row => [row.productId, row]));
     const items = products
       .filter((p) => !p.archived)
       .map((p) => ({
         productId: p.id,
         productName: p.name,
-        systemQty: p.quantity,
+        systemQty: desktop ? snapshot.get(p.id)?.quantity ?? 0 : p.quantity,
         countedQty: null as null,
         ...(p.piecesPerUnit
           ? {
               piecesPerUnit: p.piecesPerUnit,
-              systemLoose: p.looseQuantity ?? 0,
+              systemLoose: (desktop ? snapshot.get(p.id)?.looseQuantity : p.looseQuantity) ?? 0,
               countedLoose: null as null,
             }
           : {}),
       }));
     const stk = addStocktake({
       date: todayISO(),
+      branchId: desktop ? branchId : undefined,
       items,
       notes: "",
     });
@@ -51,9 +64,16 @@ export function StocktakesPage() {
         description="عدّ المخزون الفعلي وتطبيق الفروقات"
         actions={
           canAdjust ? (
-            <Button onClick={handleNew}>
-              <Plus className="w-4 h-4" /> جرد جديد
-            </Button>
+            <>
+              {desktop && branchOptions.length > 1 && (
+                <Select aria-label="فرع الجرد" value={branchId} onChange={event => setSelectedBranch(event.target.value)}>
+                  {branchOptions.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+                </Select>
+              )}
+              <Button onClick={handleNew} disabled={desktop && !branchId}>
+                <Plus className="w-4 h-4" /> جرد جديد
+              </Button>
+            </>
           ) : null
         }
       />

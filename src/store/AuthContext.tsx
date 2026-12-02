@@ -42,7 +42,7 @@ export interface AuthContextValue {
   logout: () => void;
   lockSession: () => void;
   unlockSession: (username: string, password: string) => Promise<LoginResult>;
-  createOwner: (username: string, password: string) => Promise<boolean>;
+  createOwner: (username: string, password: string, prepareMigration?: boolean) => Promise<boolean>;
   activateLicense: (serial: string) => Promise<{ ok: boolean; status: LicenseStatus }>;
   refreshLicenseStatus: () => Promise<LicenseStatus | null>;
   updateCurrentUserProfile: (patch: {

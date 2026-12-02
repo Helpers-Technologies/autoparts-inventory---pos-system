@@ -35,6 +35,7 @@ import {
 } from "../lib/shipping";
 import { formatDate, formatDateTime } from "../lib/format";
 import { cn } from "../lib/utils";
+import { useFeatures } from "../lib/useFeatures";
 import { useApp } from "../store/AppContext";
 import { PaidFeatureNotice } from "../components/PaidFeatureNotice";
 import type { LinkedMobileDevice } from "../types/desktop";
@@ -310,6 +311,72 @@ const DEVICE_PLATFORM_LABELS: Record<string, string> = {
   linux: "لينكس",
 };
 
+const COMMERCE_SYNC_ERRORS: Record<string, string> = {
+  snapshot_publisher_not_authorized: "جهاز آخر معتمد حاليًا لهذا الحساب. اطلب من الدعم نقل الاعتماد إذا كان هذا هو الجهاز البديل.",
+  snapshot_publisher_confirmation_required: "تحتاج بيانات الموبايل الحالية إلى اعتماد الناشر. أرسل معرّف الناشر إلى الدعم لاعتماد هذا الجهاز.",
+  snapshot_revision_stale: "يوجد إصدار أحدث على الموبايل. راجع آخر نسخة محلية مع الدعم.",
+  snapshot_revision_conflict: "وصلت بيانات مختلفة لنفس إصدار النشر. راجع حالة الجهاز مع الدعم.",
+  desktop_publisher_upgrade_required: "يتطلب النشر تحديث برنامج PartFlow.",
+};
+
+function CommercePublisherStatus() {
+  const [status, setStatus] = useState<
+    Awaited<ReturnType<NonNullable<Window["desktopAPI"]>["license"]["getCommerceSyncStatus"]>> | null
+  >(null);
+  const [loading, setLoading] = useState(true);
+  const toast = useToast();
+
+  async function refresh() {
+    setLoading(true);
+    try {
+      setStatus(await window.desktopAPI?.license.getCommerceSyncStatus() ?? null);
+    } catch {
+      setStatus(null);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { void refresh(); }, []);
+
+  async function copyPublisherId(id: string) {
+    try {
+      await navigator.clipboard.writeText(id);
+      toast.success("تم نسخ معرّف الناشر");
+    } catch {
+      toast.error("تعذّر النسخ", "يمكنك تحديد المعرّف ونسخه يدويًا.");
+    }
+  }
+
+  return (
+    <div className="space-y-2 rounded-xl border border-line p-4 text-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="font-bold text-ink">مزامنة بيانات الموبايل</h4>
+        <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void refresh()}>
+          {loading ? "جارٍ قراءة الحالة…" : "تحديث الحالة"}
+        </Button>
+      </div>
+      {status?.ok ? (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>معرّف الناشر</span>
+            <code dir="ltr" className="select-all break-all">{status.publisherId}</code>
+            <Button type="button" size="sm" variant="ghost" onClick={() => void copyPublisherId(status.publisherId)}>
+              <Copy className="h-4 w-4" /> نسخ معرّف الناشر
+            </Button>
+          </div>
+          <p className="text-ink-muted" aria-live="polite">
+            {status.lastSyncedAt ? `آخر مزامنة ${formatDeviceMoment(status.lastSyncedAt)}` : "لم تكتمل مزامنة لهذا الجهاز بعد."}
+          </p>
+          {status.lastError && <p role="status" className="text-ink">
+            {COMMERCE_SYNC_ERRORS[status.lastError.message] ?? "تعذّرت المزامنة. يتحقق PartFlow من الاتصال ويحاول مرة أخرى."}
+          </p>}
+        </>
+      ) : !loading && <p role="status" className="text-ink-muted">تعذّرت قراءة حالة المزامنة.</p>}
+    </div>
+  );
+}
+
 function formatDeviceMoment(value: string | null): string {
   if (!value) return "—";
   const time = Date.parse(value);
@@ -412,6 +479,8 @@ function MobileRequirement({ ok, title, description }: { ok: boolean; title: str
 }
 
 export function IntegrationsPage() {
+  const { isEnabled } = useFeatures();
+  const bostaIntegrationEnabled = isEnabled("bostaIntegration");
   const navigate = useNavigate();
   const {
     orders,
@@ -1012,6 +1081,30 @@ export function IntegrationsPage() {
       />
 
       <div className="space-y-4">
+        {/* الفاتورة الإلكترونية الضريبية (مصر ETA + السعودية ZATCA) */}
+        <Card>
+          <CardHeader
+            title="الفاتورة الإلكترونية والربط الضريبي"
+            subtitle="ربط رسمي مع مصلحة الضرائب المصرية (ETA) وهيئة الزكاة والضريبة والجمارك السعودية (ZATCA Phase 1 & 2)"
+          />
+          <CardBody>
+            <div className="rounded-2xl border border-brand-500/30 bg-brand-500/5 p-4 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base font-bold text-ink">وحدة الفاتورة الإلكترونية (ETA + ZATCA)</h3>
+                  <Badge tone="green">مشمولة بالباقة الأساسية</Badge>
+                </div>
+                <p className="mt-1 text-xs text-ink-muted">
+                  إعدادات الربط لكل فرع، معالج اعتماد ZATCA (CSR / OTP / CSID)، توقيع XMLDSig وQR TLV، إرسال ETA JSON v1.0 والإيصال الإلكتروني، وطابور إعادة المحاولة التلقائي.
+                </p>
+              </div>
+              <Button onClick={() => navigate("/integrations/einvoicing")}>
+                إدارة الفاتورة الإلكترونية
+              </Button>
+            </div>
+          </CardBody>
+        </Card>
+
         {/* ربط تطبيق PartFlow للهاتف */}
         <Card>
           <CardHeader
@@ -1087,6 +1180,7 @@ export function IntegrationsPage() {
                     />
                   ) : (
                     <>
+                      {currentUser?.role === "owner" && <CommercePublisherStatus key={currentUser.id} />}
                       <div className="grid gap-3 md:grid-cols-3">
                         <MobileRequirement
                           ok={mobileLinkStatus.allowedRole}
@@ -1175,7 +1269,7 @@ export function IntegrationsPage() {
           </CardBody>
         </Card>
 
-        <Card>
+        {bostaIntegrationEnabled && <Card>
           <CardHeader
             title="شركات الشحن"
             subtitle="أضف شركات الشحن وأدر إعداد كل شركة من مكان مستقل ومنظم"
@@ -1618,7 +1712,7 @@ export function IntegrationsPage() {
               </CardBody>
             </div>
           ) : null}
-        </Card>
+        </Card>}
 
         <div className="grid gap-4 md:grid-cols-3">
           <Card>

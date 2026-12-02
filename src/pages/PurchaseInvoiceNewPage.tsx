@@ -5,6 +5,7 @@ import { PageHeader } from "../components/layout/AppLayout";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
 import { ConfirmDialog } from "../components/ui/Dialog";
 import { Button } from "../components/ui/Button";
+import { InvoiceRecoveryButton } from "../features/invoicing/InvoiceRecoveryButton";
 import { Field, Input, Select, Textarea } from "../components/ui/Input";
 import { Table, TBody, TD, TH, THead, TR } from "../components/ui/Table";
 import { useInvoicing } from "../store/InvoicingContext";
@@ -281,6 +282,11 @@ export function PurchaseInvoiceNewPage() {
         description="أدخل بنود فاتورة المورد — يتم زيادة الكميات في المخزون تلقائياً عند الحفظ."
         actions={
           <>
+            <InvoiceRecoveryButton kind="purchase" onError={message => toast.error(message)} onRecovered={invoice => {
+              isDirtyRef.current = false;
+              toast.success("تم استعادة الفاتورة", invoice.invoiceNumber);
+              navigate(`/purchases/${invoice.id}`);
+            }} />
             <Button variant="outline" onClick={() => navigate("/purchases")}>
               <ArrowRight className="w-4 h-4" />
               رجوع

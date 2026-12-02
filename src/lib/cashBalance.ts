@@ -1,3 +1,4 @@
+import { createDecimalMoneyAccumulator, decimalMoneyNumber } from "@partflow/decimal-money";
 import type { CashEntry } from "../types";
 import { CASH_PAYMENT_METHODS } from "./format";
 
@@ -31,21 +32,24 @@ export function cashBalanceByMethod(
   entries: CashEntry[],
   openingBalance: number,
 ): CashMethodBalance[] {
-  const totals = new Map<string, { inflow: number; outflow: number }>();
+  type Total = ReturnType<typeof createDecimalMoneyAccumulator>;
+  const totals = new Map<string, { inflow: Total; outflow: Total; net: Total }>();
   const bucket = (method: string) => {
     let entry = totals.get(method);
     if (!entry) {
-      entry = { inflow: 0, outflow: 0 };
+      entry = { inflow: createDecimalMoneyAccumulator(), outflow: createDecimalMoneyAccumulator(), net: createDecimalMoneyAccumulator() };
       totals.set(method, entry);
     }
     return entry;
   };
 
-  bucket("cash").inflow += openingBalance;
+  bucket("cash").inflow.add(openingBalance);
+  bucket("cash").net.add(openingBalance);
   for (const entry of entries) {
     const target = bucket(entry.paymentMethod ?? "cash");
-    if (entry.amount >= 0) target.inflow += entry.amount;
-    else target.outflow += -entry.amount;
+    target.net.add(entry.amount);
+    if (entry.amount >= 0) target.inflow.add(entry.amount);
+    else target.outflow.add(entry.amount, -1);
   }
 
   const rows: CashMethodBalance[] = [];
@@ -54,10 +58,10 @@ export function cashBalanceByMethod(
   for (const method of CASH_PAYMENT_METHODS) {
     const entry = totals.get(method);
     if (!entry) continue;
-    const inflow = Math.round(entry.inflow * 100) / 100;
-    const outflow = Math.round(entry.outflow * 100) / 100;
+    const inflow = decimalMoneyNumber(entry.inflow.value());
+    const outflow = decimalMoneyNumber(entry.outflow.value());
     if (inflow === 0 && outflow === 0) continue;
-    rows.push({ method, inflow, outflow, net: Math.round((inflow - outflow) * 100) / 100 });
+    rows.push({ method, inflow, outflow, net: decimalMoneyNumber(entry.net.value()) });
   }
 
   // Anything stored under a method this build does not know about — a future
@@ -65,10 +69,10 @@ export function cashBalanceByMethod(
   // rather than quietly vanishing from a total the shop reconciles against.
   for (const [method, entry] of totals) {
     if ((CASH_PAYMENT_METHODS as readonly string[]).includes(method)) continue;
-    const inflow = Math.round(entry.inflow * 100) / 100;
-    const outflow = Math.round(entry.outflow * 100) / 100;
+    const inflow = decimalMoneyNumber(entry.inflow.value());
+    const outflow = decimalMoneyNumber(entry.outflow.value());
     if (inflow === 0 && outflow === 0) continue;
-    rows.push({ method, inflow, outflow, net: Math.round((inflow - outflow) * 100) / 100 });
+    rows.push({ method, inflow, outflow, net: decimalMoneyNumber(entry.net.value()) });
   }
 
   return rows;

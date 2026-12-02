@@ -1,6 +1,9 @@
-import { useState } from "react";
+import { financialErrorMessage } from "../lib/moneySafety";
+import { useEffect, useRef, useState } from "react";
+import { useVisiblePaymentAcknowledgment } from "../lib/useVisiblePaymentAcknowledgment";
+import { hasReturnableSalesQuantity } from "../lib/returnValidation";
 import { createPortal } from "react-dom";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { ArrowRight, Ban, Eye, FileDown, HandCoins, MessageCircle, Pencil, Printer, Trash2 } from "lucide-react";
 import { PageHeader } from "../components/layout/AppLayout";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
@@ -16,7 +19,7 @@ import { useToast } from "../components/ui/Toast";
 import { formatCurrency, formatDate, PAYMENT_METHOD_OPTIONS, resolvePaymentLabel } from "../lib/format";
 import { ConfirmDialog, Dialog } from "../components/ui/Dialog";
 import { Field, Input, Select, Textarea } from "../components/ui/Input";
-import type { PaymentMethod } from "../types";
+import type { EInvoicingDocumentSummary, PaymentMethod } from "../types";
 import { SalesReturnDialog } from "../features/returns/SalesReturnDialog";
 import { salesReturnLabel } from "../lib/salesRefund";
 import { savePdfAppRoute } from "../lib/print";
@@ -25,16 +28,20 @@ import { hasPermission } from "../lib/permissions";
 import { InvoicePrintLayout } from "../features/invoices/InvoicePrintLayout";
 import { buildWhatsappUrl, renderInvoiceWhatsappTemplate } from "../lib/whatsappTemplate";
 import { useFeatures } from "../lib/useFeatures";
+import { useShipping } from "../store/ShippingContext";
+import { translateBostaError } from "../lib/shipping";
 import { resolveSalesLinePriceType, salesInvoicePriceTypeLabel, salesPriceTypeLabel } from "../lib/salesPrice";
 
 export function SalesInvoiceDetailPage() {
   const { id } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const toast = useToast();
-  const { salesInvoices, salesReturns, recordSalesReceipt, cancelSalesInvoice, deleteSalesInvoice } = useInvoicing();
+  const { salesInvoices, salesReturns, recordSalesReceipt, cancelSalesInvoice, cancelSalesInvoiceAwait, deleteSalesInvoice } = useInvoicing();
   const { customers } = useCatalog();
   const { currentUser } = useAuth();
   const { settings } = useSettings();
+  const shipping = useShipping();
   const { customerBalance } = useReporting();
   const { isEnabled } = useFeatures();
   const whatsappEnabled = isEnabled("whatsappIntegration");
@@ -46,13 +53,57 @@ export function SalesInvoiceDetailPage() {
   const canCancelSales = hasPermission(currentUser, "salesInvoices", "cancel");
   const canDeleteSales = hasPermission(currentUser, "salesInvoices", "delete");
   const canAddReturn = hasPermission(currentUser, "returns", "add");
+  const canSubmitEInvoice = hasPermission(currentUser, "einvoicing", "submit");
+  const [fiscallyLocked, setFiscallyLocked] = useState(
+    Boolean(inv?.einvoice?.status && ["valid", "cleared", "reported"].includes(inv.einvoice.status)),
+  );
+  const [einvDoc, setEinvDoc] = useState<EInvoicingDocumentSummary | null>(null);
+  const [einvBusy, setEinvBusy] = useState(false);
+
+  useEffect(() => {
+    if (!id || !window.desktopAPI?.integrations?.einvoicing) return;
+    let active = true;
+    window.desktopAPI.integrations.einvoicing
+      .getSourceStatus({ sourceType: "salesInvoice", sourceId: id })
+      .then((res) => {
+        if (!active || !res?.ok) return;
+        setFiscallyLocked(Boolean(res.locked));
+        setEinvDoc(res.primary ?? null);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [id]);
+
+  async function handleSubmitEInvoice() {
+    if (!inv || !window.desktopAPI?.integrations?.einvoicing) return;
+    setEinvBusy(true);
+    try {
+      const res = await window.desktopAPI.integrations.einvoicing.submit({
+        sourceType: "salesInvoice",
+        sourceId: inv.id,
+      });
+      if (res.document) setEinvDoc(res.document);
+      if (res.ok) {
+        setFiscallyLocked(Boolean(res.document && ["valid", "cleared", "reported"].includes(res.document.status)));
+        toast.success("تم إرسال الفاتورة الإلكترونية بنجاح");
+      } else {
+        toast.error("تعذر إرسال الفاتورة الإلكترونية", res.error || "راجع الإعدادات أو أعد المحاولة");
+      }
+    } finally {
+      setEinvBusy(false);
+    }
+  }
   const [payOpen, setPayOpen] = useState(false);
+  const [payBusy, setPayBusy] = useState(false);
+  const payInFlight = useRef(false);
+  const [visiblePaymentId, setVisiblePaymentId] = useState<string>();
+  useVisiblePaymentAcknowledgment(visiblePaymentId, payOpen);
   const [payAmount, setPayAmount] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
   const [payNotes, setPayNotes] = useState("");
-  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(() => location.state?.deliveryAction === "cancel" && canCancelSales && !inv?.cancelled);
   const [delOpen, setDelOpen] = useState(false);
-  const [returnOpen, setReturnOpen] = useState(false);
+  const [returnOpen, setReturnOpen] = useState(() => location.state?.deliveryAction === "return" && canAddReturn && returnsEnabled && !inv?.cancelled);
   const [previewOpen, setPreviewOpen] = useState(false);
   usePrintPreviewMode(previewOpen);
 
@@ -75,10 +126,9 @@ export function SalesInvoiceDetailPage() {
   const totalCustomerBalance = customerBalance(inv.customerId);
   const totalCollected = inv.amountReceived + (inv.overpayment ?? 0);
   const linkedReturns = salesReturns.filter((r) => r.originalInvoiceId === inv.id);
-  const totalReturns = linkedReturns.reduce((a, r) => a + r.total, 0);
   const cashReturnTotal = linkedReturns.filter((r) => r.refundCash).reduce((a, r) => a + r.total, 0);
   const creditReturnTotal = linkedReturns.filter((r) => !r.refundCash).reduce((a, r) => a + r.total, 0);
-  const canCreateReturn = canAddReturn && returnsEnabled && !inv.cancelled && totalReturns < inv.total;
+  const canCreateReturn = canAddReturn && returnsEnabled && !inv.cancelled && hasReturnableSalesQuantity(inv.lines, linkedReturns.flatMap(item => item.lines));
   const priceTypeLabel = salesInvoicePriceTypeLabel(inv);
   const paymentDisplay = salesPaymentDisplay(inv);
   const grossBeforeDiscount = inv.total - (inv.shippingFee ?? 0) + (inv.discount ?? 0);
@@ -110,6 +160,7 @@ export function SalesInvoiceDetailPage() {
   return (
     <>
       <PageHeader
+        stackOnNarrow
         title={`فاتورة مبيعات ${inv.invoiceNumber}`}
         description={`${inv.customerName} • ${formatDate(inv.date)}`}
         actions={
@@ -118,7 +169,7 @@ export function SalesInvoiceDetailPage() {
               <ArrowRight className="w-4 h-4" />
               رجوع
             </Button>
-            {!inv.cancelled && canEditSales ? (
+            {!inv.cancelled && canEditSales && !fiscallyLocked ? (
               <Button variant="outline" onClick={() => navigate(`/sales/${inv.id}/edit`)}>
                 <Pencil className="w-4 h-4" /> تعديل
               </Button>
@@ -137,7 +188,11 @@ export function SalesInvoiceDetailPage() {
               </Button>
             ) : null}
             {!inv.cancelled && inv.remaining > 0 && canReceiveSales ? (
-              <Button onClick={() => { setPayAmount(inv.remaining); setPayOpen(true); }}>
+              <Button onClick={() => {
+                setPayAmount(inv.remaining);
+                setPaymentMethod(inv.expectedCollectionMethod ?? "cash");
+                setPayOpen(true);
+              }}>
                 <HandCoins className="w-4 h-4" /> تسجيل دفعة
               </Button>
             ) : null}
@@ -148,14 +203,14 @@ export function SalesInvoiceDetailPage() {
                     <ArrowRight className="w-4 h-4" /> إنشاء مرتجع
                   </Button>
                 ) : null}
-                {canCancelSales ? (
+                {canCancelSales && !fiscallyLocked ? (
                   <Button variant="outline" onClick={() => setCancelOpen(true)}>
                     <Ban className="w-4 h-4" /> إلغاء
                   </Button>
                 ) : null}
               </>
             ) : null}
-            {canDeleteSales ? (
+            {canDeleteSales && !fiscallyLocked ? (
               <Button variant="danger" onClick={() => setDelOpen(true)}>
                 <Trash2 className="w-4 h-4" /> حذف
               </Button>
@@ -167,6 +222,46 @@ export function SalesInvoiceDetailPage() {
       {inv.cancelled ? (
         <div className="bg-surface-muted border border-line rounded-lg p-3 text-sm text-ink-muted">
           هذه الفاتورة ملغاة — تم إرجاع الكميات إلى المخزون.
+        </div>
+      ) : null}
+
+      {(fiscallyLocked || einvDoc || (!inv.cancelled && canSubmitEInvoice && window.desktopAPI?.integrations?.einvoicing)) ? (
+        <div className="bg-surface border border-line rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-semibold text-ink">الفاتورة الإلكترونية الضريبية</span>
+              {einvDoc ? (
+                <Badge tone={["valid", "cleared", "reported"].includes(einvDoc.status) ? "emerald" : einvDoc.status === "rejected" || einvDoc.status === "invalid" ? "red" : "amber"}>
+                  {einvDoc.platform.toUpperCase()} • {einvDoc.status} ({einvDoc.environment})
+                </Badge>
+              ) : (
+                <Badge tone="slate">لم تُرسل بعد</Badge>
+              )}
+            </div>
+            {einvDoc?.uuid ? (
+              <div className="text-xs text-ink-muted font-mono" dir="ltr">UUID: {einvDoc.uuid}</div>
+            ) : null}
+            {fiscallyLocked ? (
+              <div className="text-xs text-amber-700 dark:text-amber-400">
+                هذه الفاتورة معتمدة ضريبياً ومقفولة ضد التعديل والحذف — استخدم «إنشاء مرتجع» لإصدار إشعار دائن مرتبط بها.
+              </div>
+            ) : null}
+            {einvDoc?.errors?.[0]?.message ? (
+              <div className="text-xs text-rose-600 dark:text-rose-400">{einvDoc.errors[0].message}</div>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-2">
+            {!inv.cancelled && canSubmitEInvoice && (!einvDoc || !["valid", "cleared", "reported"].includes(einvDoc.status)) ? (
+              <Button size="sm" variant="outline" disabled={einvBusy} onClick={handleSubmitEInvoice}>
+                {einvBusy ? "جارٍ الإرسال..." : einvDoc ? "إعادة إرسال للضرائب" : "إرسال للضرائب"}
+              </Button>
+            ) : null}
+            {fiscallyLocked && canCreateReturn ? (
+              <Button size="sm" variant="outline" onClick={() => setReturnOpen(true)}>
+                إصدار إشعار دائن (مرتجع)
+              </Button>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
@@ -236,6 +331,9 @@ export function SalesInvoiceDetailPage() {
             {inv.priceTierName && <InfoRow label="شريحة التسعير" value={inv.priceTierName} />}
             {inv.paymentDueDate && (
               <InfoRow label="تاريخ الاستحقاق" value={formatDate(inv.paymentDueDate)} valueClass={dueDatePassed ? "text-rose-600 dark:text-rose-400 font-semibold" : ""} />
+            )}
+            {inv.expectedCollectionMethod && (
+              <InfoRow label="طريقة التحصيل المتوقعة" value={resolvePaymentLabel(inv.expectedCollectionMethod)} />
             )}
             <InfoRow label="طريقة الدفع" value={paymentDisplay} />
           </div>
@@ -409,23 +507,39 @@ export function SalesInvoiceDetailPage() {
 
       <Dialog
         open={payOpen}
-        onClose={() => setPayOpen(false)}
+        onClose={() => { if (!payBusy) setPayOpen(false); }}
         title="تسجيل دفعة"
         subtitle={`المتبقي على العميل: ${formatCurrency(inv.remaining, settings.currency)} — الدفع الزائد يُسجَّل مبلغاً دائناً مستحقاً للرد`}
         footer={
           <>
-            <Button variant="outline" onClick={() => setPayOpen(false)}>إلغاء</Button>
+            <Button variant="outline" disabled={payBusy} onClick={() => setPayOpen(false)}>إلغاء</Button>
             <Button
-              onClick={() => {
+              disabled={payBusy}
+              onClick={async () => {
+                if (payInFlight.current) return;
                 if (payAmount <= 0) {
                   toast.error("المبلغ يجب أن يكون أكبر من صفر");
                   return;
                 }
-                recordSalesReceipt(inv.id, payAmount, paymentMethod, payNotes);
+                const deliveryOrder = shipping.orders.find((order) => order.invoiceId === inv.id && order.method === "branch_driver" && order.shippingFee > 0 && !order.driverFeePaidAt);
+                setPayBusy(true);
+                payInFlight.current = true;
+                let receipt: import('../types').DurablePaymentReceipt | undefined;
+                try {
+                  if (deliveryOrder && inv.collectOnDelivery && payAmount >= inv.remaining) {
+                    if (payAmount !== inv.remaining) { toast.error("أدخل المتبقي فقط لتوريد الأوردر وصرف أجر السائق"); return; }
+                    const result = await shipping.settleOrderCod(deliveryOrder.id, paymentMethod);
+                    if (!result.ok) { toast.error("تعذر توريد الأوردر", translateBostaError(result.error)); return; }
+                  } else receipt = await recordSalesReceipt(inv.id, payAmount, paymentMethod, payNotes);
+                } catch (error) {
+                  toast.error("تعذر تأكيد الدفعة. أعد المحاولة بنفس البيانات بأمان.", financialErrorMessage(error) ?? "حاول مرة أخرى");
+                  return;
+                } finally { setPayBusy(false); payInFlight.current = false; }
                 const msg = payAmount > inv.remaining
                   ? `تم التسجيل — رصيد دائن: ${formatCurrency(payAmount - inv.remaining, settings.currency)}`
                   : "تم تسجيل الدفعة";
-                toast.success(msg);
+                toast.success(receipt?.replayed ? "هذه الدفعة مسجلة بالفعل وتمت استعادتها دون تسجيلها مرة أخرى." : msg);
+                setVisiblePaymentId(receipt?.operationId);
                 setPayOpen(false);
                 setPaymentMethod("cash");
                 setPayNotes("");
@@ -473,23 +587,29 @@ export function SalesInvoiceDetailPage() {
               </Button>
               <Button
                 variant="outline"
-                onClick={() => {
-                  cancelSalesInvoice(inv.id, "credit");
-                  setCancelOpen(false);
-                  toast.success("تم إلغاء الفاتورة", "تم تسجيل المبلغ الدائن كمستحق للرد إلى العميل");
+                onClick={async () => {
+                  try {
+                    if (cancelSalesInvoiceAwait) await cancelSalesInvoiceAwait(inv.id, "credit");
+                    else cancelSalesInvoice(inv.id, "credit");
+                    setCancelOpen(false);
+                    toast.success("تم إلغاء الفاتورة", "تم تسجيل المبلغ الدائن كمستحق للرد إلى العميل");
+                  } catch (error) {
+                    toast.error("تعذر إلغاء الفاتورة", financialErrorMessage(error));
+                  }
                 }}
               >
                 تسجيل مبلغ دائن مستحق للرد
               </Button>
               <Button
                 variant="danger"
-                onClick={() => {
+                onClick={async () => {
                   try {
-                    cancelSalesInvoice(inv.id, "cash");
+                    if (cancelSalesInvoiceAwait) await cancelSalesInvoiceAwait(inv.id, "cash");
+                    else cancelSalesInvoice(inv.id, "cash");
                     setCancelOpen(false);
                     toast.success("تم إلغاء الفاتورة", "تمت إعادة الكميات للمخزون ورد المبلغ بوسيلة التحصيل الأصلية");
                   } catch (error) {
-                    toast.error("تعذر إلغاء الفاتورة", error instanceof Error ? error.message : "تعذر تحديد وسيلة التحصيل الأصلية");
+                    toast.error("تعذر إلغاء الفاتورة", financialErrorMessage(error) ?? "تعذر تحديد وسيلة التحصيل الأصلية");
                   }
                 }}
               >
@@ -515,11 +635,17 @@ export function SalesInvoiceDetailPage() {
       ) : (
         <ConfirmDialog
           open={cancelOpen}
+          closeOnConfirm={false}
           onClose={() => setCancelOpen(false)}
-          onConfirm={() => {
-            cancelSalesInvoice(inv.id);
-            setCancelOpen(false);
-            toast.success("تم إلغاء الفاتورة", "تمت إعادة الكميات للمخزون");
+          onConfirm={async () => {
+            try {
+              if (cancelSalesInvoiceAwait) await cancelSalesInvoiceAwait(inv.id);
+              else cancelSalesInvoice(inv.id);
+              setCancelOpen(false);
+              toast.success("تم إلغاء الفاتورة", "تمت إعادة الكميات للمخزون");
+            } catch (error) {
+              toast.error("تعذر إلغاء الفاتورة", financialErrorMessage(error));
+            }
           }}
           title="إلغاء الفاتورة"
           message="هل أنت متأكد من إلغاء الفاتورة؟ ستُعاد الكميات إلى المخزون."
@@ -597,6 +723,8 @@ export function SalesInvoiceDetailPage() {
           <div className="print-preview-area w-full max-w-[820px] bg-white rounded-xl shadow-2xl overflow-hidden force-light invoice-preview-modal">
             <InvoicePrintLayout
               kind="sales"
+              invoiceId={inv.id}
+              buyerTaxId={customer?.taxId}
               invoiceNumber={inv.invoiceNumber}
               date={inv.date}
               partyLabel="العميل"

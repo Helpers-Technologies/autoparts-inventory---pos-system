@@ -2,6 +2,11 @@ import { assertMoney } from "./moneySafety";
 import { phase9Mark } from "./phase9Profile";
 
 const PREFIX = "autoparts_inventory_v1::";
+export type FinancialMutationProof = {
+  operationId: string;
+  entity: "salesInvoices" | "purchaseInvoices" | "salesReturns" | "purchaseReturns";
+  documentId: string;
+};
 
 // ── Chunked collections ───────────────────────────────────────────────────
 //
@@ -159,14 +164,34 @@ function rememberChunkCounts(): void {
  * synchronous IPC round-trip per chunk — 633 of them on a five-year ledger,
  * which costs more than loading it at startup ever did.
  */
-export async function lsLoadCollection(key: string): Promise<void> {
+export async function lsLoadCollection(key: string, options: { strict?: boolean } = {}): Promise<void> {
   const getCollection = window.desktopAPI?.storage?.getCollection;
-  if (!getCollection) return;
+  if (!getCollection) {
+    if (options.strict && window.desktopAPI) throw new Error(`collection_read_unavailable:${key}`);
+    return;
+  }
   try {
     const rows = await getCollection(key);
+    if (options.strict) {
+      const root = rows[PREFIX + key];
+      if (root === undefined) throw new Error(`collection_read_missing:${key}`);
+      const parsed = JSON.parse(root);
+      if (parsed === "__partflow_chunked__") {
+        const meta = JSON.parse(rows[PREFIX + key + "#meta"] ?? "null");
+        if (!meta || !Number.isInteger(meta.chunks) || meta.chunks < 0) throw new Error(`collection_read_incomplete:${key}`);
+        let count = 0;
+        for (let i = 0; i < meta.chunks; i++) {
+          const part = JSON.parse(rows[PREFIX + key + "#" + String(i).padStart(4, "0")] ?? "null");
+          if (!Array.isArray(part)) throw new Error(`collection_read_incomplete:${key}`);
+          count += part.length;
+        }
+        if (count !== meta.total) throw new Error(`collection_read_incomplete:${key}`);
+      } else if (!Array.isArray(parsed)) throw new Error(`collection_read_invalid:${key}`);
+    }
     for (const [rowKey, value] of Object.entries(rows)) _cache.set(rowKey, value);
     rememberChunkCounts();
-  } catch {
+  } catch (error) {
+    if (options.strict) throw error;
     // Leave the cache as it was; the per-row fallback still works.
   }
 }
@@ -903,11 +928,10 @@ export function lsSetBatch(entries: Record<string, unknown>): void {
  * SQLite (awaits the IPC round-trip). Use this before a hard `location.reload()`
  * — e.g. restoring a backup — so the reloaded renderer reads the new data
  * instead of racing the fire-and-forget write. Returns false if the main
- * process rejected the write. Updates the in-memory cache immediately like the
- * sync variant. Does NOT use the unchanged-ref skip: a restore must persist
- * every key even if a reference happens to match.
+ * process rejected the write. Snapshot restore publishes the cache only after
+ * acknowledgement and serializes every key, even when its reference matches.
  */
-export async function lsSetBatchAwait(entries: Record<string, unknown>, pendingOnly = false): Promise<boolean> {
+export async function lsSetBatchAwait(entries: Record<string, unknown>, pendingOnly = false, operation: "set" | "restore-backup" = "set"): Promise<boolean> {
   assertMoney(entries);
   if (pendingOnly) {
     const rows: Record<string, string> = {};
@@ -923,6 +947,7 @@ export async function lsSetBatchAwait(entries: Record<string, unknown>, pendingO
     adoptCommittedStorageRows(rows, entries);
     return true;
   }
+  const desktopRestore = operation === "restore-backup" && Boolean(window.desktopAPI?.storage);
   const batch: Record<string, string> = {};
   for (const [key, value] of Object.entries(entries)) {
     const fullKey = PREFIX + key;
@@ -949,22 +974,33 @@ export async function lsSetBatchAwait(entries: Record<string, unknown>, pendingO
           rows[fullKey] = JSON.stringify(value);
         }
         for (const [rowKey, rowJson] of Object.entries(rows)) {
-          _cache.set(rowKey, rowJson);
+          if (!desktopRestore) _cache.set(rowKey, rowJson);
           batch[rowKey] = rowJson;
         }
-        _lastFlushedRef.set(key, value);
+        if (!desktopRestore) _lastFlushedRef.set(key, value);
         continue;
       }
       const json = JSON.stringify(value);
-      _cache.set(fullKey, json);
-      _lastFlushedRef.set(key, value);
+      if (!desktopRestore) {
+        _cache.set(fullKey, json);
+        _lastFlushedRef.set(key, value);
+      }
       batch[fullKey] = json;
     } catch (e) {
       console.error(`[storage] Failed to serialize key "${key}":`, e);
+      if (desktopRestore) return false;
     }
   }
   if (Object.keys(batch).length === 0) return true;
   try {
+    if (desktopRestore) {
+      // Historical snapshots use the owner-only replacement validator, not
+      // everyday purchase/payment mutation rules. Never fall back to setBatch.
+      const restore = window.desktopAPI?.backup?.restoreSnapshot;
+      if (!restore || !(await restore(batch)).ok) return false;
+      adoptCommittedStorageRows(batch, entries);
+      return true;
+    }
     if (window.desktopAPI?.storage?.setBatch) {
       const ok = await window.desktopAPI.storage.setBatch(batch);
       return ok !== false;
@@ -994,6 +1030,7 @@ export async function lsSetBatchAwait(entries: Record<string, unknown>, pendingO
 export async function lsCommitSaleAwait<T extends ChronologicalRecord>(
   entries: Record<string, unknown>,
   stockMovementsToAppend: readonly T[],
+  mutation?: FinancialMutationProof,
 ): Promise<boolean> {
   const rows: Record<string, string> = {};
   const entryArrays = new Map<string, readonly unknown[]>();
@@ -1125,7 +1162,16 @@ export async function lsCommitSaleAwait<T extends ChronologicalRecord>(
   for (const key of businessKeys) _pendingBusinessKeys.add(key);
   try {
     let committed = false;
-    if (window.desktopAPI?.storage?.commitSale) {
+    if (mutation && window.desktopAPI?.storage?.setBatch) {
+      try {
+        committed = await window.desktopAPI.storage.setBatch(rows, mutation) === true;
+      } catch {
+        // A rejected IPC reply can follow a successful transaction. Confirm
+        // directly with main before offering the same edit again.
+        const result = await window.desktopAPI.storage.financialMutationReceipt?.(mutation.operationId);
+        committed = result?.ok === true && Boolean(result.document);
+      }
+    } else if (window.desktopAPI?.storage?.commitSale) {
       committed = (await window.desktopAPI.storage.commitSale(rows)) !== false;
     } else if (!window.desktopAPI?.storage) {
       for (const [rowKey, json] of Object.entries(rows)) {

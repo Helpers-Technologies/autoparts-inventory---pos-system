@@ -6,6 +6,7 @@ import { Field, Input, Select, Textarea } from "../../components/ui/Input";
 import { YearSelect } from "../../components/ui/YearSelect";
 import type { PartAlternativeRelation, Product, ProductAlternative } from "../../types";
 import { useCatalog } from "../../store/CatalogContext";
+import { useAuth } from "../../store/AuthContext";
 import { useToast } from "../../components/ui/Toast";
 import { useFeatures } from "../../lib/useFeatures";
 import { PaidFeatureNotice } from "../../components/PaidFeatureNotice";
@@ -128,6 +129,8 @@ const EMPTY: FormState = {
   hasExpiry: false,
   expiryDate: undefined,
   returnable: true,
+  einvoicingItemType: undefined,
+  einvoicingItemCode: undefined,
   supplierId: undefined,
   notes: "",
 };
@@ -153,6 +156,8 @@ export function ProductFormDialog({
   defaultSupplierId?: string;
 }) {
   const { addProduct, updateProduct, suppliers, products, nextProductCode } = useCatalog();
+  const { currentUser } = useAuth();
+  const scopedStockEdit = Boolean(editing && window.desktopAPI && currentUser?.role !== "owner" && currentUser?.branchId);
   const vehicleCatalog = useVehicleCatalog();
   const toast = useToast();
   const { isEnabled } = useFeatures();
@@ -934,6 +939,7 @@ export function ProductFormDialog({
               <Input
                 type="number"
                 min={1}
+                readOnly={scopedStockEdit}
                 value={form.piecesPerUnit ?? ""}
                 onChange={(e) => {
                   const val = e.target.value ? Number(e.target.value) : undefined;
@@ -964,6 +970,7 @@ export function ProductFormDialog({
                 type="number"
                 min={0}
                 max={form.piecesPerUnit - 1}
+                readOnly={scopedStockEdit}
                 value={form.looseQuantity ?? 0}
                 onChange={(e) => set("looseQuantity", Number(e.target.value) || undefined)}
                 placeholder="0"
@@ -973,10 +980,11 @@ export function ProductFormDialog({
         ) : null}
 
         {/* الكمية الحالية + الحد الأدنى + موقع الرف + كمية إعادة الطلب */}
-        <Field label={`الكمية الحالية (${form.unit})`} required error={errors.quantity} className="col-span-1">
+        <Field label={`الكمية الحالية (${form.unit})`} required error={errors.quantity} className="col-span-1" hint={scopedStockEdit ? "اضبط رصيد الفرع من شاشة المخزون" : undefined}>
           <Input
             type="number"
             min={0}
+            readOnly={scopedStockEdit}
             value={form.quantity}
             onChange={(e) => set("quantity", Number(e.target.value))}
           />
@@ -1095,6 +1103,40 @@ export function ProductFormDialog({
             </label>
           </div>
         </Field>
+
+        <div className="col-span-1 sm:col-span-2 md:col-span-4 rounded-xl border border-line bg-surface-muted/20 p-3">
+          <details open={Boolean(form.einvoicingItemCode || form.einvoicingItemType)}>
+            <summary className="cursor-pointer select-none text-sm font-semibold text-ink">
+              بيانات الفاتورة الإلكترونية (اختياري — GS1 / EGS)
+            </summary>
+            <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Field label="نوع كود الصنف">
+                <Select
+                  value={form.einvoicingItemType ?? ""}
+                  onChange={(e) =>
+                    set(
+                      "einvoicingItemType",
+                      (e.target.value || undefined) as Product["einvoicingItemType"],
+                    )
+                  }
+                >
+                  <option value="">افتراضي النظام (EGS)</option>
+                  <option value="EGS">EGS (كود داخلي مسجل بالضرائب)</option>
+                  <option value="GS1">GS1 (باركود دولي GTIN)</option>
+                </Select>
+              </Field>
+              <Field label="كود الصنف الضريبي" className="sm:col-span-2" hint="مثال: EG-123456789-FILTER01 أو كود GS1">
+                <Input
+                  value={form.einvoicingItemCode ?? ""}
+                  onChange={(e) => set("einvoicingItemCode", e.target.value.trim() || undefined)}
+                  placeholder="اختياري — يُولَّد تلقائياً إن تُرك فارغاً"
+                  dir="ltr"
+                  className="font-mono"
+                />
+              </Field>
+            </div>
+          </details>
+        </div>
 
         <div className="col-span-1 sm:col-span-2 md:col-span-4 rounded-xl border border-line p-3 space-y-2.5">
           <div className="flex items-center justify-between gap-3">

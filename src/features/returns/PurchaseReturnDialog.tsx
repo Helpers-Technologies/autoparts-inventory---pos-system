@@ -1,3 +1,4 @@
+import { financialErrorMessage } from "../../lib/moneySafety";
 import { useState } from "react";
 import { Dialog } from "../../components/ui/Dialog";
 import { Button } from "../../components/ui/Button";
@@ -19,12 +20,13 @@ export function PurchaseReturnDialog({
   onClose: () => void;
   invoice: PurchaseInvoice;
 }) {
-  const { addPurchaseReturn } = useInvoicing();
+  const { addPurchaseReturn, addPurchaseReturnAwait } = useInvoicing();
   const { products } = useCatalog();
   const { settings } = useSettings();
   const toast = useToast();
 
   const [quantities, setQuantities] = useState<Record<string, number>>({});
+  const [saving, setSaving] = useState(false);
 
   const selectedLines = invoice.lines.filter((l) => (quantities[l.id] || 0) > 0);
   const total = selectedLines.reduce(
@@ -32,7 +34,8 @@ export function PurchaseReturnDialog({
     0
   );
 
-  function handleSave() {
+  async function handleSave() {
+    if (saving) return;
     if (selectedLines.length === 0) {
       toast.error("الرجاء تحديد كميات للإرجاع");
       return;
@@ -66,24 +69,35 @@ export function PurchaseReturnDialog({
       };
     });
 
-    addPurchaseReturn({
-      date: todayISO(),
-      originalInvoiceId: invoice.id,
-      originalInvoiceNumber: invoice.invoiceNumber,
-      supplierId: invoice.supplierId,
-      supplierName: invoice.supplierName,
-      lines: returnLines,
-      total,
-    });
+    setSaving(true);
+    try {
+      const request = {
+        date: todayISO(),
+        originalInvoiceId: invoice.id,
+        originalInvoiceNumber: invoice.invoiceNumber,
+        supplierId: invoice.supplierId,
+        supplierName: invoice.supplierName,
+        lines: returnLines,
+        total,
+      };
+      if (addPurchaseReturnAwait) await addPurchaseReturnAwait(request);
+      else addPurchaseReturn(request);
+    } catch (error) {
+      toast.error("تعذر إنشاء المرتجع", financialErrorMessage(error));
+      return;
+    } finally {
+      setSaving(false);
+    }
 
     toast.success("تم إنشاء مرتجع توريد بنجاح");
+    setQuantities({});
     onClose();
   }
 
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={() => { if (!saving) onClose(); }}
       title={`إنشاء مرتجع - فاتورة ${invoice.invoiceNumber}`}
       width="lg"
       footer={
@@ -91,10 +105,10 @@ export function PurchaseReturnDialog({
           <div className="flex-1 text-right text-lg font-bold text-ink">
             الإجمالي: {formatCurrency(total, settings.currency)}
           </div>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={onClose} disabled={saving}>
             إلغاء
           </Button>
-          <Button onClick={handleSave} disabled={total === 0}>
+          <Button onClick={handleSave} disabled={saving || selectedLines.length === 0}>
             اعتماد المرتجع
           </Button>
         </>

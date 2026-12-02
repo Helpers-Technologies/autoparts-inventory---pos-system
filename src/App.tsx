@@ -1,4 +1,4 @@
-import { Suspense, useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useAuth } from "./store/AuthContext";
 import { ProtectedShell } from "./components/layout/ProtectedShell";
@@ -8,21 +8,17 @@ import { LoginPage } from "./pages/LoginPage";
 import { ActivationPage } from "./pages/ActivationPage";
 import { FirstRunSetupPage } from "./pages/FirstRunSetupPage";
 import { DashboardPage } from "./pages/DashboardPage";
-import { ProductsPage } from "./pages/ProductsPage";
 import { ProductDetailPage } from "./pages/ProductDetailPage";
-import { InventoryPage } from "./pages/InventoryPage";
 import { SuppliersPage } from "./pages/SuppliersPage";
 import { SupplierDetailPage } from "./pages/SupplierDetailPage";
 import { CustomersPage } from "./pages/CustomersPage";
 import { CustomerDetailPage } from "./pages/CustomerDetailPage";
 import { PurchaseInvoicesPage } from "./pages/PurchaseInvoicesPage";
-import { PurchaseInvoiceNewPage } from "./pages/PurchaseInvoiceNewPage";
 import { PurchaseInvoiceDetailPage } from "./pages/PurchaseInvoiceDetailPage";
 import { PurchaseInvoiceEditPage } from "./pages/PurchaseInvoiceEditPage";
 import { PurchaseInvoicePrintPage } from "./pages/PurchaseInvoicePrintPage";
 import { ProductBarcodePrintPage } from "./pages/ProductBarcodePrintPage";
 import { SalesInvoicesPage } from "./pages/SalesInvoicesPage";
-import { SalesInvoiceNewPage } from "./pages/SalesInvoiceNewPage";
 import { SalesInvoiceEditPage } from "./pages/SalesInvoiceEditPage";
 import { SalesInvoiceDetailPage } from "./pages/SalesInvoiceDetailPage";
 import { SalesInvoicePrintPage } from "./pages/SalesInvoicePrintPage";
@@ -36,12 +32,8 @@ import { QuotationNewPage } from "./pages/QuotationNewPage";
 import { QuotationEditPage } from "./pages/QuotationEditPage";
 import { QuotationDetailPage } from "./pages/QuotationDetailPage";
 import { QuotationPrintPage } from "./pages/QuotationPrintPage";
-import { CashboxPage } from "./pages/CashboxPage";
 import { DuesPage } from "./pages/DuesPage";
-import { ReportsPage } from "./pages/ReportsPage";
-import { AdvancedAnalyticsPage } from "./pages/AdvancedAnalyticsPage";
 import { EmployeeReportPage } from "./pages/EmployeeReportPage";
-import { SettingsPage } from "./pages/SettingsPage";
 import { UsersPage } from "./pages/UsersPage";
 import { ReturnsPage } from "./pages/ReturnsPage";
 import { DriversPage } from "./pages/DriversPage";
@@ -52,11 +44,7 @@ import { HelpPage } from "./pages/HelpPage";
 import { AuditLogPage } from "./pages/AuditLogPage";
 import { CustomerStatementPrintPage } from "./pages/CustomerStatementPrintPage";
 import { SupplierStatementPrintPage } from "./pages/SupplierStatementPrintPage";
-import { POSPage } from "./pages/POSPage";
 import { SalesInvoiceReceiptPrintPage } from "./pages/SalesInvoiceReceiptPrintPage";
-import { VehicleCatalogPage } from "./pages/VehicleCatalogPage";
-import { PartsFinderPage } from "./pages/PartsFinderPage";
-import { AutoPartsReportsPage } from "./pages/AutoPartsReportsPage";
 import { CustomerGaragePage } from "./pages/CustomerGaragePage";
 import { PartAlternativesPage } from "./pages/PartAlternativesPage";
 import { WarrantyCenterPage } from "./pages/WarrantyCenterPage";
@@ -67,11 +55,25 @@ import { DiscountCodesPage } from "./pages/DiscountCodesPage";
 import { MarketingPage } from "./pages/MarketingPage";
 import { ShiftsPage } from "./pages/ShiftsPage";
 import { EmployeesPage } from "./pages/EmployeesPage";
-import { ShippingManagementPage } from "./pages/ShippingManagementPage";
-import { IntegrationsPage } from "./pages/IntegrationsPage";
 import { useCollectionHydration, type DeferredCollection } from "./store/HydrationContext";
 import { AppBootScreen } from "./components/layout/AppBootScreen";
 import { ProjectionUpgradeGate } from "./components/layout/ProjectionUpgradeGate";
+
+const ProductsPage = lazy(() => import("./pages/ProductsPage").then(module => ({ default: module.ProductsPage })));
+const InventoryPage = lazy(() => import("./pages/InventoryPage").then(module => ({ default: module.InventoryPage })));
+const PurchaseInvoiceNewPage = lazy(() => import("./pages/PurchaseInvoiceNewPage").then(module => ({ default: module.PurchaseInvoiceNewPage })));
+const SalesInvoiceNewPage = lazy(() => import("./pages/SalesInvoiceNewPage").then(module => ({ default: module.SalesInvoiceNewPage })));
+const CashboxPage = lazy(() => import("./pages/CashboxPage").then(module => ({ default: module.CashboxPage })));
+const ReportsPage = lazy(() => import("./pages/ReportsPage").then(module => ({ default: module.ReportsPage })));
+const AdvancedAnalyticsPage = lazy(() => import("./pages/AdvancedAnalyticsPage").then(module => ({ default: module.AdvancedAnalyticsPage })));
+const SettingsPage = lazy(() => import("./pages/SettingsPage").then(module => ({ default: module.SettingsPage })));
+const POSPage = lazy(() => import("./pages/POSPage").then(module => ({ default: module.POSPage })));
+const VehicleCatalogPage = lazy(() => import("./pages/VehicleCatalogPage").then(module => ({ default: module.VehicleCatalogPage })));
+const PartsFinderPage = lazy(() => import("./pages/PartsFinderPage").then(module => ({ default: module.PartsFinderPage })));
+const AutoPartsReportsPage = lazy(() => import("./pages/AutoPartsReportsPage").then(module => ({ default: module.AutoPartsReportsPage })));
+const ShippingManagementPage = lazy(() => import("./pages/ShippingManagementPage").then(module => ({ default: module.ShippingManagementPage })));
+const IntegrationsPage = lazy(() => import("./pages/IntegrationsPage").then(module => ({ default: module.IntegrationsPage })));
+const EInvoicingPage = lazy(() => import("./pages/EInvoicingPage").then(module => ({ default: module.EInvoicingPage })));
 
 function CollectionHydrationGate({
   collections,
@@ -541,8 +543,16 @@ export default function App() {
       <Route
         path="/integrations"
         element={
-          <ProtectedShell ownerOnly feature="bostaIntegration">
+          <ProtectedShell ownerOnly feature={["bostaIntegration", "mobileCompanion"]}>
             <IntegrationsPage />
+          </ProtectedShell>
+        }
+      />
+      <Route
+        path="/integrations/einvoicing"
+        element={
+          <ProtectedShell permission="einvoicing">
+            <EInvoicingPage />
           </ProtectedShell>
         }
       />

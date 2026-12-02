@@ -3,6 +3,7 @@ import { useInvoicing } from "../store/InvoicingContext";
 import { useAuth } from "../store/AuthContext";
 import { useUsers } from "../store/UsersContext";
 import { useReporting } from "../store/ReportingContext";
+import { useCatalog } from "../store/CatalogContext";
 import { ReceiptPrintLayout } from "../features/invoices/ReceiptPrintLayout";
 import { hasPermission } from "../lib/permissions";
 import { resolvePaymentLabel } from "../lib/format";
@@ -13,6 +14,7 @@ export function SalesInvoiceReceiptPrintPage() {
   const { users } = useUsers();
   const { currentUser, auth } = useAuth();
   const { customerBalance } = useReporting();
+  const { customers } = useCatalog();
 
   const isInternalPrint = Boolean(window.desktopAPI?.isInternalPrint);
   if (!isInternalPrint && (!auth.isAuthenticated || !hasPermission(currentUser, "salesInvoices"))) {
@@ -40,6 +42,8 @@ export function SalesInvoiceReceiptPrintPage() {
 
   return (
     <ReceiptPrintLayout
+      invoiceId={inv.id}
+      buyerTaxId={customers.find((c) => c.id === inv.customerId)?.taxId}
       invoiceNumber={inv.invoiceNumber}
       date={inv.date}
       partyName={inv.customerName}

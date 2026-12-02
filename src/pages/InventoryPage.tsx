@@ -40,6 +40,9 @@ import { VEHICLE_COUNTRIES } from "../data/vehicleCountries";
 import { useVehicleCatalog } from "../store/VehicleCatalogContext";
 import { SearchableSelect } from "../components/ui/SearchableSelect";
 import { useQueryPage } from "../lib/useQueryPage";
+import { branchInventoryProducts } from "../lib/branchInventoryProducts";
+import type { StockAdjustmentIntent } from "../types/desktop";
+import { useAutoPartsPro } from "../store/AutoPartsProContext";
 
 type InventoryColumnKey =
   | "identity"
@@ -84,13 +87,30 @@ function loadInventoryColumns(): Record<InventoryColumnKey, boolean> {
 }
 
 export function InventoryPage() {
-  const { products, suppliers, adjustStock } = useCatalog();
+  const { products: catalogProducts, suppliers, adjustStock } = useCatalog();
   const { stockMovements, salesInvoices, purchaseInvoices, salesReturns, purchaseReturns } = useInvoicing();
 
   // The ledger is not loaded at startup — it is 316,000 records on a large
   // shop and only these two screens read it. Pull it in when one of them
   // actually opens.
   const { currentUser } = useAuth();
+  const { branchStocks } = useAutoPartsPro();
+  const branchId = currentUser?.role !== "owner" ? currentUser?.branchId : undefined;
+  const inventoryApi = window.desktopAPI?.inventory;
+  const canAdjustStock = hasPermission(currentUser, "inventory", "adjust");
+  const [pendingAdjust, setPendingAdjust] = useState<StockAdjustmentIntent | null>(null);
+  const [savingAdjust, setSavingAdjust] = useState(false);
+  const [ledgerRevision, setLedgerRevision] = useState(0);
+  useEffect(() => {
+    setPendingAdjust(null);
+    if (!canAdjustStock || !inventoryApi?.pendingAdjustment) return;
+    let mounted = true;
+    void inventoryApi.pendingAdjustment().then(result => {
+      if (mounted && result.intent) setPendingAdjust(current => current ?? result.intent ?? null);
+    }).catch(() => {});
+    return () => { mounted = false; };
+  }, [canAdjustStock, currentUser?.id, branchId, inventoryApi]);
+  const products = useMemo(() => branchInventoryProducts(catalogProducts, branchStocks, branchId), [catalogProducts, branchStocks, branchId]);
   const { settings } = useSettings();
   const { isEnabled } = useFeatures();
   const vehicleCatalog = useVehicleCatalog();
@@ -99,7 +119,6 @@ export function InventoryPage() {
   const barcodeSystemEnabled = isEnabled("barcodeSystem");
   const bulkProductToolsEnabled = isEnabled("bulkProductTools");
   const toast = useToast();
-  const canAdjustStock = hasPermission(currentUser, "inventory", "adjust");
   const [q, setQ] = useState("");
   const [category, setCategory] = useState("");
   const [supplier, setSupplier] = useState("");
@@ -280,9 +299,9 @@ export function InventoryPage() {
     rackFilter, makeFilter, vehicleCatalog.productFitments, qtyFilter, expiryFilter, expiryTrackingEnabled, vehicleCatalogEnabled
   ]);
 
-  function submitAdjust() {
-    if (!adjustTarget) return;
-    if (!adjQty || adjQty <= 0) {
+  async function submitAdjust() {
+    if (!adjustTarget || savingAdjust || pendingAdjust) return;
+    if (!Number.isFinite(adjQty) || adjQty < 0 || !Number.isFinite(adjLooseQty) || adjLooseQty < 0 || (adjQty === 0 && (!adjustTarget.piecesPerUnit || adjLooseQty === 0))) {
       toast.error("الكمية يجب أن تكون أكبر من صفر");
       return;
     }
@@ -298,11 +317,38 @@ export function InventoryPage() {
     const looseDelta = adjustTarget.piecesPerUnit
       ? (adjType === "in" ? adjLooseQty : -adjLooseQty)
       : undefined;
-    adjustStock(adjustTarget.id, delta, adjReason.trim(), looseDelta);
-    toast.success(
-      adjType === "in" ? "تم إضافة الكمية" : "تم خصم الكمية",
-      `${adjustTarget.name}: ${delta > 0 ? "+" : ""}${delta} ${adjustTarget.unit}`
-    );
+    const intent = { operationId: crypto.randomUUID(), productId: adjustTarget.id, delta, looseDelta, reason: adjReason.trim() };
+    if (inventoryApi) setPendingAdjust(intent);
+    await applyAdjustment(intent);
+  }
+
+  async function applyAdjustment(intent: StockAdjustmentIntent, retry = false) {
+    if (savingAdjust || !canAdjustStock) return;
+    setSavingAdjust(true);
+    try {
+      await adjustStock(intent.productId, intent.delta, intent.reason, intent.looseDelta, { operationId: intent.operationId, retry });
+      if (inventoryApi && !await inventoryApi.acknowledgeAdjustment(intent.operationId).catch(() => false)) {
+        throw new Error("stock_adjustment_reply_lost");
+      }
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "";
+      const uncertain = ["stock_adjustment_reply_lost", "stock_adjustment_receipt_unavailable", "stock_adjustment_pending", "invoice_operation_conflict", "financial_commit_in_progress"].includes(code);
+      if (uncertain && inventoryApi) {
+        if (code === "stock_adjustment_pending") {
+          const pending = await inventoryApi.pendingAdjustment().catch(() => null);
+          if (pending?.intent) setPendingAdjust(pending.intent);
+        }
+        setAdjustTarget(null);
+        toast.error("تعذر تأكيد تعديل المخزون", "استعد التعديل المحفوظ قبل بدء تعديل جديد.");
+      } else {
+        setPendingAdjust(null);
+        toast.error("تعذر ضبط المخزون", code || "راجع الكمية المتاحة");
+      }
+      return;
+    } finally { setSavingAdjust(false); }
+    setPendingAdjust(null);
+    setLedgerRevision(value => value + 1);
+    toast.success(retry ? "تم استعادة تعديل المخزون" : intent.delta < 0 || (intent.looseDelta ?? 0) < 0 ? "تم خصم الكمية" : "تم إضافة الكمية");
     setAdjustTarget(null);
     setAdjQty(0);
     setAdjLooseQty(0);
@@ -322,7 +368,7 @@ export function InventoryPage() {
       toast.error("القطعة غير موجودة", `لا يوجد باركود أو Part Number أو OEM مطابق: ${code}`);
       return;
     }
-    if (!canAdjustStock) {
+    if (!canAdjustStock || pendingAdjust || savingAdjust) {
       setQ(match.product.partNumber || match.product.code);
       toast.info("تم العثور على القطعة", match.product.name);
       return;
@@ -351,6 +397,7 @@ export function InventoryPage() {
     type: movType === "all" ? "" : movType,
     from: movDateFrom,
     to: movDateTo,
+    ledgerRevision,
   }, movementQueryBacked);
 
   useEffect(() => {
@@ -386,6 +433,7 @@ export function InventoryPage() {
       ? remoteMovements.rows
       : filteredMovements.slice(0, movementsVisibleCount);
   }, [movementQueryBacked, remoteMovements.rows, filteredMovements, movementsVisibleCount]);
+  const movementCount = movementQueryBacked ? remoteMovements.total : filteredMovements.length;
 
   return (
     <>
@@ -393,6 +441,16 @@ export function InventoryPage() {
         title="المخزون"
         description="الكميات الحالية، التنبيهات، وضبط المخزون اليدوي"
       />
+      {pendingAdjust && !adjustTarget && canAdjustStock && (
+        <Card>
+          <CardBody className="flex flex-wrap items-center justify-between gap-3">
+            <div>تعديل مخزون بانتظار تأكيد الحفظ</div>
+            <Button onClick={() => void applyAdjustment(pendingAdjust, true)} disabled={savingAdjust}>
+              استعادة تعديل المخزون
+            </Button>
+          </CardBody>
+        </Card>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Card>
@@ -753,6 +811,7 @@ export function InventoryPage() {
                             <Button
                               size="sm"
                               variant="outline"
+                              disabled={savingAdjust || Boolean(pendingAdjust)}
                               onClick={() => {
                                 setAdjustTarget(p);
                                 setAdjType("in");
@@ -764,6 +823,7 @@ export function InventoryPage() {
                             <Button
                               size="sm"
                               variant="outline"
+                              disabled={savingAdjust || Boolean(pendingAdjust)}
                               onClick={() => {
                                 setAdjustTarget(p);
                                 setAdjType("out");
@@ -805,7 +865,7 @@ export function InventoryPage() {
       </Card>
 
       <Card>
-        <CardHeader title="سجل حركات المخزون" subtitle={`${filteredMovements.length} حركة`} />
+        <CardHeader title="سجل حركات المخزون" subtitle={`${movementCount} حركة`} />
         <CardBody className="space-y-3">
           <div className="flex gap-2 items-center flex-wrap">
             <div className="relative w-52">
@@ -884,7 +944,7 @@ export function InventoryPage() {
               />
             </div>
           </div>
-          {filteredMovements.length === 0 ? (
+          {visibleMovements.length === 0 ? (
             <EmptyState
               icon={<Package className="w-5 h-5" />}
               title="لا توجد حركات"
@@ -1044,7 +1104,7 @@ export function InventoryPage() {
 
       <Dialog
         open={!!adjustTarget}
-        onClose={() => setAdjustTarget(null)}
+        onClose={() => { if (!savingAdjust) setAdjustTarget(null); }}
         title={`ضبط مخزون: ${adjustTarget?.name ?? ""}`}
         subtitle={
           adjustTarget?.piecesPerUnit
@@ -1054,10 +1114,10 @@ export function InventoryPage() {
         width="md"
         footer={
           <>
-            <Button variant="outline" onClick={() => setAdjustTarget(null)}>
+            <Button variant="outline" onClick={() => setAdjustTarget(null)} disabled={savingAdjust}>
               إلغاء
             </Button>
-            <Button onClick={submitAdjust}>حفظ</Button>
+            <Button onClick={submitAdjust} disabled={savingAdjust || Boolean(pendingAdjust)}>حفظ</Button>
           </>
         }
       >

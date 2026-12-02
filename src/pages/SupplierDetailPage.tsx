@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   ArrowRight,
@@ -79,7 +79,17 @@ export function SupplierDetailPage() {
   const [invoicePage, setInvoicePage] = useState(0);
   const queryBacked = Boolean(window.desktopAPI?.query);
   const statement = useStatementPage<PurchaseInvoice>("supplier", id, { q: invoiceQuery, page: invoicePage, pageSize: 50 }, queryBacked);
-  const { hydrateCollections } = useCollectionHydration();
+  const { hydrateCollections, areCollectionsLoaded } = useCollectionHydration();
+  const commissionsReady = !queryBacked || areCollectionsLoaded(["purchaseInvoices"]);
+  const [commissionReadFailed, setCommissionReadFailed] = useState(false);
+  useEffect(() => {
+    if (!queryBacked || !supplierCommissionsEnabled) return;
+    let disposed = false;
+    void hydrateCollections(["purchaseInvoices"], true).then(ok => {
+      if (!disposed) setCommissionReadFailed(!ok);
+    });
+    return () => { disposed = true; };
+  }, [queryBacked, supplierCommissionsEnabled, hydrateCollections]);
 
   const [tierDialogOpen, setTierDialogOpen] = useState(false);
   // The trash icon sits next to the edit pencil, so a misclick used to delete
@@ -236,7 +246,7 @@ export function SupplierDetailPage() {
         <StatCard
           icon={<Gift className="w-5 h-5" />}
           label="بونص مستحق"
-          value={supplierCommissionsEnabled ? formatCurrency(commissionEarned, settings.currency) : "—"}
+           value={supplierCommissionsEnabled && commissionsReady && !commissionReadFailed ? formatCurrency(commissionEarned, settings.currency) : "—"}
           detail={
             supplierCommissionsEnabled
               ? commissions.length > 0
@@ -290,7 +300,9 @@ export function SupplierDetailPage() {
             }
           />
           <CardBody>
-            {commissions.length === 0 ? (
+             {!commissionsReady || commissionReadFailed ? (
+               <p role="status">{commissionReadFailed ? "تعذر تحميل بيانات المشتريات لحساب العمولة" : "جاري تحميل بيانات المشتريات لحساب العمولة"}</p>
+             ) : commissions.length === 0 ? (
               <EmptyState
                 icon={<Percent className="w-5 h-5" />}
                 title="لا توجد شرائح عمولة"

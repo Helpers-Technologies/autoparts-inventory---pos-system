@@ -122,6 +122,7 @@ export function FirstRunSetupPage() {
 
   // Step 3 — financial
   const [openingBalance, setOpeningBalance] = useState(0);
+  const [prepareMigration, setPrepareMigration] = useState(false);
   const [paymentTermDays, setPaymentTermDays] = useState(7);
   const [lowStockThreshold, setLowStockThreshold] = useState(10);
 
@@ -218,7 +219,7 @@ export function FirstRunSetupPage() {
     setShowWelcome(true);
     await new Promise((resolve) => setTimeout(resolve, WELCOME_MS));
 
-    const ok = await createOwner(username.trim(), password);
+    const ok = await createOwner(username.trim(), password, prepareMigration);
     if (!ok) {
       setShowWelcome(false);
       setSubmitting(false);
@@ -236,7 +237,8 @@ export function FirstRunSetupPage() {
       ownerPhone: ownerPhone.trim(),
       logoImage,
       logoText: derivedLogoText,
-      openingBalance: Math.max(0, openingBalance),
+      openingBalance: prepareMigration ? 0 : Math.max(0, openingBalance),
+      ...(prepareMigration ? { features: { ...settings.features, dataImport: true } } : {}),
       paymentTermDays,
       lowStockThreshold: Math.max(0, lowStockThreshold),
       backupPath: backupPath.trim(),
@@ -578,6 +580,10 @@ export function FirstRunSetupPage() {
 
             {step === 3 && (
               <>
+                <label className="flex items-start gap-2 rounded-lg border border-line p-3 text-sm">
+                  <input type="checkbox" checked={prepareMigration} onChange={event => setPrepareMigration(event.target.checked)} />
+                  <span>تهيئة لنقل البيانات من نظام آخر <span className="block text-xs text-ink-muted">تبدأ بكتالوج فارغ وتستورد الأرصدة من شاشة التصدير والاستيراد.</span></span>
+                </label>
                 <Field
                   label="الرصيد الافتتاحي للخزينة"
                   hint="رصيد النقدية الموجود فعلياً عند بدء استخدام النظام"
@@ -586,7 +592,8 @@ export function FirstRunSetupPage() {
                     <Input
                       type="number"
                       min={0}
-                      value={openingBalance}
+                      value={prepareMigration ? 0 : openingBalance}
+                      disabled={prepareMigration}
                       onChange={(e) => setOpeningBalance(Number(e.target.value))}
                       className="pl-12"
                     />

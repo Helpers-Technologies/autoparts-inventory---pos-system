@@ -1,11 +1,14 @@
 "use strict";
 const { assertMoney } = require("./money-safety.cjs");
 const { assertCustomerPhoneChanges } = require("./customer-phone.cjs");
+const { assignedBranchId, requireBranchAccess } = require("./branch-scope.cjs");
 const PREFIX = "autoparts_inventory_v1::";
 const CHUNKED = new Set(["salesInvoices", "purchaseInvoices", "stockMovements", "auditLogs", "customers", "products", "salesReturns", "purchaseReturns", "quotations", "shifts", "cashEntries", "branchStocks"]);
 const ARRAYS = new Set([...CHUNKED, "users", "suppliers", "drivers", "stocktakes", "offlineEmployees", "offlineTransactions", "vehicleMakes", "vehicleModels", "vehicleGenerations", "vehicleEngines", "productFitments", "productAlternatives", "customerVehicles", "warrantyClaims", "branches", "branchStocks", "stockTransfers", "priceTiers", "marketingCampaigns", "marketingContactLog", "shippingProviders", "shippingRates", "deliveryOrders"]);
 const OWNER_KEYS = new Set(["users", "settings", "branches", "priceTiers", "offlineEmployees", "offlineTransactions", "shippingProviders", "shippingRates", "marketingCampaigns", "marketingContactLog", "inventory_auto_backup_internal", "inventory_auto_backups_history", "autoPartsStarterCatalogVersion", "vehicleCatalogSchemaVersion"]);
 const PREFS = new Set(["sidebarCollapsed", "sidebarOpenGroup", "dashboardCards", "dashboardSections", "whatsNew_lastSeenVersion"]);
+const IMPORT_COLLECTIONS = new Set(["openingBalances", "openingSettlements", "importReceipts"]);
+for (const name of IMPORT_COLLECTIONS) ARRAYS.add(name);
 const COUNTERS = { nextProductCode: "products", nextSupplierCode: "suppliers", nextCustomerCode: "customers" };
 const RULES = {
   products: [["products", "add"], ["products", "edit"], ["products", "delete"], ["inventory", "adjust"], ["purchaseInvoices", "add"], ["purchaseInvoices", "edit"], ["salesInvoices", "add"], ["salesInvoices", "edit"], ["salesInvoices", "cancel"], ["returns", "add"]],
@@ -41,6 +44,7 @@ function describeKey(key) {
 function mayWriteKey(user, key) {
   const info = describeKey(key);
   if (!user || !info) return false;
+  if (IMPORT_COLLECTIONS.has(info.name)) return false;
   if (user.role === "owner" || PREFS.has(info.name) || info.name === "auditLogs") return true;
   if (OWNER_KEYS.has(info.name)) return false;
   const rules = RULES[info.name] ?? (COUNTERS[info.name] ? [[COUNTERS[info.name], "add"]] : []);
@@ -54,6 +58,13 @@ function validateRow(name, row) {
     return;
   }
   if (typeof row.id !== "string" || !row.id || row.id.length > 200) throw new Error(`invalid_id:${name}`);
+  if (name === "openingBalances" && (!["customers", "suppliers"].includes(row.partyType) ||
+      !row.partyId || !row.branchId || !Number.isFinite(row.amount) || !Number.isFinite(row.remaining) ||
+      Math.abs(row.remaining) > Math.abs(row.amount) || row.remaining * row.amount < 0 ||
+      !Number.isFinite(Date.parse(row.date)))) throw new Error("invalid_opening_balance");
+  if (name === "openingSettlements" && (!row.balanceId || !row.branchId || !Number.isFinite(row.amount) ||
+      row.amount <= 0 || !Number.isFinite(row.signedAmount) || Math.abs(row.signedAmount) !== row.amount ||
+      !Number.isFinite(Date.parse(row.date)))) throw new Error("invalid_opening_settlement");
   if (name === "products" && (!Number.isFinite(row.quantity) || row.quantity < 0 || (row.looseQuantity !== undefined && (!Number.isFinite(row.looseQuantity) || row.looseQuantity < 0)))) throw new Error("invalid_product_quantity");
   if (name === "stockMovements" && (!Number.isFinite(row.quantity) || typeof row.productId !== "string" || !Number.isFinite(Date.parse(row.date)))) throw new Error("invalid_movement");
   if (name === "cashEntries" && (!Number.isFinite(row.amount) || typeof row.type !== "string" || !Number.isFinite(Date.parse(row.date)))) throw new Error("invalid_cash_entry");
@@ -137,6 +148,9 @@ const AUDIT_RULES = [
   [/^cash_manual_add$/, "cashbox", "add"], [/^cash_manual_remove$/, "cashbox", "spend"],
   [/^stock_transfer_created$/, "inventory", "transfers"], [/^warranty_/, "returns", "add"],
   [/^shipping_/, "drivers", "edit"], [/^delivery_/, "drivers", "edit"],
+  [/^einvoicing_configured$/, "einvoicing", "configure"],
+  [/^einvoicing_submitted$/, "einvoicing", "submit"],
+  [/^einvoicing_cancelled$/, "einvoicing", "cancel"],
 ];
 function auditAllowed(user, row) {
   if (row.userId !== user.id) return false;
@@ -157,6 +171,32 @@ function assertAppendOnly(diff, label, allowTrim = false) {
   if (diff.edited.length) throw new Error(`${label}_history_immutable`);
   if (diff.removed.length && (!allowTrim || diff.removed.length > diff.added.length)) throw new Error(`${label}_history_immutable`);
 }
+
+const scopedCollections = new Set(["salesInvoices", "purchaseInvoices", "salesReturns", "purchaseReturns",
+  "quotations", "branchStocks", "stocktakes", "stockTransfers", "shifts", "deliveryOrders"]);
+
+function validateChangedBranches(user, name, diff, read) {
+  if (!assignedBranchId(user) || !scopedCollections.has(name)) return;
+  const rows = [...diff.added, ...diff.removed, ...diff.edited.flatMap(({ before, after }) => [before, after])];
+  if (rows.length === 0) return;
+  if (name === "stockTransfers") {
+    for (const row of rows) {
+      requireBranchAccess(user, row.fromBranchId);
+      requireBranchAccess(user, row.toBranchId);
+    }
+    return;
+  }
+  const invoiceCollection = name === "purchaseReturns" ? "purchaseInvoices"
+    : name === "salesReturns" || name === "deliveryOrders" ? "salesInvoices" : undefined;
+  const invoices = invoiceCollection && new Map(readCollection(invoiceCollection, read).map(invoice => [invoice.id, invoice]));
+  for (const row of rows) {
+    if (invoices) requireBranchAccess(user, invoices.get(row.originalInvoiceId || row.invoiceId)?.branchId);
+    if (invoices && !row.branchId) continue;
+    // Own legacy shifts may be closed without backfilling an invented branch.
+    if (name === "shifts" && !row.branchId && row.cashierId === user.id && !diff.added.includes(row)) continue;
+    requireBranchAccess(user, row.branchId);
+  }
+}
 function isOnlyLegacyProductNormalization(before, after, fields) {
   const wholesalePrice = before.wholesalePrice ?? before.sellingPrice ?? 0;
   const { sellingPrice: _legacy, wholesalePrice: _wholesale, retailPrice: _retail, ...rest } = before;
@@ -172,7 +212,8 @@ function isOnlyLegacyProductNormalization(before, after, fields) {
 }
 
 /** Validate logical changes, rather than granting an edit permission to all chunk rows. */
-function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) => value }) {
+const FISCALLY_LOCKED_ALLOWED_FIELDS = new Set(["amountReceived", "remaining", "overpayment", "status", "paymentLog", "updatedAt", "einvoice"]);
+function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) => value, isFiscallyLocked } = {}) {
   if (!user || !plain(entries)) throw new Error("not_authorized");
   const inputRows = Object.entries(entries);
   if (inputRows.length === 0 || inputRows.length > 5000) throw new Error("invalid_storage_batch");
@@ -193,10 +234,45 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
   const datasets = new Map();
   for (const name of names) {
     const before = readCollection(name, read), after = readCollection(name, projected);
+    if (name === 'salesInvoices') {
+      const originals=new Map(before.map(row=>[row.id,row]));
+      for(const row of after){
+        const old=originals.get(row.id);
+        // Existing historical snapshots are not rewritten or newly validated
+        // by an unrelated receipt. Changed/new lines must satisfy creation's cost rules.
+        if(old&&equal(old.lines,row.lines))continue;
+        for(const line of row.lines){
+          const previous=old?.lines?.find(item=>item.id===line.id);
+          if(line.costPrice===undefined&&previous?.costPrice!==undefined)throw new Error('missing_sale_cost_snapshot');
+          if(line.costPrice!==undefined)require('./inventory-units.cjs').validateSaleCost(line.costPrice);
+        }
+      }
+    }
     if (name === "customers") assertCustomerPhoneChanges(before, after);
     for (const row of after) validateRow(name, row);
     if (name === "purchaseInvoices" && after.some(row => !before.some(old => old.id === row.id))) throw new Error("purchase_requires_authoritative_command");
-    datasets.set(name, { before, after, diff: changes(before, after, name === "branchStocks" ? row => JSON.stringify([row.branchId, row.productId]) : undefined) });
+    const diff = changes(before, after, name === "branchStocks" ? row => JSON.stringify([row.branchId, row.productId]) : undefined);
+    if (diff.removed.length && ["customers", "suppliers", "branches"].includes(name)) {
+      const removed = new Set(diff.removed.map(row => row.id));
+      if (readCollection("openingBalances", read).some(row =>
+        name === "branches" ? removed.has(row.branchId) : row.partyType === name && removed.has(row.partyId))) {
+        throw new Error("opening_balance_history_requires_archive");
+      }
+    }
+    if (name === "salesInvoices" && typeof isFiscallyLocked === "function") {
+      for (const removed of diff.removed) {
+        if (isFiscallyLocked(removed.id)) throw new Error("einvoice_locked_use_credit_note");
+      }
+      for (const { before: oldRow, after: nextRow } of diff.edited) {
+        if (!isFiscallyLocked(oldRow.id)) continue;
+        const changedFields = [...new Set([...Object.keys(oldRow), ...Object.keys(nextRow)])]
+          .filter(field => !equal(oldRow[field], nextRow[field]));
+        if (changedFields.some(field => !FISCALLY_LOCKED_ALLOWED_FIELDS.has(field))) {
+          throw new Error("einvoice_locked_use_credit_note");
+        }
+      }
+    }
+    datasets.set(name, { before, after, diff });
   }
   if (Object.keys(allowed).length === 0) throw new Error("no_authorized_storage_changes");
   if (user.role === "owner") return allowed;
@@ -205,6 +281,7 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
     return Boolean(diff && (diff.added.length || diff.edited.length || diff.removed.length));
   };
   for (const [name, { diff }] of datasets) {
+    validateChangedBranches(user, name, diff, read);
     const requirePermission = (module, action) => { if (!has(user, module, action)) throw new Error(`permission_denied:${module}:${action}`); };
     if (["products", "customers", "suppliers", "drivers", "customerVehicles"].includes(name)) {
       const module = name === "customerVehicles" ? "customers" : name;
@@ -261,7 +338,9 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
       if (diff.added.length) requirePermission("inventory", "transfers");
     } else if (name === "branchStocks") {
       if (diff.removed.length) throw new Error("branch_stock_delete_not_allowed");
-      if (diff.added.length || diff.edited.length) requireAny(user, [["inventory", "adjust"], ["inventory", "transfers"], ["purchaseInvoices", "add"], ["purchaseInvoices", "edit"], ["salesInvoices", "add"], ["salesInvoices", "edit"], ["salesInvoices", "cancel"], ["returns", "add"]]);
+      const openingProducts = new Set(datasets.get("products")?.diff.added.map(row => row.id));
+      const existingStockChanged = diff.edited.length || diff.added.some(row => !openingProducts.has(row.productId));
+      if (existingStockChanged) requireAny(user, [["inventory", "adjust"], ["inventory", "transfers"], ["purchaseInvoices", "add"], ["purchaseInvoices", "edit"], ["salesInvoices", "add"], ["salesInvoices", "edit"], ["salesInvoices", "cancel"], ["returns", "add"]]);
     } else if (name === "stocktakes") {
       if (diff.added.length || diff.edited.length || diff.removed.length) requirePermission("inventory", "stocktakes");
     } else if (name === "salesReturns" || name === "purchaseReturns") {

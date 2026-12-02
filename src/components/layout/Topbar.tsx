@@ -118,11 +118,12 @@ export function Topbar({
       </div>
       <button
         onClick={onOpenSearch}
-        className="flex-1 max-w-md h-9 flex items-center gap-2 px-3 rounded-lg border border-line bg-surface-muted text-sm text-ink-faint hover:bg-surface hover:border-line transition-colors text-right"
+        aria-label="بحث شامل عن منتج، عميل، فاتورة"
+        className="min-w-0 flex-1 max-w-md h-9 flex items-center gap-2 px-3 rounded-lg border border-line bg-surface-muted text-sm text-ink-faint hover:bg-surface hover:border-line transition-colors text-right"
       >
         <Search className="w-4 h-4 shrink-0" />
-        <span className="flex-1">بحث شامل عن منتج، عميل، فاتورة...</span>
-        <kbd className="hidden sm:inline-flex items-center gap-0.5 rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-mono text-ink-faint">
+        <span className="min-w-0 flex-1 truncate">بحث شامل عن منتج، عميل، فاتورة...</span>
+        <kbd className="hidden shrink-0 whitespace-nowrap lg:inline-flex items-center gap-0.5 rounded border border-line bg-surface px-1.5 py-0.5 text-[11px] font-mono text-ink-faint">
           {IS_MAC ? "⌘" : "Ctrl"} K
         </kbd>
       </button>

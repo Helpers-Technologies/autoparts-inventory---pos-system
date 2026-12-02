@@ -15,7 +15,7 @@ export type CollectionHydrationState = "unloaded" | "loading" | "loaded" | "erro
 
 export interface HydrationContextValue {
   collectionState: Readonly<Record<DeferredCollection, CollectionHydrationState>>;
-  hydrateCollections: (collections: readonly DeferredCollection[]) => Promise<boolean>;
+  hydrateCollections: (collections: readonly DeferredCollection[], strict?: boolean) => Promise<boolean>;
   areCollectionsLoaded: (collections: readonly DeferredCollection[]) => boolean;
 }
 

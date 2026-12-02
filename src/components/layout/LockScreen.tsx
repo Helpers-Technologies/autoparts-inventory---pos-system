@@ -21,6 +21,10 @@ export function LockScreen() {
     setError("");
     const result: LoginResult = await unlockSession(username.trim(), password);
     setLoading(false);
+    if (result.requiresSecondFactor || result.requiresMfaEnrollment) {
+      logout();
+      return;
+    }
     if (!result.ok) {
       setError(
         result.error === "rate_limited"

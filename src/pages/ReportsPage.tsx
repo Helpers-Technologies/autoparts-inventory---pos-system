@@ -1,3 +1,7 @@
+import { employeeCommission } from "../store/_pure";
+import { inventoryValue } from "@partflow/inventory-units";
+import { branchInventoryProducts } from "../lib/branchInventoryProducts";
+import { useAutoPartsPro } from "../store/AutoPartsProContext";
 import { useMemo, useState } from "react";
 import {
   Download,
@@ -83,7 +87,11 @@ export function ReportsPage() {
   const expiryTrackingEnabled = isEnabled("expiryTracking");
   const excelExportEnabled = isEnabled("excelExport");
   const supplierCommissionsEnabled = isEnabled("supplierCommissions");
-  const { products, customers, suppliers } = useCatalog();
+  const { products: catalogProducts, customers, suppliers } = useCatalog();
+  const { currentUser } = useAuth();
+  const { branchStocks } = useAutoPartsPro();
+  const branchId = currentUser?.role !== "owner" ? currentUser?.branchId : undefined;
+  const products = useMemo(() => branchInventoryProducts(catalogProducts, branchStocks, branchId), [catalogProducts, branchStocks, branchId]);
 
   // Products looked up by id, indexed once.
   //
@@ -105,7 +113,6 @@ export function ReportsPage() {
     calculateSupplierCommission,
     exportToExcel,
   } = useReporting();
-  const { currentUser } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
 
@@ -282,12 +289,12 @@ export function ReportsPage() {
             const mPct = cfg?.commissionPct ?? employee.salesCommissionPct ?? 0;
             const mTarget = cfg?.target ?? employee.monthlySalesTarget ?? 0;
             const mCollected = employeeCollectedCash(salesInvoices, salesReturns, cashEntries, employee.id, mFrom, mTo);
-            bonus += (mCollected * mPct) / 100;
+            bonus += employeeCommission(mCollected, mPct);
             totalTarget += mTarget;
           });
         } else {
           const commissionPct = employee.salesCommissionPct ?? 0;
-          bonus = (collected * commissionPct) / 100;
+          bonus = employeeCommission(collected, commissionPct);
           totalTarget = (employee.monthlySalesTarget ?? 0) * months.length;
         }
 
@@ -795,9 +802,9 @@ export function ReportsPage() {
 
         <TabsContent value="stock">
           {products.length > 0 && (() => {
-            const totalPurchase = products.reduce((s, p) => s + p.quantity * (p.avgCost ?? p.purchasePrice), 0);
-            const totalWholesale = products.reduce((s, p) => s + p.quantity * p.wholesalePrice, 0);
-            const totalRetail = products.reduce((s, p) => s + p.quantity * p.retailPrice, 0);
+            const totalPurchase = products.reduce((s, p) => s + inventoryValue(p).purchase, 0);
+            const totalWholesale = products.reduce((s, p) => s + inventoryValue(p).wholesale, 0);
+            const totalRetail = products.reduce((s, p) => s + inventoryValue(p).retail, 0);
             const profitIfWholesale = totalWholesale - totalPurchase;
             const profitIfRetail = totalRetail - totalPurchase;
             return (
@@ -857,11 +864,11 @@ export function ReportsPage() {
                       <TD className="font-medium text-ink">{p.name}</TD>
                       <TD><div className="text-ink-muted" dir="ltr">{[p.partBrand, p.originCountry].filter(Boolean).join(" · ") || "—"}</div><div className="font-mono text-[11px] text-ink-faint" dir="ltr">{p.rackLocation ? `RACK ${p.rackLocation}` : p.category}</div></TD>
                       <TD className={`text-end font-mono ${p.quantity <= 0 ? "text-rose-700 dark:text-rose-400 font-bold" : p.quantity <= p.minStock ? "text-amber-700 dark:text-amber-400" : ""}`}>
-                        {p.quantity} {p.unit}
+                        {p.quantity} {p.unit}{(p.looseQuantity ?? 0) > 0 ? ` + ${p.looseQuantity} ${p.retailUnit ?? "قطعة"}` : ""}
                       </TD>
-                      <TD className="text-end">{formatCurrency(p.quantity * (p.avgCost ?? p.purchasePrice), settings.currency)}</TD>
-                      <TD className="text-end">{formatCurrency(p.quantity * p.wholesalePrice, settings.currency)}</TD>
-                      <TD className="text-end">{formatCurrency(p.quantity * p.retailPrice, settings.currency)}</TD>
+                      <TD className="text-end">{formatCurrency(inventoryValue(p).purchase, settings.currency)}</TD>
+                      <TD className="text-end">{formatCurrency(inventoryValue(p).wholesale, settings.currency)}</TD>
+                      <TD className="text-end">{formatCurrency(inventoryValue(p).retail, settings.currency)}</TD>
                     </TR>
                   ))}
                 </TBody>
@@ -896,7 +903,7 @@ export function ReportsPage() {
                           <TD><div className="font-medium text-ink">{p.name}</div><div className="font-mono text-[11px] text-ink-faint" dir="ltr">{p.partNumber || p.code}</div></TD>
                           <TD className="text-ink-faint text-xs" dir="ltr">{[p.partBrand, p.rackLocation ? `RACK ${p.rackLocation}` : undefined].filter(Boolean).join(" · ") || "—"}</TD>
                           <TD className="text-end font-mono font-semibold text-rose-700 dark:text-rose-400">
-                            {p.quantity} {p.unit}
+                            {p.quantity} {p.unit}{(p.looseQuantity ?? 0) > 0 ? ` + ${p.looseQuantity} ${p.retailUnit ?? "قطعة"}` : ""}
                           </TD>
                           <TD className="text-end text-ink-faint">{p.minStock} {p.unit}</TD>
                           <TD>
@@ -948,7 +955,7 @@ export function ReportsPage() {
                           <TR key={p.id}>
                             <TD className="font-medium text-ink">{p.name}</TD>
                             <TD className="text-ink-faint text-xs">{p.category}</TD>
-                            <TD className="text-end font-mono">{p.quantity} {p.unit}</TD>
+                            <TD className="text-end font-mono">{p.quantity} {p.unit}{(p.looseQuantity ?? 0) > 0 ? ` + ${p.looseQuantity} ${p.retailUnit ?? "قطعة"}` : ""}</TD>
                             <TD className="text-xs font-medium">
                               {p.expiryDate ? formatDate(p.expiryDate) : "—"}
                             </TD>
@@ -2012,17 +2019,17 @@ function ReportContent({
             <div className="grid grid-cols-4 gap-3 mb-6">
               <KpiCard
                 label="قيمة المخزون (شراء)"
-                value={formatCurrency(products.reduce((a: number, p: Product) => a + p.quantity * (p.avgCost ?? p.purchasePrice), 0), cur)}
+                value={formatCurrency(products.reduce((a: number, p: Product) => a + inventoryValue(p).purchase, 0), cur)}
 
               />
               <KpiCard
                 label="قيمة البيع جملة"
-                value={formatCurrency(products.reduce((a: number, p: Product) => a + p.quantity * p.wholesalePrice, 0), cur)}
+                value={formatCurrency(products.reduce((a: number, p: Product) => a + inventoryValue(p).wholesale, 0), cur)}
 
               />
               <KpiCard
                 label="قيمة البيع تجزئة"
-                value={formatCurrency(products.reduce((a: number, p: Product) => a + p.quantity * p.retailPrice, 0), cur)}
+                value={formatCurrency(products.reduce((a: number, p: Product) => a + inventoryValue(p).retail, 0), cur)}
                
               />
               <KpiCard
@@ -2039,18 +2046,18 @@ function ReportContent({
                 p.partNumber || p.code || "—",
                 p.name,
                 [p.partBrand, p.originCountry, p.rackLocation ? `RACK ${p.rackLocation}` : undefined].filter(Boolean).join(" · ") || p.category || "—",
-                `${p.quantity} ${p.unit || ""}`.trim(),
-                formatCurrency(p.quantity * (p.avgCost ?? p.purchasePrice), cur),
-                formatCurrency(p.quantity * p.wholesalePrice, cur),
-                formatCurrency(p.quantity * p.retailPrice, cur),
+                `${p.quantity} ${p.unit || ""}${(p.looseQuantity ?? 0) > 0 ? ` + ${p.looseQuantity} ${p.retailUnit ?? "قطعة"}` : ""}`.trim(),
+                formatCurrency(inventoryValue(p).purchase, cur),
+                formatCurrency(inventoryValue(p).wholesale, cur),
+                formatCurrency(inventoryValue(p).retail, cur),
               ])}
               foot={[
                 "", "",
                 `${products.length} رقم قطعة`,
                 "",
-                formatCurrency(products.reduce((a: number, p: Product) => a + p.quantity * (p.avgCost ?? p.purchasePrice), 0), cur),
-                formatCurrency(products.reduce((a: number, p: Product) => a + p.quantity * p.wholesalePrice, 0), cur),
-                formatCurrency(products.reduce((a: number, p: Product) => a + p.quantity * p.retailPrice, 0), cur),
+                formatCurrency(products.reduce((a: number, p: Product) => a + inventoryValue(p).purchase, 0), cur),
+                formatCurrency(products.reduce((a: number, p: Product) => a + inventoryValue(p).wholesale, 0), cur),
+                formatCurrency(products.reduce((a: number, p: Product) => a + inventoryValue(p).retail, 0), cur),
               ]}
             />
           </>

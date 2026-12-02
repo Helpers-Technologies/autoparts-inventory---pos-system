@@ -60,7 +60,7 @@ const context = vm.createContext({
   getBranchLicenseStatusInternal: () => ({ branchLimit: 2 }),
   openDatabase: () => db, queryProjection: projection,
   cleanupMfaForMissingUsers: () => {},
-  rendererSessions: sessions, rendererPurchaseRevisions: new Map([[1, 5]]), purchaseRevision: 5,
+  rendererSessions: sessions, rendererFinancialRevisions: new Map([[1, 5]]), financialRevision: 5,
   cloudArchiveInFlight: false, cloudArchiveRestoreInFlight: false,
   console: { log: () => {}, warn: () => {}, error: () => {} },
 });
@@ -106,8 +106,8 @@ const payload = { passphrase: secret };
   assert.equal(policy.readCollection("products", read)[0].quantity, 5);
   assert.equal(policy.readCollection("purchaseInvoices", read)[0].id, "old-purchase");
   assert.equal(sessions.size, 0);
-  assert.equal(context.rendererPurchaseRevisions.size, 0);
-  assert.equal(context.purchaseRevision, 6);
+  assert.equal(context.rendererFinancialRevisions.size, 0);
+  assert.equal(context.financialRevision, 6);
   assert.throws(() => policy.authorizeStorageBatch({ [P + "products"]: "[]" }, { user: context.getSessionUser(event), read }), /not_authorized/);
   projection.runUpgrade(db);
   assert.equal(projection.queryPage(db, "purchaseInvoices", { page: 0, pageSize: 30 }).rows[0].id, "old-purchase");

@@ -1,3 +1,7 @@
+import {stockBaseUnits} from "@partflow/inventory-units";
+import { salesTotalsView } from "../lib/salesTotals";
+import { moneyMultiply, moneySubtract } from "@partflow/decimal-money";
+import { financialErrorMessage } from "../lib/moneySafety";
 import {
   useCallback,
   useEffect,
@@ -56,9 +60,11 @@ import { Dialog } from "../components/ui/Dialog";
 import { CustomerFormDialog } from "../features/customers/CustomerFormDialog";
 import { CustomerVehicleFormDialog } from "../features/vehicles/CustomerVehicleFormDialog";
 import { Button } from "../components/ui/Button";
+import { InvoiceRecoveryButton } from "../features/invoicing/InvoiceRecoveryButton";
 import { Input, Select } from "../components/ui/Input";
 import { Badge } from "../components/ui/Badge";
-import { todayISO, uid } from "../lib/utils";
+import { localISODate, todayISO, uid } from "../lib/utils";
+import { seedSettings } from "../data/seed";
 import { evaluateDiscountCode } from "../lib/discountCodes";
 import { useVirtualizer } from "../lib/useVirtualizer";
 import {
@@ -69,6 +75,7 @@ import {
 import type {
   CashierShift,
   InvoiceLine,
+  ExpectedCollectionMethod,
   PartAlternativeRelation,
   PaymentMethod,
   Product,
@@ -82,6 +89,8 @@ import {
   formatDate,
   formatDateTime,
   formatQualityGradeLabel,
+  CASH_PAYMENT_METHODS,
+  PAYMENT_METHOD_OPTIONS,
   resolvePaymentLabel,
 } from "../lib/format";
 import { findProductScanCandidates } from "../lib/partSearch";
@@ -113,10 +122,12 @@ import { SalesReturnDialog } from "../features/returns/SalesReturnDialog";
 import {
   DeliveryConfigurator,
   EMPTY_DELIVERY,
+  clearDeliveryAddress,
+  deliverySetupError,
   type DeliveryDraft,
 } from "../features/shipping/DeliveryConfigurator";
 import { DeliveryReviewDialog } from "../features/shipping/DeliveryReviewDialog";
-import { BOSTA_PROVIDER_ID, prepareDeliveryOrder, useShipping } from "../store/ShippingContext";
+import { prepareDeliveryOrder, useShipping } from "../store/ShippingContext";
 import { ShippingProviderLogo } from "../features/shipping/ShippingProviderLogo";
 import { useAppLayoutControls } from "../components/layout/AppLayoutControls";
 import { useCollectionHydration } from "../store/HydrationContext";
@@ -132,6 +143,8 @@ interface HeldInvoice {
   notes: string;
   paymentType: SalesPaymentType;
   paymentMethod: PaymentMethod;
+  paymentDueDate?: string;
+  expectedCollectionMethod?: ExpectedCollectionMethod;
   selectedVehicleId: string;
   selectedBranchId: string;
   gross: number;
@@ -139,6 +152,7 @@ interface HeldInvoice {
 }
 
 const HELD_INVOICES_KEY = "pos-held-invoices";
+type PosCustomer = Customer & { financialSummary?: { balance?: number } };
 function loadHeldInvoices(): HeldInvoice[] {
   try {
     return JSON.parse(localStorage.getItem(HELD_INVOICES_KEY) || "[]");
@@ -339,8 +353,16 @@ export function POSPage() {
     [allCustomers],
   );
   const queryBackedCustomers = Boolean(window.desktopAPI?.query?.catalogSearch);
+  const [customerId, setCustomerId] = useState("");
   const [customerMatches, setCustomerMatches] = useState<Customer[]>([]);
-  const [selectedCustomer, setSelectedCustomer] = useState<(Customer & { financialSummary?: { balance?: number } }) | null>(null);
+  const [customerDetails, setCustomerDetails] = useState<{ id: string; row: PosCustomer | null }>();
+  const [customerDetailRetry, setCustomerDetailRetry] = useState(0);
+  const selectedCustomer: PosCustomer | null = queryBackedCustomers
+    ? customerDetails?.id === customerId ? customerDetails.row : null
+    : hydratedCustomers.find(row => row.id === customerId) ?? null;
+  const deliveryCustomer = selectedCustomer && (hydratedCustomers.find(row => row.id === customerId) ?? selectedCustomer);
+  const customerStatus = selectedCustomer ? "ready" :
+    queryBackedCustomers && customerDetails?.id !== customerId ? "loading" : "error";
   const customerSearchRequest = useRef(0);
   const searchCustomers = useCallback((rawQuery: string) => {
     if (!queryBackedCustomers) return;
@@ -430,17 +452,32 @@ export function POSPage() {
   }, [salesInvoices]);
 
   const [date] = useState(() => todayISO());
-  const [customerId, setCustomerId] = useState("");
   const [paymentType, setPaymentType] = useState<SalesPaymentType>("cash");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+  const [dueDateDraft, setDueDateDraft] = useState<string>();
+  const [expectedCollectionMethod, setExpectedCollectionMethod] = useState<ExpectedCollectionMethod>();
+  const dueDateInput = useRef<HTMLInputElement>(null);
+  const collectionMethodInput = useRef<HTMLSelectElement>(null);
+  const suggestedDueDate = new Date(`${date}T12:00:00`);
+  suggestedDueDate.setDate(suggestedDueDate.getDate() + Math.max(0, Math.trunc(settings.paymentTermDays ?? seedSettings.paymentTermDays)));
+  const paymentDueDate = dueDateDraft ?? localISODate(suggestedDueDate);
   const [discount, setDiscount] = useState<number>(0);
   const [discountCodeInput, setDiscountCodeInput] = useState("");
+  const [discountCodeOpen, setDiscountCodeOpen] = useState(false);
   const [appliedDiscountCodeId, setAppliedDiscountCodeId] = useState("");
   const [amountReceived, setAmountReceived] = useState<number>(0);
   const [notes, setNotes] = useState("");
   const [delivery, setDelivery] = useState<DeliveryDraft>(EMPTY_DELIVERY);
+  const [deliveryDraft, setDeliveryDraft] = useState<DeliveryDraft>(EMPTY_DELIVERY);
   const [deliveryDialogOpen, setDeliveryDialogOpen] = useState(false);
   const [deliveryReviewOpen, setDeliveryReviewOpen] = useState(false);
+  function changeCustomer(id: string) {
+    if (id === customerId) return;
+    setCustomerDetails(undefined);
+    setDelivery(clearDeliveryAddress);
+    setDeliveryDraft(clearDeliveryAddress);
+    setCustomerId(id);
+  }
   const [lines, setLines] = useState<LineDraft[]>([]);
   const [selectedVehicleId, setSelectedVehicleId] = useState("");
   const [compatibilityOnly, setCompatibilityOnly] = useState(true);
@@ -461,10 +498,6 @@ export function POSPage() {
   const selectedShippingProvider = shippingProviders.find(
     (provider) => provider.id === delivery.providerId,
   );
-  const [openPriceMenuLineId, setOpenPriceMenuLineId] = useState<string | null>(
-    null,
-  );
-  const priceMenuRef = useRef<HTMLDivElement>(null);
 
   // ── Resizable split between the cart panel (right, RTL) and the product grid (left) ──
   const POS_CART_WIDTH_DEFAULT = 55;
@@ -508,19 +541,6 @@ export function POSPage() {
     localStorage.setItem("pos-cart-width", String(POS_CART_WIDTH_DEFAULT));
   }
 
-  useEffect(() => {
-    function onClickOutside(event: MouseEvent) {
-      if (
-        priceMenuRef.current &&
-        !priceMenuRef.current.contains(event.target as Node)
-      ) {
-        setOpenPriceMenuLineId(null);
-      }
-    }
-    document.addEventListener("mousedown", onClickOutside);
-    return () => document.removeEventListener("mousedown", onClickOutside);
-  }, []);
-
   // Post-sale Receipt Modal State
   const [newInvoiceId, setNewInvoiceId] = useState<string | null>(null);
   const [invoicePreviewOpen, setInvoicePreviewOpen] = useState(false);
@@ -533,20 +553,20 @@ export function POSPage() {
   const barcodeInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!customerId) {
-      setSelectedCustomer(null);
-      return;
-    }
-    if (!queryBackedCustomers) {
-      setSelectedCustomer(hydratedCustomers.find((customer) => customer.id === customerId) ?? null);
-      return;
-    }
+    if (!customerId || !queryBackedCustomers) return;
     let active = true;
-    void window.desktopAPI!.query!.catalogDetail("customers", customerId).then((result) => {
-      if (active && result.ok) setSelectedCustomer((result.row as typeof selectedCustomer) ?? null);
-    });
+    void (async () => {
+      let row: PosCustomer | null = null;
+      try {
+        const result = await window.desktopAPI!.query!.catalogDetail("customers", customerId);
+        const candidate = result.ok ? result.row as PosCustomer | null : null;
+        if (candidate?.id === customerId && !candidate.archived) row = candidate;
+      } catch { /* Show the retry state when the query fails. */ }
+      if (active) setCustomerDetails(current => !row && current?.id === customerId && current.row
+        ? current : { id: customerId, row });
+    })();
     return () => { active = false; };
-  }, [customerId, queryBackedCustomers, hydratedCustomers]);
+  }, [customerId, queryBackedCustomers, customerDetailRetry]);
 
   const customerVehicles = useMemo(
     () =>
@@ -666,21 +686,21 @@ export function POSPage() {
   });
 
   // Totals calculations
-  const gross = useMemo(
-    () => lines.reduce((a, l) => a + (l.quantity || 0) * (l.price || 0), 0),
-    [lines],
-  );
+  const totals = salesTotalsView(lines,discount||0,delivery.shippingFee||0);
+  const {gross,itemsNet,invoiceNet}=totals;
   const currentPriceType = aggregateSalesPriceType(lines);
   const appliedDiscountCode = (settings.discountCodes ?? []).find(
     (item) => item.id === appliedDiscountCodeId,
   );
-  const itemsNet = Math.max(0, gross - (discount || 0));
-  const invoiceNet = itemsNet + (delivery.shippingFee || 0);
-  const { remainingDue, customerChange } =
+  const paymentView =
     computeSalesPaymentView({
       invoiceNet,
       amountReceived,
     });
+  const { remainingDue, customerChange } = paymentView;
+  const hasDeferredBalance = !delivery.collectOnDelivery && remainingDue > 0;
+  const showDeferredTerms = !delivery.collectOnDelivery && creditSalesEnabled && (paymentType === "account" || hasDeferredBalance);
+  const paymentError="error" in paymentView?financialErrorMessage(paymentView.error):undefined;
 
   // Auto-adjust amountReceived on cash / discount change
   useEffect(() => {
@@ -746,12 +766,10 @@ export function POSPage() {
   const branchAvailableAsBaseUnits = useCallback(
     (product: Product) => {
       if (!selectedBranchId) return productStockAsBaseUnits(product);
-      const availableQuantity = branchQuantity(selectedBranchId, product.id);
-      return product.piecesPerUnit
-        ? availableQuantity * product.piecesPerUnit
-        : availableQuantity;
+      const row=pro.branchStocks?.find(r=>r.branchId===selectedBranchId&&r.productId===product.id);
+      return row?stockBaseUnits(product,row):branchQuantity(selectedBranchId,product.id)*(product.piecesPerUnit||1);
     },
-    [branchQuantity, selectedBranchId],
+    [branchQuantity, selectedBranchId, pro.branchStocks],
   );
 
   const stockWarnings = useMemo(() => {
@@ -923,6 +941,9 @@ export function POSPage() {
 
     const priceType = line.priceType;
     const baseQtyRequested = quantityAsBaseUnits(product, newQty, priceType);
+    if(product.piecesPerUnit&&!Number.isSafeInteger(baseQtyRequested)){
+      toast.error('كمية غير صالحة',financialErrorMessage('invalid_piece_quantity'));return;
+    }
     const available = branchAvailableAsBaseUnits(product);
 
     if (baseQtyRequested > available) {
@@ -940,21 +961,29 @@ export function POSPage() {
   };
 
   const changePriceType = (id: string, type: SalesPriceType) => {
+    const line = lines.find((item) => item.id === id);
+    const product = products.find((item) => item.id === line?.productId);
+    if (!line || !product || line.priceType === type) return;
+    const quantity = quantityAsBaseUnits(product, line.quantity, type);
+    if (product.piecesPerUnit && !Number.isSafeInteger(quantity)) {
+      toast.error("كمية غير صالحة", financialErrorMessage("invalid_piece_quantity"));
+      return;
+    }
+    const otherUnits = lines.reduce((sum, item) => item.id !== id && item.productId === product.id
+      ? sum + quantityAsBaseUnits(product, item.quantity, item.priceType) : sum, 0);
+    if (quantity + otherUnits > branchAvailableAsBaseUnits(product)) {
+      toast.error("الكمية المطلوبة تتجاوز المخزون المتاح", product.name);
+      return;
+    }
     setLines((arr) =>
-      arr.map((l) => {
-        if (l.id !== id) return l;
-        const product = products.find((p) => p.id === l.productId);
-        return {
-          ...l,
-          priceType: type,
-          price: product ? getProductPrice(product, type) : l.price,
-        };
-      }),
+      arr.map((item) => item.id === id
+        ? { ...item, priceType: type, price: getProductPrice(product, type) } : item),
     );
   };
 
   // Save POS sales invoice
   const submitSale = async (confirmedDelivery = false) => {
+    if(totals.error||paymentError){toast.error("تعذر حفظ الفاتورة",totals.error||paymentError);return;}
     if (!activeShift) {
       toast.error(
         "الوردية مغلقة",
@@ -1036,56 +1065,26 @@ export function POSPage() {
     const customer = queryBackedCustomers
       ? selectedCustomer
       : customers.find((c) => c.id === customerId);
+    if (hasDeferredBalance) {
+      if (!paymentDueDate || paymentDueDate < date || dueDateInput.current?.validity.valid === false) {
+        toast.error("اختر موعد سداد من تاريخ البيع أو بعده");
+        dueDateInput.current?.focus();
+        return;
+      }
+      if (!expectedCollectionMethod || !CASH_PAYMENT_METHODS.includes(expectedCollectionMethod)) {
+        toast.error("اختر طريقة التحصيل المتوقعة");
+        collectionMethodInput.current?.focus();
+        return;
+      }
+    }
     if (!customer) {
       toast.error("تعذر تحميل بيانات العميل", "أعد اختيار العميل ثم حاول مرة أخرى");
       return;
     }
     if (delivery.method !== "pickup") {
-      if (
-        !delivery.address?.governorate ||
-        !delivery.address.city ||
-        !delivery.address.addressLine
-      ) {
-        toast.error(
-          "عنوان التوصيل غير مكتمل",
-          "اختر عنوانًا محفوظًا أو أضف عنوانًا بالمحافظة والمدينة",
-        );
-        return;
-      }
-      if (delivery.method === "branch_driver" && !delivery.driverId) {
-        toast.error("اختر سائق الفرع");
-        return;
-      }
-      if (delivery.method === "shipping_company" && !delivery.providerId) {
-        toast.error("اختر شركة الشحن");
-        return;
-      }
-      if (
-        delivery.providerId === BOSTA_PROVIDER_ID &&
-        !delivery.address.bosta?.cityId
-      ) {
-        toast.error(
-          "عنوان Bosta غير مطابق",
-          "اختر مدينة Bosta المطابقة للعنوان قبل إتمام الطلب",
-        );
-        return;
-      }
-      if (
-        delivery.providerId === BOSTA_PROVIDER_ID &&
-        (!delivery.address.recipientName.trim() ||
-          !delivery.address.phone.trim())
-      ) {
-        toast.error(
-          "بيانات مستلم Bosta غير مكتملة",
-          "أدخل اسم المستلم ورقم الهاتف قبل إتمام الطلب",
-        );
-        return;
-      }
-      if (delivery.method === "shipping_company" && delivery.shippingFee <= 0) {
-        toast.error(
-          "لا يوجد سعر توصيل لهذه المنطقة",
-          "أضف السعر من صفحة إدارة التوصيل والشحن أولًا",
-        );
+      const error = deliverySetupError(delivery, deliveryCustomer);
+      if (error) {
+        toast.error(error);
         return;
       }
       if (!confirmedDelivery) {
@@ -1127,7 +1126,7 @@ export function POSPage() {
         price: l.price,
         priceType: ept,
         expiryDate: l.expiryDate,
-        subtotal: l.quantity * l.price,
+        subtotal: moneyMultiply(l.quantity,l.price),
         isRetailUnit: isRetailUnit || undefined,
       };
     });
@@ -1137,7 +1136,7 @@ export function POSPage() {
       : Math.min(amountReceived, invoiceNet);
     const cashOverpayment = delivery.collectOnDelivery
       ? 0
-      : Math.max(0, amountReceived - invoiceNet);
+      : Math.max(0, moneySubtract(amountReceived,invoiceNet));
     const deliveryOrderId =
       delivery.method === "pickup" ? undefined : uid("delivery");
     const invoiceId = uid("sal");
@@ -1148,10 +1147,7 @@ export function POSPage() {
       ? branchStocksAfterSale(
           pro.branchStocks,
           selectedBranchId,
-          invLines.map((line) => ({
-            productId: line.productId,
-            quantity: line.quantity,
-          })),
+          invLines,undefined,products,
         )
       : undefined;
     const deliveryOrder =
@@ -1211,6 +1207,8 @@ export function POSPage() {
             ? "account"
             : paymentType,
         paymentMethod,
+        paymentDueDate: hasDeferredBalance ? paymentDueDate : undefined,
+        expectedCollectionMethod: hasDeferredBalance ? expectedCollectionMethod : undefined,
         priceType: aggregateSalesPriceType(invLines),
         customerVehicleId: selectedVehicle?.id,
         vehicleLabel: selectedVehicle
@@ -1222,6 +1220,7 @@ export function POSPage() {
           : undefined,
         branchId: selectedBranch?.id,
         branchName: selectedBranch?.name,
+        shiftId: activeShift.id,
         notes: notes.trim() || undefined,
       }, {
         invoiceId,
@@ -1236,7 +1235,7 @@ export function POSPage() {
     } catch (error) {
       toast.error(
         "تعذر حفظ الفاتورة",
-        error instanceof Error ? error.message : undefined,
+        financialErrorMessage(error),
       );
       return false;
     }
@@ -1274,6 +1273,8 @@ export function POSPage() {
       notes,
       paymentType,
       paymentMethod,
+      paymentDueDate: showDeferredTerms ? paymentDueDate : dueDateDraft,
+      expectedCollectionMethod,
       selectedVehicleId,
       selectedBranchId,
       gross,
@@ -1320,13 +1321,16 @@ export function POSPage() {
       }
       nextHeldList = [buildHeldInvoice(), ...remaining];
     }
-    setCustomerId(held.customerId);
+    changeCustomer(held.customerId);
     setLines(held.lines);
     setDiscount(held.discount);
+    setDiscountCodeOpen(false);
     setDiscountCodeInput("");
     setAppliedDiscountCodeId("");
     setNotes(held.notes);
     setPaymentType(held.paymentType);
+    setDueDateDraft(held.paymentDueDate);
+    setExpectedCollectionMethod(held.expectedCollectionMethod);
     setPaymentMethod(held.paymentMethod === "other" || held.paymentMethod === "bank" ? "cash" : held.paymentMethod);
     setSelectedVehicleId(held.selectedVehicleId);
     setSelectedBranchId(held.selectedBranchId);
@@ -1367,9 +1371,12 @@ export function POSPage() {
   function handleResetSale() {
     setLines([]);
     setDiscount(0);
+    setDiscountCodeOpen(false);
     setDiscountCodeInput("");
     setAppliedDiscountCodeId("");
     setAmountReceived(0);
+    setDueDateDraft(undefined);
+    setExpectedCollectionMethod(undefined);
 
     setNotes("");
     setDelivery(EMPTY_DELIVERY);
@@ -1410,15 +1417,23 @@ export function POSPage() {
         subtitle="اختر طريقة استلام الطلب وراجع العنوان ورسوم التوصيل"
         width="xl"
         footer={
-          <Button onClick={() => setDeliveryDialogOpen(false)}>
+          <Button disabled={Boolean(deliverySetupError(deliveryDraft, deliveryCustomer))}
+            onClick={() => {
+              setDelivery(deliveryDraft);
+              setDeliveryDialogOpen(false);
+            }}>
             حفظ وإغلاق
           </Button>
         }
       >
         <DeliveryConfigurator
+          key={customerId}
           customerId={customerId}
-          value={delivery}
-          onChange={setDelivery}
+          resolvedCustomer={selectedCustomer}
+          customerStatus={customerStatus}
+          onRetryCustomer={() => { setCustomerDetails(undefined); setCustomerDetailRetry(attempt => attempt + 1); }}
+          value={deliveryDraft}
+          onChange={setDeliveryDraft}
           orderSubtotal={itemsNet}
         />
       </Dialog> : null}
@@ -1563,7 +1578,6 @@ export function POSPage() {
       >
         {/* Cart & payment panel (right in RTL) — resizable width */}
         <div className="w-full lg:w-[var(--pos-cart-w)] shrink-0 flex flex-col h-[max(480px,75dvh)] lg:h-full min-h-0 bg-surface border border-line rounded-xl shadow-sm overflow-hidden">
-          <div data-testid="pos-checkout-scroll" className="flex-1 min-h-0 overflow-y-auto overscroll-contain flex flex-col">
           {/* Cart Header with Customer & Barcode */}
           <div className="p-2.5 border-b border-line bg-surface-muted/30 space-y-2 shrink-0">
             {/* Top row: Customer & Vehicle side-by-side */}
@@ -1575,7 +1589,7 @@ export function POSPage() {
                 </span>
                 <SearchableSelect
                   value={customerId}
-                  onChange={setCustomerId}
+                  onChange={changeCustomer}
                   options={customers.map((c) => ({
                     value: c.id,
                     label: c.name,
@@ -1607,9 +1621,9 @@ export function POSPage() {
                   onClose={() => setIsCustomerDialogOpen(false)}
                   initialName={pendingCustomerName}
                   onCreated={(created) => {
-                    setSelectedCustomer(created);
                     setCustomerMatches((current) => [created, ...current.filter((customer) => customer.id !== created.id)]);
-                    setCustomerId(created.id);
+                    changeCustomer(created.id);
+                    setCustomerDetails({ id: created.id, row: created });
                     setIsCustomerDialogOpen(false);
                   }}
                 />
@@ -1730,7 +1744,7 @@ export function POSPage() {
           </div>
 
           {/* Cart Table Container */}
-          <div className="min-h-[150px] grow shrink-0 p-2">
+          <div data-testid="pos-checkout-scroll" className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
             {lines.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-ink-faint p-8 text-center space-y-2">
                 <ShoppingBag className="w-12 h-12 stroke-[1.2]" />
@@ -1803,56 +1817,17 @@ export function POSPage() {
 
                         {multiSalePricesEnabled && (
                           <td className="py-2 px-1 text-center">
-                            <div
-                              ref={priceMenuRef}
-                              className="relative inline-block w-full max-w-[140px] text-right text-xs"
+                            <Select
+                              aria-label={`نوع سعر ${product.name}`}
+                              value={line.priceType}
+                              onChange={(event) => changePriceType(line.id, event.target.value === "retail" ? "retail" : "wholesale")}
+                              className="h-8 w-full max-w-[140px] px-2 text-xs"
                             >
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setOpenPriceMenuLineId((current) =>
-                                    current === line.id ? null : line.id,
-                                  )
-                                }
-                                className="flex h-8 w-full items-center justify-between rounded-lg border border-line bg-surface px-2 text-right text-xs text-ink shadow-sm transition hover:border-brand-400 hover:bg-surface-muted focus:outline-none"
-                              >
-                                <span className="truncate text-right">
-                                  {line.priceType === "retail" &&
-                                  product.retailPrice
-                                    ? `تجزئة (${formatCurrency(product.retailPrice)})`
-                                    : `جملة (${formatCurrency(product.wholesalePrice)})`}
-                                </span>
-                              </button>
-
-                              {openPriceMenuLineId === line.id && (
-                                <div className="absolute right-0 z-20 mt-1 w-full overflow-hidden rounded-xl border border-line bg-surface shadow-lg">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      changePriceType(line.id, "wholesale");
-                                      setOpenPriceMenuLineId(null);
-                                    }}
-                                    className="w-full px-2.5 py-2 text-right text-xs text-ink transition hover:bg-surface-muted"
-                                  >
-                                    جملة (
-                                    {formatCurrency(product.wholesalePrice)})
-                                  </button>
-                                  {product.retailPrice && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        changePriceType(line.id, "retail");
-                                        setOpenPriceMenuLineId(null);
-                                      }}
-                                      className="w-full px-2.5 py-2 text-right text-xs text-ink transition hover:bg-surface-muted"
-                                    >
-                                      تجزئة (
-                                      {formatCurrency(product.retailPrice)})
-                                    </button>
-                                  )}
-                                </div>
+                              <option value="wholesale">جملة ({formatCurrency(product.wholesalePrice)})</option>
+                              {(product.retailPrice > 0 || line.priceType === "retail") && (
+                                <option value="retail">تجزئة ({formatCurrency(product.retailPrice)})</option>
                               )}
-                            </div>
+                            </Select>
                           </td>
                         )}
 
@@ -1870,11 +1845,13 @@ export function POSPage() {
                             </button>
                             <input
                               type="number"
+                              step="any"
                               data-testid="pos-line-quantity"
                               value={line.quantity}
                               onChange={(e) => {
-                                const v = parseInt(e.target.value);
-                                if (!isNaN(v)) updateLineQty(line.id, v);
+                                if(!e.target.value.trim())return;
+                                const v = Number(e.target.value);
+                                if (Number.isFinite(v)) updateLineQty(line.id, v);
                               }}
                               className="w-9 h-7 text-center text-xs font-semibold border-x border-line focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                             />
@@ -1913,221 +1890,86 @@ export function POSPage() {
             )}
           </div>
 
-          {/* Cart Footer & Payment Controls */}
-          <div className="shrink-0 border-t border-line bg-surface-muted/10 p-2.5">
-            <div className="space-y-2">
-              <div
-                className={
-                  shippingManagementEnabled && cartWidth >= 58
-                    ? "grid grid-cols-[minmax(250px,.65fr)_minmax(0,1.75fr)] items-stretch gap-2"
-                    : "space-y-2"
-                }
+          <section aria-label="ملخص إتمام البيع" data-testid="pos-checkout-footer" className="shrink-0 space-y-2 border-t border-line bg-surface-muted/10 p-2">
+            <div className="max-h-[25dvh] min-h-0 space-y-1.5 overflow-y-auto overscroll-contain">
+              {/* Compact delivery summary — full settings live in a dialog. */}
+              {shippingManagementEnabled ? <button
+                type="button"
+                onClick={() => { setDeliveryDraft(delivery); setDeliveryDialogOpen(true); }}
+                className="group grid min-h-10 w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 overflow-hidden rounded-xl border border-line bg-surface px-2 py-1 text-right transition hover:border-brand-400 hover:bg-surface-muted/30"
               >
-                {/* Compact delivery summary — full settings live in a dialog. */}
-                {shippingManagementEnabled ? <button
-                  type="button"
-                  onClick={() => setDeliveryDialogOpen(true)}
-                  className="group grid h-full min-h-[92px] w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 overflow-hidden rounded-xl border border-line bg-surface p-2.5 text-right shadow-sm transition hover:border-brand-400 hover:bg-surface-muted/30"
+                <span
+                  className={`grid h-8 shrink-0 place-items-center overflow-hidden rounded-lg ring-1 transition ${delivery.method === "shipping_company" && selectedShippingProvider ? "w-20 bg-white px-2 ring-line dark:bg-slate-900" : "w-8 bg-brand-500/10 text-brand-600 ring-brand-500/10 group-hover:bg-brand-500/15"}`}
                 >
-                  <span
-                    className={`grid h-9 shrink-0 place-items-center overflow-hidden rounded-lg ring-1 transition ${delivery.method === "shipping_company" && selectedShippingProvider ? "w-20 bg-white px-2 ring-line dark:bg-slate-900" : "w-9 bg-brand-500/10 text-brand-600 ring-brand-500/10 group-hover:bg-brand-500/15"}`}
-                  >
-                    {delivery.method === "shipping_company" &&
-                    selectedShippingProvider ? (
-                      <ShippingProviderLogo
-                        provider={selectedShippingProvider}
-                        className="max-h-6 max-w-[66px]"
-                      />
-                    ) : delivery.method === "pickup" ? (
-                      <Store className="h-[18px] w-[18px]" />
-                    ) : delivery.method === "branch_driver" ? (
-                      <Truck className="h-[18px] w-[18px]" />
-                    ) : (
-                      <PackageCheck className="h-[18px] w-[18px]" />
-                    )}
-                  </span>
-                  <span className="min-w-0">
-                    <span className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate text-sm font-extrabold text-ink">
-                        {delivery.method === "pickup"
-                          ? "استلام من الفرع"
-                          : delivery.method === "branch_driver"
-                            ? "سائق الفرع"
-                            : `يشحن بـ ${selectedShippingProvider?.name ?? delivery.providerName ?? "شركة الشحن"}`}
-                      </span>
-                    </span>
-                    <span className="mt-1 flex min-w-0 items-center gap-1 text-[11px] text-ink-faint">
-                      {delivery.address ? (
-                        <>
-                          <MapPin className="h-3 w-3 shrink-0" />
-                          <span className="truncate">
-                            {delivery.address.governorate}،{" "}
-                            {delivery.address.city}
-                          </span>
-                        </>
-                      ) : (
-                        "اضغط لإعداد الاستلام أو التوصيل"
-                      )}
-                    </span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2">
-                    <span className="grid h-8 w-8 place-items-center rounded-lg border border-line bg-surface-muted/50 text-ink-faint transition group-hover:border-brand-400 group-hover:text-brand-600">
-                      <Settings2 className="h-4 w-4" />
-                    </span>
-                  </span>
-                </button> : null}
-
-                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-line bg-surface-muted/30 p-2">
-                  <TicketPercent className="h-4 w-4 shrink-0 text-brand-600" />
-                  <Input
-                    value={discountCodeInput}
-                    onChange={(event) => {
-                      setDiscountCodeInput(event.target.value.toUpperCase());
-                      if (appliedDiscountCodeId) {
-                        setAppliedDiscountCodeId("");
-                        setDiscount(0);
-                      }
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault();
-                        applyDiscountCode();
-                      }
-                    }}
-                    placeholder="أدخل كود الخصم"
-                    className="h-8 min-w-[160px] flex-1 text-right font-mono"
-                    dir="ltr"
-                  />
-                  <Button size="sm" variant="outline" onClick={applyDiscountCode}>تطبيق</Button>
-                  {appliedDiscountCode ? <Badge tone="green">{appliedDiscountCode.name}</Badge> : null}
-                </div>
-
-                {/* Financial summary: large, scannable amounts with an explicit COD state. */}
-                <div className="grid min-h-[92px] grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,.82fr)_minmax(0,1.08fr)_minmax(0,1fr)] overflow-hidden rounded-2xl border border-line bg-surface shadow-sm">
-                  <div className="flex min-w-0 flex-col justify-center bg-brand-600 px-3.5 ring-1 ring-inset ring-white/10">
-                    <span className="text-[11px] font-bold text-white/80">
-                      المطلوب
-                    </span>
-                    <span className="mt-0.5 whitespace-nowrap text-2xl font-black tabular-nums tracking-tight text-white">
-                      {formatCurrency(invoiceNet)}
-                    </span>
-                    <span className="mt-0.5 text-[9px] font-semibold text-white/65">
-                      شامل رسوم التوصيل
-                    </span>
-                  </div>
-                  <div className="flex min-w-0 flex-col justify-center border-r border-line px-3">
-                    <span className="text-[11px] font-bold text-ink dark:text-white/85">
-                      إجمالي القطع
-                    </span>
-                    <span className="mt-1 whitespace-nowrap text-lg font-extrabold tabular-nums text-ink">
-                      {formatCurrency(gross)}
-                    </span>
-                    {delivery.shippingFee > 0 ? (
-                      <span className="mt-1 inline-flex w-fit items-center rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-extrabold text-emerald-600 ring-1 ring-emerald-500/20 dark:text-emerald-400">
-                        سعر التوصيل: {formatCurrency(delivery.shippingFee)}
-                      </span>
-                    ) : null}
-                  </div>
-                  <label className="flex min-w-0 flex-col justify-center border-r border-line px-2.5">
-                    <span className="text-[11px] font-bold text-ink dark:text-white/85">
-                      الخصم
-                    </span>
-                    <input
-                      type="number"
-                      value={discount}
-                      onChange={(event) => {
-                        setDiscount(Math.max(0, Number(event.target.value) || 0));
-                        setAppliedDiscountCodeId("");
-                        setDiscountCodeInput("");
-                      }}
-                      className="mt-1.5 h-9 w-full min-w-0 rounded-lg border border-line bg-surface-muted/30 px-2 text-center text-base font-extrabold tabular-nums text-ink outline-none transition focus:border-brand-500 focus:bg-surface [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  {delivery.method === "shipping_company" &&
+                  selectedShippingProvider ? (
+                    <ShippingProviderLogo
+                      provider={selectedShippingProvider}
+                      className="max-h-6 max-w-[66px]"
                     />
-                  </label>
-                  {delivery.collectOnDelivery ? (
-                    <div className="flex min-w-0 flex-col justify-center border-r border-line bg-amber-500/5 px-3">
-                      <span className="text-[11px] font-bold text-ink dark:text-white/85">
-                        المدفوع
-                      </span>
-                      <span className="mt-1 text-sm font-black leading-5 text-amber-600">
-                        دفع عند الاستلام
-                      </span>
-                      <span className="text-[10px] font-semibold text-ink-muted dark:text-white/65">
-                        لم يُحصّل الآن
-                      </span>
-                    </div>
+                  ) : delivery.method === "pickup" ? (
+                    <Store className="h-[18px] w-[18px]" />
+                  ) : delivery.method === "branch_driver" ? (
+                    <Truck className="h-[18px] w-[18px]" />
                   ) : (
-                    <label className="flex min-w-0 flex-col justify-center border-r border-line px-2.5">
-                      <span className="text-[11px] font-bold text-ink dark:text-white/85">
-                        المدفوع
-                      </span>
-                      <input
-                        type="number"
-                        value={amountReceived}
-                        onChange={(event) =>
-                          setAmountReceived(
-                            Math.max(0, Number(event.target.value) || 0),
-                          )
-                        }
-                        className="mt-1.5 h-9 w-full min-w-0 rounded-lg border border-emerald-500/40 bg-emerald-500/5 px-2 text-center text-base font-extrabold tabular-nums text-emerald-600 outline-none transition focus:border-emerald-500 focus:bg-emerald-500/10 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                      />
-                    </label>
+                    <PackageCheck className="h-[18px] w-[18px]" />
                   )}
-                  <div className="flex min-w-0 flex-col justify-center border-r border-line px-3">
-                    <span className="text-[11px] font-bold text-ink dark:text-white/85">
-                      {delivery.collectOnDelivery
-                        ? "عند التسليم"
-                        : remainingDue > 0
-                          ? "المتبقي"
-                          : "الباقي للعميل"}
+                </span>
+                <span className="min-w-0">
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span className="truncate text-sm font-extrabold text-ink">
+                      {delivery.method === "pickup"
+                        ? "استلام من الفرع"
+                        : delivery.method === "branch_driver"
+                          ? "سائق الفرع"
+                          : `يشحن بـ ${selectedShippingProvider?.name ?? delivery.providerName ?? "شركة الشحن"}`}
                     </span>
-                    <span
-                      className={`mt-1 whitespace-nowrap text-lg font-black tabular-nums ${delivery.collectOnDelivery || remainingDue > 0 ? "text-amber-600" : "text-emerald-600"}`}
-                    >
-                      {formatCurrency(
-                        delivery.collectOnDelivery
-                          ? invoiceNet
-                          : remainingDue > 0
-                            ? remainingDue
-                            : customerChange,
-                      )}
+                  </span>
+                  {delivery.address && (
+                    <span className="flex min-w-0 items-center gap-1 text-[11px] text-ink-muted">
+                        <MapPin className="h-3 w-3 shrink-0" />
+                        <span className="truncate">
+                          {delivery.address.governorate}،{" "}
+                          {delivery.address.city}
+                        </span>
                     </span>
-                    <span className="mt-0.5 text-[10px] font-semibold text-ink-muted dark:text-white/65">
-                      {delivery.collectOnDelivery
-                        ? "يُحصّل من العميل"
-                        : remainingDue > 0
-                          ? "مستحق على العميل"
-                          : customerChange > 0
-                            ? "يُرد للعميل"
-                            : "الحساب مكتمل"}
-                    </span>
-                  </div>
-                </div>
-              </div>
+                  )}
+                </span>
+                <span className="flex shrink-0 items-center gap-2">
+                  <span className="grid h-8 w-8 place-items-center rounded-lg border border-line bg-surface-muted/50 text-ink-faint transition group-hover:border-brand-400 group-hover:text-brand-600">
+                    <Settings2 className="h-4 w-4" />
+                  </span>
+                </span>
+              </button> : null}
 
-              <div
-                className={
-                  cartWidth >= 58
-                    ? "grid grid-cols-[minmax(0,1fr)_auto] items-stretch gap-2"
-                    : "space-y-2"
-                }
-              >
-                {delivery.collectOnDelivery ? (
-                  <div className="flex min-h-11 items-center gap-3 rounded-xl border border-amber-500/25 bg-amber-500/5 px-3 text-amber-700 dark:text-amber-300">
-                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-amber-500/10">
-                      <Truck className="h-4 w-4" />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block text-xs font-bold">
-                        الدفع عند الاستلام مفعّل
-                      </span>
-                      <span className="block truncate text-[10px] text-ink-faint">
-                        لن تُسجل حركة نقدية الآن؛ يتم التحصيل عند تأكيد التسليم.
-                      </span>
-                    </span>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-5 gap-1 rounded-xl border border-line bg-surface p-1 shadow-sm">
-                    <PaymentButton
+              {discountCodeOpen && <div id="pos-discount-code" className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface-muted/30 p-2">
+                <TicketPercent className="h-4 w-4 shrink-0 text-brand-600" />
+                <Input
+                  value={discountCodeInput}
+                  onChange={(event) => {
+                    setDiscountCodeInput(event.target.value.toUpperCase());
+                    if (appliedDiscountCodeId) {
+                      setAppliedDiscountCodeId("");
+                      setDiscount(0);
+                    }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      applyDiscountCode();
+                    }
+                  }}
+                  aria-label="كود الخصم"
+                  placeholder="أدخل كود الخصم"
+                  className="h-8 min-w-[160px] flex-1 text-right font-mono"
+                  dir="ltr"
+                />
+                <Button type="button" size="sm" variant="outline" onClick={applyDiscountCode}>تطبيق</Button>
+                {appliedDiscountCode ? <Badge tone="green">{appliedDiscountCode.name}</Badge> : null}
+              </div>}
+              {!delivery.collectOnDelivery && (
+                <div className="grid grid-cols-5 gap-1 rounded-xl border border-line bg-surface p-1 shadow-sm">
+                  <PaymentButton
                     active={paymentType === "cash" && paymentMethod === "cash"}
                     icon={<Banknote className="h-3.5 w-3.5" />}
                     label="نقدي"
@@ -2137,7 +1979,7 @@ export function POSPage() {
                     }}
                     tone="green"
                   />
-                    <PaymentButton
+                  <PaymentButton
                     active={paymentType === "cash" && paymentMethod === "card"}
                     icon={<CreditCard className="h-3.5 w-3.5" />}
                     label="بطاقة"
@@ -2147,7 +1989,7 @@ export function POSPage() {
                     }}
                     tone="indigo"
                   />
-                    <PaymentButton
+                  <PaymentButton
                     active={
                       paymentType === "cash" && paymentMethod === "vodafone"
                     }
@@ -2159,7 +2001,7 @@ export function POSPage() {
                     }}
                     tone="red"
                   />
-                    <PaymentButton
+                  <PaymentButton
                     active={
                       paymentType === "cash" && paymentMethod === "instapay"
                     }
@@ -2171,20 +2013,113 @@ export function POSPage() {
                     }}
                     tone="blue"
                   />
-                    <PaymentButton
+                  <PaymentButton
                     active={paymentType === "account"}
                     icon={<Clock3 className="h-3.5 w-3.5" />}
                     label="آجل"
                     onClick={() => setPaymentType("account")}
                     tone="amber"
                     disabled={!creditSalesEnabled}
+                  />
+                </div>
+              )}
+              {showDeferredTerms && (
+                <div className="grid grid-cols-2 gap-2 rounded-lg border border-line bg-surface p-2">
+                  <label className="min-w-0 text-xs font-semibold text-ink">
+                    موعد السداد
+                    <Input ref={dueDateInput} type="date" min={date} value={paymentDueDate}
+                      onChange={event => setDueDateDraft(event.target.value)} required={hasDeferredBalance} className="mt-1 h-8 px-2 text-xs" />
+                  </label>
+                  <label className="min-w-0 text-xs font-semibold text-ink">
+                    طريقة التحصيل المتوقعة
+                    <Select ref={collectionMethodInput} value={expectedCollectionMethod ?? ""} required={hasDeferredBalance}
+                      aria-label="طريقة التحصيل المتوقعة"
+                      onChange={event => setExpectedCollectionMethod((event.target.value || undefined) as ExpectedCollectionMethod | undefined)}
+                      className="mt-1 h-8 px-2 text-xs">
+                      <option value="">اختر طريقة التحصيل</option>
+                      {Object.entries(PAYMENT_METHOD_OPTIONS).map(([method, label]) => <option key={method} value={method}>{label}</option>)}
+                    </Select>
+                  </label>
+                </div>
+              )}
+            </div>
+            <div data-testid="pos-checkout-totals" className="flex shrink-0 flex-wrap overflow-hidden rounded-xl border border-line bg-surface">
+              <div className="grid min-w-0 flex-[1.25_1_16rem] grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+                <div data-testid="pos-amount-due-card" className="flex min-w-0 flex-col justify-center bg-brand-600 px-3 py-2 ring-1 ring-inset ring-white/10">
+                  <span className="text-[11px] font-bold text-white/80">
+                    المطلوب
+                  </span>
+                  <span className="mt-0.5 [overflow-wrap:anywhere] text-xl font-black tabular-nums tracking-tight text-white">
+                    {formatCurrency(invoiceNet)}
+                  </span>
+                  <span className="mt-0.5 text-[9px] font-semibold text-white/65">
+                    {delivery.collectOnDelivery ? "يُحصّل عند الاستلام" : delivery.shippingFee > 0 ? "شامل رسوم التوصيل" : null}
+                  </span>
+                </div>
+                <div data-testid="pos-items-total-card" className="flex min-w-0 flex-col justify-center px-3 py-2">
+                  <span className="text-[11px] font-bold text-ink dark:text-white/85">
+                    إجمالي القطع
+                  </span>
+                  <span className="mt-1 [overflow-wrap:anywhere] text-base font-extrabold tabular-nums text-ink">
+                    {formatCurrency(gross)}
+                  </span>
+                  {delivery.shippingFee > 0 ? (
+                    <span className="mt-1 inline-flex w-fit items-center rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-extrabold text-emerald-600 ring-1 ring-emerald-500/20 dark:text-emerald-400">
+                      سعر التوصيل: {formatCurrency(delivery.shippingFee)}
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+              <div className="grid min-w-0 flex-[1_1_13rem] grid-cols-2 border-s border-line">
+                <div className={`flex min-w-0 flex-col justify-center px-2.5 py-2 ${delivery.collectOnDelivery ? "col-span-2" : ""}`}>
+                  <label>
+                  <span className="text-[11px] font-bold text-ink dark:text-white/85">
+                    الخصم
+                  </span>
+                  <input
+                    type="number"
+                    value={discount}
+                    onChange={(event) => {
+                      setDiscount(Math.max(0, Number(event.target.value) || 0));
+                      setAppliedDiscountCodeId("");
+                      setDiscountCodeInput("");
+                    }}
+                    className="mt-1.5 h-9 w-full min-w-0 rounded-lg border border-line bg-surface-muted/30 px-2 text-center text-base font-extrabold tabular-nums text-ink outline-none transition focus:border-brand-500 focus:bg-surface [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                  />
+                  </label>
+                  <button type="button" aria-expanded={discountCodeOpen} aria-controls={discountCodeOpen ? "pos-discount-code" : undefined}
+                      onClick={() => setDiscountCodeOpen((open) => !open)}
+                      className="mt-1 w-fit rounded px-1 text-xs text-brand-600 underline-offset-2 hover:underline focus-ring">
+                      {discountCodeOpen ? "إخفاء كود الخصم" : appliedDiscountCode?.name ?? "إضافة كود خصم"}
+                  </button>
+                </div>
+                {!delivery.collectOnDelivery && (
+                  <label className="flex min-w-0 flex-col justify-center border-s border-line px-2.5 py-2">
+                    <span className="text-[11px] font-bold text-ink dark:text-white/85">
+                      المدفوع
+                    </span>
+                    <input
+                      type="number"
+                      aria-label="المدفوع"
+                      value={amountReceived}
+                      onChange={(event) =>
+                        setAmountReceived(
+                          Math.max(0, Number(event.target.value) || 0),
+                        )
+                      }
+                      className="mt-1.5 h-9 w-full min-w-0 rounded-lg border border-emerald-500/40 bg-emerald-500/5 px-2 text-center text-base font-extrabold tabular-nums text-emerald-600 outline-none transition focus:border-emerald-500 focus:bg-emerald-500/10 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                     />
-                  </div>
+                      <span className={`mt-0.5 min-h-7 text-[11px] leading-[14px] font-bold tabular-nums [overflow-wrap:anywhere] ${remainingDue > 0 ? "text-amber-700 dark:text-amber-400" : "text-emerald-700 dark:text-emerald-400"}`}>
+                        {(remainingDue > 0 || customerChange > 0) && <>
+                          <span className="block">{remainingDue > 0 ? "المتبقي" : "الباقي للعميل"}</span>
+                          {formatCurrency(remainingDue > 0 ? remainingDue : customerChange)}
+                        </>}
+                    </span>
+                  </label>
                 )}
               </div>
             </div>
-          </div>
-          </div>
+          </section>
           <div data-testid="pos-checkout-actions" className="shrink-0 grid grid-cols-[auto_minmax(0,1fr)] gap-1.5 border-t border-line bg-surface p-2.5">
             <Button
               type="button"
@@ -2196,10 +2131,15 @@ export function POSPage() {
             >
               <Pause className="h-3.5 w-3.5" /> تعليق
             </Button>
+            {(totals.error||paymentError)&&<div role="alert">{totals.error||paymentError}</div>}
+            <InvoiceRecoveryButton kind="sale" onError={message => toast.error(message)} onRecovered={invoice => {
+              toast.success("تم استعادة الفاتورة", invoice.invoiceNumber);
+              setNewInvoiceId(invoice.id);
+            }} />
             <Button
               type="button"
               onClick={() => submitSale()}
-              disabled={lines.length === 0 || !activeShift}
+              disabled={lines.length === 0 || !activeShift || Boolean(totals.error||paymentError)}
               className="h-11 min-w-0 bg-blue-600 px-4 text-sm font-bold text-white shadow-md hover:bg-blue-700"
             >
               <DollarSign className="h-4 w-4" /> إتمام البيع (F10)

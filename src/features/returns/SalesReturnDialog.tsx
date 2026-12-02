@@ -1,3 +1,6 @@
+import { financialErrorMessage } from "../../lib/moneySafety";
+import { moneySum, moneySubtract, moneyAdd } from "@partflow/decimal-money";
+import { salesReturnSubtotal, salesReturnUnitPrice, sameFinancialValue } from "../../lib/returnValidation";
 import { useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { Dialog } from "../../components/ui/Dialog";
@@ -8,7 +11,7 @@ import { useCatalog } from "../../store/CatalogContext";
 import { useInvoicing } from "../../store/InvoicingContext";
 import { useSettings } from "../../store/SettingsContext";
 import { useToast } from "../../components/ui/Toast";
-import { getSalesRefundPayments } from "../../lib/salesRefund";
+import { getSalesRefundPayments, type RefundPayment } from "../../lib/salesRefund";
 import type { SalesInvoice, ReturnLine } from "../../types";
 import { formatCurrency, formatDate, PAYMENT_METHOD_LABELS } from "../../lib/format";
 import { todayISO, uid } from "../../lib/utils";
@@ -22,11 +25,12 @@ export function SalesReturnDialog({
   onClose: () => void;
   invoice: SalesInvoice;
 }) {
-  const { addSalesReturn, salesReturns, cashEntries = [] } = useInvoicing();
+  const { addSalesReturn, addSalesReturnAwait, salesReturns, cashEntries = [] } = useInvoicing();
   const { products } = useCatalog();
   const { settings } = useSettings();
   const toast = useToast();
   const [quantities, setQuantities] = useState<Record<string, number>>({});
+  const [saving, setSaving] = useState(false);
   // Products deleted since the sale can't be checked — fail open rather than
   // blocking a legitimate return over data we no longer have.
   function isProductReturnable(productId: string): boolean {
@@ -42,9 +46,9 @@ export function SalesReturnDialog({
 
   // Compute already-returned quantities per line so users can't over-return
   const returnedQtyByLineId = new Map<string, number>();
-  salesReturns
-    .filter((r) => r.originalInvoiceId === invoice.id)
-    .forEach((r) =>
+  const previousReturns = salesReturns.filter(r => r.originalInvoiceId === invoice.id);
+  const previousLines = previousReturns.flatMap(r => r.lines);
+  previousReturns.forEach((r) =>
       r.lines.forEach((rl) => {
         const key = rl.sourceLineId ?? rl.id;
         returnedQtyByLineId.set(key, (returnedQtyByLineId.get(key) ?? 0) + rl.quantity);
@@ -52,20 +56,23 @@ export function SalesReturnDialog({
     );
 
   const selectedLines = invoice.lines.filter((l) => (quantities[l.id] || 0) > 0);
-  const total = selectedLines.reduce(
-    (acc, l) => acc + (quantities[l.id] || 0) * l.price,
-    0
-  );
-  // Track cumulative returns to prevent exceeding invoice total
-  const previousReturnsTotal = salesReturns
-    .filter((r) => r.originalInvoiceId === invoice.id)
-    .reduce((sum, r) => sum + r.total, 0);
-  const maxReturnable = Math.max(0, invoice.total - previousReturnsTotal);
+  let total=0,maxReturnable=0,refundAmount=0,calculationError:string|undefined;
+  let refundPayments:RefundPayment[]=[];
+  const subtotals = new Map<string, number>();
+  try {
+    for (const line of selectedLines) {
+      subtotals.set(line.id, salesReturnSubtotal(invoice, line, quantities[line.id], previousLines));
+    }
+    total = moneySum([...subtotals.values()]);
+    const previousReturnsTotal=moneySum(previousReturns.map(r=>r.total));
+    maxReturnable=Math.max(0,moneySubtract(invoice.total,previousReturnsTotal));
+    refundPayments=getSalesRefundPayments(invoice,total,salesReturns,cashEntries);
+    refundAmount=moneySum(refundPayments.map(payment=>payment.amount));
+  } catch(error){calculationError=financialErrorMessage(error)||'invalid_money';}
 
-  const refundPayments = getSalesRefundPayments(invoice, total, salesReturns, cashEntries);
-  const refundAmount = refundPayments.reduce((sum, payment) => sum + payment.amount, 0);
-
-  function handleSave() {
+  async function handleSave() {
+    if (saving) return;
+    if(calculationError){toast.error('تعذر إنشاء المرتجع',calculationError);return;}
     if (isExpired) {
       toast.error(
         "تجاوزت الفاتورة مهلة المرتجعات",
@@ -89,8 +96,8 @@ export function SalesReturnDialog({
       );
       return;
     }
-    const refundable = Math.min(total, invoice.amountReceived + (invoice.overpayment ?? 0));
-    if (refundAmount + 0.005 < refundable) {
+    const refundable = Math.min(total, moneyAdd(invoice.amountReceived,invoice.overpayment??0));
+    if (refundAmount < refundable && !sameFinancialValue(refundAmount, refundable)) {
       toast.error("تعذر تحديد وسيلة رد المبلغ", "التحصيل الأصلي يتضمن دفعات تاريخية غير نقدية غير موثقة. راجع سجل التحصيل قبل اعتماد المرتجع.");
       return;
     }
@@ -104,15 +111,17 @@ export function SalesReturnDialog({
         productName: l.productName,
         unit: l.unit,
         quantity: q,
-        price: l.price,
+        price: salesReturnUnitPrice(invoice, l),
+        costPrice: l.costPrice,
         priceType: l.priceType,
-        subtotal: q * l.price,
+        subtotal: subtotals.get(l.id)!,
         isRetailUnit: l.isRetailUnit,
       };
     });
 
+    setSaving(true);
     try {
-      addSalesReturn({
+      const request = {
       date: todayISO(),
       originalInvoiceId: invoice.id,
       originalInvoiceNumber: invoice.invoiceNumber,
@@ -121,20 +130,25 @@ export function SalesReturnDialog({
       lines: returnLines,
       total,
       refundCash: true,
-      });
+      };
+      if (addSalesReturnAwait) await addSalesReturnAwait(request);
+      else addSalesReturn(request);
     } catch (error) {
-      toast.error("تعذر إنشاء المرتجع", error instanceof Error ? error.message : undefined);
+      toast.error("تعذر إنشاء المرتجع", financialErrorMessage(error));
       return;
+    } finally {
+      setSaving(false);
     }
 
     toast.success("تم إنشاء مرتجع مبيعات بنجاح");
+    setQuantities({});
     onClose();
   }
 
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={() => { if (!saving) onClose(); }}
       title={`إنشاء مرتجع - فاتورة ${invoice.invoiceNumber}`}
       width="lg"
       footer={
@@ -142,16 +156,17 @@ export function SalesReturnDialog({
           <div className="flex-1 text-right text-lg font-bold text-ink">
             الإجمالي: {formatCurrency(total, settings.currency)}
           </div>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={onClose} disabled={saving}>
             إلغاء
           </Button>
-          <Button onClick={handleSave} disabled={total === 0 || isExpired}>
+          <Button onClick={handleSave} disabled={saving || selectedLines.length === 0 || isExpired || Boolean(calculationError)}>
             اعتماد المرتجع
           </Button>
         </>
       }
     >
       <div className="space-y-4">
+        {calculationError&&<div role="alert" className="text-red-600">{calculationError}</div>}
         {isExpired && (
           <div className="p-3.5 rounded-xl border border-red-200 dark:border-red-500/20 bg-red-50 dark:bg-red-500/10 text-sm text-red-700 dark:text-red-300 flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400 mt-0.5 flex-shrink-0" />
@@ -193,7 +208,7 @@ export function SalesReturnDialog({
                         {!returnable && <Badge tone="rose">غير قابل للإرجاع</Badge>}
                       </div>
                     </TD>
-                    <TD>{formatCurrency(l.price, settings.currency)}</TD>
+                    <TD>{formatCurrency(salesReturnUnitPrice(invoice, l), settings.currency)}</TD>
                     <TD>{l.availableQty}</TD>
                     <TD>
                       <input
@@ -213,7 +228,7 @@ export function SalesReturnDialog({
                       />
                     </TD>
                     <TD className="text-end font-medium">
-                      {formatCurrency(q * l.price, settings.currency)}
+                      {formatCurrency(subtotals.get(l.id) ?? 0, settings.currency)}
                     </TD>
                   </TR>
                 );

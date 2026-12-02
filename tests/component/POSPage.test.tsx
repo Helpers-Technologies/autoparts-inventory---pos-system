@@ -17,7 +17,7 @@
  * TC-COMP-POS-001, TC-COMP-POS-002
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { screen, cleanup, within } from "@testing-library/react";
+import { screen, cleanup, within, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { POSPage } from "../../src/pages/POSPage";
 import { renderWithProviders } from "../helpers/render";
@@ -155,6 +155,36 @@ describe("POSPage — TC-COMP-POS", () => {
   afterEach(() => {
     cleanup();
     delete (window as unknown as Record<string, unknown>).desktopAPI;
+  });
+
+  it.each([{price:0.1,quantity:3,discount:0,expected:0.3},{price:0.29,quantity:3,discount:0,expected:0.87},{price:0.3,quantity:1,discount:0.1,expected:0.2}])('PFPOST-M01 automatic POS tender is exactly $expected from entered decimals',async({price,quantity,discount,expected})=>{
+    setupMocks(cashier(),[branch('branch_main','Main',true)]);
+    mockUseCatalog.mockReturnValue({products:[{id:'r2',code:'R2',name:'Decimal item',category:'audit',unit:'unit',purchasePrice:0.05,avgCost:0.05,wholesalePrice:price,retailPrice:price,quantity:1000,minStock:0,archived:false,hasExpiry:false}],customers:[],drivers:[],updateCustomer:vi.fn()});
+    mockUseAutoPartsPro.mockReturnValue({branches:[branch('branch_main','Main',true)],branchStocks:[{branchId:'branch_main',productId:'r2',quantity:1000}],branchQuantity:()=>1000,customerVehicles:[]});
+    const user=userEvent.setup();renderWithProviders(<POSPage/>);
+    for(let i=0;i<quantity;i++)await user.click(screen.getByTestId('pos-product-tile'));
+    if(discount){const input=screen.getByText('الخصم',{exact:true}).closest('label')!.querySelector('input')!;await user.clear(input);await user.type(input,String(discount));}
+    const paid=screen.getByText('المدفوع',{exact:true}).closest('label')!.querySelector('input')!;
+    expect(paid).toHaveValue(expected);
+  });
+  it('PFPOST-M01 accepts supported decimal quantities without integer parsing or tender noise',async()=>{
+    setupMocks(cashier(),[branch('branch_main','Main',true)]);
+    mockUseCatalog.mockReturnValue({products:[{id:'decimal',code:'D',name:'Decimal item',category:'audit',unit:'unit',purchasePrice:0.05,wholesalePrice:0.1,retailPrice:0.1,quantity:1000,minStock:0,archived:false,hasExpiry:false}],customers:[],drivers:[],updateCustomer:vi.fn()});
+    mockUseAutoPartsPro.mockReturnValue({branches:[branch('branch_main','Main',true)],branchStocks:[{branchId:'branch_main',productId:'decimal',quantity:1000}],branchQuantity:()=>1000,customerVehicles:[]});
+    renderWithProviders(<POSPage/>);await userEvent.setup().click(screen.getByTestId('pos-product-tile'));
+    fireEvent.change(screen.getByTestId('pos-line-quantity'),{target:{value:'0.3'}});
+    expect(screen.getByTestId('pos-line-quantity')).toHaveValue(0.3);
+    expect(screen.getByText('المدفوع',{exact:true}).closest('label')!.querySelector('input')!).toHaveValue(0.03);
+  });
+  it('PFPOST-M01 applies a percentage code from decimal operands without rounding the currency',async()=>{
+    setupMocks(cashier(),[branch('branch_main','Main',true)]);
+    mockUseSettings.mockReturnValue({settings:{currency:'EGP',discountCodes:[{id:'r2',name:'Percent',code:'R2P',active:true,type:'percentage',value:23.45}]}});
+    mockUseCatalog.mockReturnValue({products:[{id:'percent',code:'P',name:'Percentage item',category:'audit',unit:'unit',purchasePrice:50,wholesalePrice:79.99,retailPrice:79.99,quantity:1000,minStock:0,archived:false,hasExpiry:false}],customers:[],drivers:[],updateCustomer:vi.fn()});
+    mockUseAutoPartsPro.mockReturnValue({branches:[branch('branch_main','Main',true)],branchStocks:[{branchId:'branch_main',productId:'percent',quantity:1000}],branchQuantity:()=>1000,customerVehicles:[]});
+    const user=userEvent.setup();renderWithProviders(<POSPage/>);for(let i=0;i<3;i++)await user.click(screen.getByTestId('pos-product-tile'));
+    await user.type(screen.getByPlaceholderText('أدخل كود الخصم'),'R2P');await user.click(screen.getByRole('button',{name:'تطبيق'}));
+    expect(screen.getByText('الخصم',{exact:true}).closest('label')!.querySelector('input')!).toHaveValue(56.272965);
+    expect(screen.getByText('المدفوع',{exact:true}).closest('label')!.querySelector('input')!).toHaveValue(183.697035);
   });
 
   it("TC-COMP-POS-001 — a cashier restricted to a branch sees it as a fixed badge, not a switcher", () => {

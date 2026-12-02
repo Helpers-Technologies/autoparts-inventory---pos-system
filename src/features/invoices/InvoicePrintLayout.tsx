@@ -3,9 +3,13 @@ import { useSettings } from "../../store/SettingsContext";
 import { formatCurrency, formatDate, resolvePaymentLabel } from "../../lib/format";
 import type { CustomerAddressSnapshot, DeliveryMethod, InvoiceLine, PaymentLogEntry, ReturnLine, Settings } from "../../types";
 import { useFeatures } from "../../lib/useFeatures";
+import { EInvoiceQrBlock } from "../einvoicing/EInvoiceQrBlock";
 
 interface Props {
   kind: "sales" | "purchase";
+  invoiceId?: string;
+  sellerTaxId?: string;
+  buyerTaxId?: string;
   invoiceNumber: string;
   date: string;
   partyLabel: string;
@@ -371,6 +375,15 @@ export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...pr
               {props.notes}
             </div>
           )}
+
+          {isSales && props.invoiceId ? (
+            <EInvoiceQrBlock
+              invoiceId={props.invoiceId}
+              sellerTaxId={props.sellerTaxId}
+              buyerTaxId={props.buyerTaxId}
+              variant="a4"
+            />
+          ) : null}
 
           {/* Spacer pushes footer to bottom */}
           <div style={{ flex: 1 }} />

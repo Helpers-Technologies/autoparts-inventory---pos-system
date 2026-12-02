@@ -4,6 +4,33 @@ const { isRendererStorageKey, CHUNKED_TOMBSTONE } = require("./storage-security.
 const { PREFIX, ARRAYS, CHUNKED, describeKey, validateValue, readCollection, changes } = require("./storage-mutation-policy.cjs");
 const { assertBranchStockIntegrity } = require("./branch-stock-integrity.cjs");
 const { RECEIPT_PREFIX, receiptKey, validateOperations } = require("./mobile-stock-transaction.cjs");
+const { moneySum } = require("./decimal-money.cjs");
+
+function validateOpeningLedger(read) {
+  const balances = readCollection("openingBalances", read);
+  const settlements = readCollection("openingSettlements", read);
+  if (!balances.length && !settlements.length) return;
+  const branchIds = new Set(readCollection("branches", read).map(row => row.id));
+  const partyIds = Object.fromEntries(["customers", "suppliers"].map(name =>
+    [name, new Set(readCollection(name, read).map(row => row.id))]));
+  const byId = new Map(balances.map(row => [row.id, row]));
+  const amounts = new Map();
+  for (const row of settlements) {
+    const balance = byId.get(row.balanceId);
+    if (!balance || row.branchId !== balance.branchId || row.date < balance.date ||
+        Math.sign(row.signedAmount) !== Math.sign(balance.amount) * (balance.partyType === "customers" ? 1 : -1)) {
+      throw new Error("invalid_opening_settlement");
+    }
+    if (!amounts.has(balance.id)) amounts.set(balance.id, []);
+    amounts.get(balance.id).push(row.amount);
+  }
+  for (const row of balances) {
+    if (!branchIds.has(row.branchId) || !partyIds[row.partyType]?.has(row.partyId) ||
+        moneySum([Math.abs(row.amount), -Math.abs(row.remaining)]) !== moneySum(amounts.get(row.id) ?? [])) {
+      throw new Error("invalid_opening_balance");
+    }
+  }
+}
 
 /** Validate an owner-approved snapshot, independently of the current shop.
  * Daily mutation rules (including purchase commands and immutable history)
@@ -55,6 +82,7 @@ function prepareCloudArchiveRestore(state, { user, normalize = (_key, value) => 
     if (name !== "branchStocks") changes([], rows);
   }
   assertBranchStockIntegrity(readCollection("branchStocks", read), readCollection("products", read), readCollection("branches", read));
+  validateOpeningLedger(read);
   return allowed;
 }
 

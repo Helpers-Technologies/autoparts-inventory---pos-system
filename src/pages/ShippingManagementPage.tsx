@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { moneySum } from "@partflow/decimal-money";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
@@ -28,12 +29,16 @@ import { Field, Input, Select, Textarea } from "../components/ui/Input";
 import { EmptyState } from "../components/ui/EmptyState";
 import { useShipping, BOSTA_PROVIDER_ID } from "../store/ShippingContext";
 import { useSettings } from "../store/SettingsContext";
+import { useInvoicing } from "../store/InvoicingContext";
+import { useAuth } from "../store/AuthContext";
+import { hasPermission } from "../lib/permissions";
 import { useToast } from "../components/ui/Toast";
 import {
   BOSTA_STATUS,
   bostaPublicTrackingUrl,
   DELIVERY_STATUS_LABELS,
   translateBostaError,
+  outstandingDeliveryCod,
 } from "../lib/shipping";
 import { EGYPT_GOVERNORATES } from "../lib/egyptLocations";
 import {
@@ -41,8 +46,8 @@ import {
   extractBostaPricingRows,
 } from "../lib/bostaPricing";
 import { ShippingProviderLogo } from "../features/shipping/ShippingProviderLogo";
+import { formatSalesSummaryCurrency as formatCurrency } from "../lib/salesInvoiceSummary";
 import {
-  formatCurrency,
   formatDate,
   formatDateTime,
   PAYMENT_METHOD_OPTIONS,
@@ -112,6 +117,8 @@ function isBostaOrder(order: DeliveryOrder): boolean {
  * manually: Bosta orders don't get a status dropdown at all. */
 function bostaStatusNote(order: DeliveryOrder): string | null {
   if (!isBostaOrder(order)) return null;
+  if (order.bostaSubmission?.state === "pending") return `بانتظار تأكيد بوسطه · ${order.bostaSubmission.reference}`;
+  if (order.externalShipmentId && !order.trackingNumber) return "تم تأكيد الشحنة لدى بوسطه. رقم التتبع قيد الانتظار.";
   if (!order.trackingNumber) return "لسه لم يتم إرسال الشحنة إلى بوسطه";
   if (order.externalStateCode === undefined) return "لسه مفيش تحديث حالة وارد من بوسطه";
   if (!(order.externalStateCode in BOSTA_STATUS)) {
@@ -130,10 +137,19 @@ export function ShippingManagementPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const shipping = useShipping();
+  const { salesInvoices, salesReturns } = useInvoicing();
+  const { currentUser } = useAuth();
+  const canReturn = hasPermission(currentUser, "returns", "add");
+  const canCancel = hasPermission(currentUser, "salesInvoices", "cancel");
+  const cancelledInvoiceIds = new Set(salesInvoices.filter((invoice) => invoice.cancelled).map((invoice) => invoice.id));
+  const returnedInvoiceIds = new Set(salesReturns.map((item) => item.originalInvoiceId));
   const { isEnabled } = useFeatures();
   const bostaIntegrationEnabled = isEnabled("bostaIntegration");
   const bostaOperational =
     bostaIntegrationEnabled && shipping.bostaConfig.enabled;
+  function invoiceAction(order: DeliveryOrder, action: "return" | "cancel" | "view") {
+    navigate(`/sales/${order.invoiceId}`, { state: action === "view" ? null : { deliveryAction: action, deliveryOrderId: order.id } });
+  }
   const { settings } = useSettings();
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("orders");
@@ -143,9 +159,20 @@ export function ShippingManagementPage() {
   const [providerId, setProviderId] = useState("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const activeOrderFilters = [query.trim(), status !== "all", method !== "all", providerId !== "all", dateFrom, dateTo].filter(Boolean).length;
+  const invalidDateRange = Boolean(dateFrom && dateTo && dateFrom > dateTo);
+  function resetOrderFilters() {
+    setQuery("");
+    setStatus("all");
+    setMethod("all");
+    setProviderId("all");
+    setDateFrom("");
+    setDateTo("");
+  }
   const [providerOpen, setProviderOpen] = useState(false);
   const [rateOpen, setRateOpen] = useState(false);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [settlementBusy, setSettlementBusy] = useState(false);
   const [settlementOrder, setSettlementOrder] = useState<DeliveryOrder | null>(
     null,
   );
@@ -153,6 +180,8 @@ export function ShippingManagementPage() {
   const [bostaSendError, setBostaSendError] = useState<string | null>(null);
   const [settlementMethod, setSettlementMethod] =
     useState<PaymentMethod>("cash");
+  const settlementInvoice = salesInvoices.find((invoice) => invoice.id === settlementOrder?.invoiceId);
+  const settlementAmount = settlementOrder?.codSettledAt ? 0 : Math.min(settlementOrder?.codAmount ?? 0, settlementInvoice?.remaining ?? settlementOrder?.codAmount ?? 0);
   const selectedOrder = selectedOrderId
     ? shipping.orders.find((order) => order.id === selectedOrderId)
     : undefined;
@@ -216,15 +245,10 @@ export function ShippingManagementPage() {
     const exceptions = filteredOrders.filter(
       (item) => item.status === "exception",
     ).length;
-    const fees = filteredOrders.reduce(
-      (sum, item) => sum + item.shippingFee,
-      0,
-    );
-    const cod = filteredOrders.reduce((sum, item) => sum + item.codAmount, 0);
-    const settledCod = filteredOrders.reduce(
-      (sum, item) => sum + (item.codSettledAmount ?? 0),
-      0,
-    );
+    const fees = moneySum(filteredOrders.map((item) => item.shippingFee));
+    const cod = moneySum(filteredOrders.map((item) => item.codAmount));
+    const settledCod = moneySum(filteredOrders.map((item) => item.codSettledAmount ?? 0));
+    const invoiceById = new Map(salesInvoices.map((invoice) => [invoice.id, invoice]));
     return {
       total,
       delivered,
@@ -233,10 +257,10 @@ export function ShippingManagementPage() {
       fees,
       cod,
       settledCod,
-      outstandingCod: Math.max(0, cod - settledCod),
+      outstandingCod: moneySum(filteredOrders.map((order) => outstandingDeliveryCod(order, invoiceById.get(order.invoiceId)?.remaining))),
       successRate: total ? Math.round((delivered / total) * 100) : 0,
     };
-  }, [filteredOrders]);
+  }, [filteredOrders, salesInvoices]);
 
   async function submitBosta(order: DeliveryOrder) {
     setBusyOrderId(order.id);
@@ -247,7 +271,7 @@ export function ShippingManagementPage() {
         return;
       }
       toast.success(
-        "تم إنشاء شحنة بوسطه",
+        "تم تأكيد شحنة بوسطه",
         "سيظهر رقم التتبع فور رجوعه من الشركة",
       );
     } catch {
@@ -274,17 +298,19 @@ export function ShippingManagementPage() {
     }
   }
 
-  function settleCod() {
-    if (!settlementOrder) return;
-    const result = shipping.settleOrderCod(
+  async function settleCod() {
+    if (!settlementOrder || settlementBusy) return;
+    setSettlementBusy(true);
+    const result = await shipping.settleOrderCod(
       settlementOrder.id,
       settlementMethod,
     );
+    setSettlementBusy(false);
     if (!result.ok)
       return toast.error("تعذر توريد التحصيل", shippingError(result.error));
     toast.success(
       "تم توريد مبلغ التحصيل",
-      formatCurrency(result.amount ?? 0, settings.currency),
+      `${formatCurrency(result.amount ?? 0, settings.currency)}${result.driverFeePaid ? ` — صُرف للسائق ${formatCurrency(result.driverFeePaid, settings.currency)}` : ""}`,
     );
     setSettlementOrder(null);
   }
@@ -419,21 +445,35 @@ export function ShippingManagementPage() {
 
       {tab !== "pricing" ? (
         <Card>
-          <CardBody className="p-4">
-            <div className="grid grid-cols-2 items-end gap-3 lg:grid-cols-[minmax(240px,1.4fr)_repeat(5,minmax(130px,.7fr))]">
-              <Field label="بحث في أوامر التوصيل" className="col-span-2 lg:col-span-1 [&>label]:justify-center">
+          <CardBody className="space-y-4 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+                <SlidersHorizontal className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                بحث وتصفية
+                {activeOrderFilters > 0 ? <Badge tone="blue">{activeOrderFilters} فلاتر نشطة</Badge> : null}
+              </div>
+              {activeOrderFilters > 0 ? (
+                <Button size="sm" variant="ghost" onClick={resetOrderFilters}>
+                  <RotateCcw className="h-3.5 w-3.5" /> مسح الفلاتر
+                </Button>
+              ) : null}
+            </div>
+            <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <Field label="بحث في أوامر التوصيل" className="min-w-0 sm:col-span-2 xl:col-span-1">
                 <div className="relative">
                   <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-faint" />
                   <Input
                     value={query}
+                    aria-label="بحث في أوامر التوصيل"
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder="فاتورة، عميل، هاتف أو رقم تتبع..."
-                    className="h-11 rounded-xl pr-9"
+                    className="h-11 rounded-xl pr-9 text-right"
                   />
                 </div>
               </Field>
-              <Field label="حالة الطلب" className="[&>label]:justify-center">
+              <Field label="حالة الطلب" className="min-w-0">
                 <Select
+                  aria-label="تصفية حسب حالة الطلب"
                   className="h-11 rounded-xl"
                   value={status}
                   onChange={(event) =>
@@ -450,8 +490,9 @@ export function ShippingManagementPage() {
                   )}
                 </Select>
               </Field>
-              <Field label="طريقة التوصيل" className="[&>label]:justify-center">
+              <Field label="طريقة التوصيل" className="min-w-0">
                 <Select
+                  aria-label="تصفية حسب طريقة التوصيل"
                   className="h-11 rounded-xl"
                   value={method}
                   onChange={(event) =>
@@ -463,8 +504,9 @@ export function ShippingManagementPage() {
                   <option value="shipping_company">شركة شحن</option>
                 </Select>
               </Field>
-              <Field label="شركة الشحن" className="[&>label]:justify-center">
+              <Field label="شركة الشحن" className="min-w-0">
                 <Select
+                  aria-label="تصفية حسب شركة الشحن"
                   className="h-11 rounded-xl"
                   value={providerId}
                   onChange={(event) => setProviderId(event.target.value)}
@@ -477,22 +519,31 @@ export function ShippingManagementPage() {
                   ))}
                 </Select>
               </Field>
-              <Field label="من تاريخ إنشاء الطلب" className="[&>label]:justify-center">
+            </div>
+            <div className="grid grid-cols-1 gap-3 border-t border-line pt-4 sm:grid-cols-2 xl:grid-cols-[220px_220px_minmax(0,1fr)]">
+              <Field label="من تاريخ إنشاء الطلب" className="min-w-0">
                 <Input
+                  aria-label="من تاريخ إنشاء الطلب"
                   type="date"
+                  max={dateTo || undefined}
                   value={dateFrom}
                   onChange={(event) => setDateFrom(event.target.value)}
                   className="h-11 rounded-xl"
                 />
               </Field>
-              <Field label="إلى تاريخ إنشاء الطلب" className="[&>label]:justify-center">
+              <Field label="إلى تاريخ إنشاء الطلب" className="min-w-0">
                 <Input
+                  aria-label="إلى تاريخ إنشاء الطلب"
                   type="date"
+                  min={dateFrom || undefined}
                   value={dateTo}
                   onChange={(event) => setDateTo(event.target.value)}
                   className="h-11 rounded-xl"
                 />
               </Field>
+              <p className="self-end pb-2 text-sm text-ink-muted" role={invalidDateRange ? "alert" : "status"}>
+                {invalidDateRange ? "تاريخ النهاية يجب أن يكون بعد تاريخ البداية أو مساويًا له." : `عرض ${filteredOrders.length} من ${shipping.orders.length} أمر · الأحدث أولًا`}
+              </p>
             </div>
           </CardBody>
         </Card>
@@ -501,6 +552,9 @@ export function ShippingManagementPage() {
       {tab === "orders" ? (
         <OrdersTable
           orders={filteredOrders}
+          hasFilters={activeOrderFilters > 0}
+          onResetFilters={resetOrderFilters}
+          currency={settings.currency}
           busyOrderId={busyOrderId}
           bostaEnabled={
             bostaOperational && shipping.bostaConfig.configured
@@ -509,9 +563,18 @@ export function ShippingManagementPage() {
           onRefresh={refreshTracking}
           onSettle={setSettlementOrder}
           onView={(order) => setSelectedOrderId(order.id)}
-          onStatus={(id, next) =>
-            shipping.setOrderStatus(id, next, DELIVERY_STATUS_LABELS[next])
-          }
+          onInvoiceAction={invoiceAction}
+          cancelledInvoiceIds={cancelledInvoiceIds}
+          returnedInvoiceIds={returnedInvoiceIds}
+          canReturn={canReturn && isEnabled("returns")}
+          canCancel={canCancel}
+          onStatus={(id, next) => {
+            const order = shipping.orders.find((item) => item.id === id);
+            if (next === "cancelled" && order && !cancelledInvoiceIds.has(order.invoiceId)) {
+              if (canCancel) invoiceAction(order, "cancel");
+              else toast.error("ليس لديك صلاحية إلغاء الفاتورة");
+            } else shipping.setOrderStatus(id, next, DELIVERY_STATUS_LABELS[next]);
+          }}
         />
       ) : tab === "pricing" ? (
         <PricingPanel
@@ -578,19 +641,19 @@ export function ShippingManagementPage() {
         }
       >
         {selectedOrder ? (
-          <OrderDetails order={selectedOrder} currency={settings.currency} />
+          <OrderDetails order={selectedOrder} currency={settings.currency} invoiceRemaining={salesInvoices.find((invoice) => invoice.id === selectedOrder.invoiceId)?.remaining} />
         ) : null}
       </Dialog>
       <Dialog
         open={Boolean(settlementOrder)}
-        onClose={() => setSettlementOrder(null)}
-        title="تأكيد توريد التحصيل"
+        onClose={() => { if (!settlementBusy) setSettlementOrder(null); }}
+        title={settlementAmount > 0 ? "تأكيد توريد التحصيل" : "صرف أجر التوصيل"}
         footer={
           <>
-            <Button variant="outline" onClick={() => setSettlementOrder(null)}>
+            <Button variant="outline" disabled={settlementBusy} onClick={() => setSettlementOrder(null)}>
               إلغاء
             </Button>
-            <Button onClick={settleCod}>تأكيد التوريد</Button>
+            <Button onClick={() => void settleCod()} disabled={settlementBusy}>{settlementBusy ? "جارٍ الحفظ…" : settlementAmount > 0 ? "تأكيد التوريد" : "تأكيد الصرف"}</Button>
           </>
         }
       >
@@ -601,11 +664,12 @@ export function ShippingManagementPage() {
             </div>
             <div className="mt-2 text-2xl font-bold text-ink">
               {formatCurrency(
-                settlementOrder?.codAmount ?? 0,
+                settlementAmount,
                 settings.currency,
               )}
             </div>
           </div>
+          {settlementOrder?.method === "branch_driver" && !settlementOrder.driverFeePaidAt && settlementOrder.shippingFee > 0 && <p className="text-sm text-ink">سيُصرف للسائق تلقائيًا من الخزنة كاش: <strong>{formatCurrency(settlementOrder.shippingFee, settings.currency)}</strong>. يتم حفظ التحصيل والصرف معًا.</p>}
           <Field label="طريقة استلام التوريد">
             <Select
               value={settlementMethod}
@@ -645,12 +709,12 @@ function BostaSendErrorDialog({
     error ?? "",
   );
   const message = translateBostaError(error ?? undefined);
+  const pending = error === "bosta_pending_confirmation";
   return (
     <Dialog
       open={Boolean(error)}
       onClose={onClose}
-      title={bundleRequired ? "لا توجد باقة شحن نشطة" : "تعذر إرسال الشحنة إلى بوسطه"}
-      subtitle="لم يتم إنشاء الشحنة ولم يتغير الأوردر داخل النظام"
+      title={pending ? "بانتظار تأكيد بوسطه" : bundleRequired ? "لا توجد باقة شحن نشطة" : "تعذر إرسال الشحنة إلى بوسطه"}
       width="sm"
       footer={
         <>
@@ -679,7 +743,6 @@ function BostaSendErrorDialog({
             <AlertTriangle className="h-5 w-5" />
           </span>
           <div>
-            <div className="text-sm font-bold text-ink">لم يتم إرسال الشحنة</div>
             <div className="mt-1 text-xs font-medium leading-6 text-ink-muted">
               {message}
             </div>
@@ -712,6 +775,9 @@ function BostaSendErrorDialog({
 
 function OrdersTable({
   orders,
+  hasFilters,
+  onResetFilters,
+  currency,
   busyOrderId,
   bostaEnabled,
   onSubmitBosta,
@@ -719,8 +785,16 @@ function OrdersTable({
   onSettle,
   onView,
   onStatus,
+  onInvoiceAction,
+  cancelledInvoiceIds,
+  returnedInvoiceIds,
+  canReturn,
+  canCancel,
 }: {
   orders: DeliveryOrder[];
+  hasFilters: boolean;
+  onResetFilters: () => void;
+  currency: string;
   busyOrderId: string | null;
   bostaEnabled: boolean;
   onSubmitBosta: (order: DeliveryOrder) => void;
@@ -728,6 +802,11 @@ function OrdersTable({
   onSettle: (order: DeliveryOrder) => void;
   onView: (order: DeliveryOrder) => void;
   onStatus: (id: string, status: DeliveryOrderStatus) => void;
+  onInvoiceAction: (order: DeliveryOrder, action: "return" | "cancel" | "view") => void;
+  cancelledInvoiceIds: Set<string>;
+  returnedInvoiceIds: Set<string>;
+  canReturn: boolean;
+  canCancel: boolean;
 }) {
   return (
     <Card>
@@ -739,84 +818,86 @@ function OrdersTable({
         {orders.length === 0 ? (
           <EmptyState
             icon={<Truck className="h-6 w-6" />}
-            title="لا توجد أوامر توصيل"
-            description="أوامر التوصيل التي ينشئها الكاشير ستظهر هنا تلقائيًا."
+            title={hasFilters ? "لا توجد أوامر تطابق البحث" : "لا توجد أوامر توصيل"}
+            description={hasFilters ? "جرّب تغيير كلمات البحث أو مسح الفلاتر لعرض كل الأوامر." : "أوامر التوصيل التي ينشئها الكاشير ستظهر هنا تلقائيًا."}
+            action={hasFilters ? <Button variant="outline" onClick={onResetFilters}>مسح الفلاتر</Button> : undefined}
           />
         ) : (
-          <div className="overflow-auto">
-            <table className="w-full min-w-[1100px] text-sm">
+          <div className="overflow-x-auto focus-ring" role="region" aria-label="جدول أوامر التوصيل، مرّر أفقيًا لعرض جميع الأعمدة" tabIndex={0}>
+            <table className="w-full min-w-[1100px] table-fixed text-sm">
+              <caption className="sr-only">أوامر التوصيل مرتبة من الأحدث إلى الأقدم</caption>
+              <colgroup>
+                <col className="w-[13%]" />
+                <col className="w-[23%]" />
+                <col className="w-[16%]" />
+                <col className="w-[17%]" />
+                <col className="w-[14%]" />
+                <col className="w-[17%]" />
+              </colgroup>
               <thead className="bg-surface-muted text-xs text-ink-muted">
                 <tr>
                   <th className="p-3 text-right">الأمر / الفاتورة</th>
-                  <th className="p-3 text-right">العميل والعنوان</th>
-                  <th className="p-3 text-right">جهة التوصيل</th>
-                  <th className="p-3 text-right">القيمة والتحصيل</th>
+                  <th className="p-3 text-right">العميل وعنوان التسليم</th>
+                  <th className="p-3 text-right">جهة التوصيل والتتبع</th>
+                  <th className="p-3 text-right">التحصيل / الأجر</th>
                   <th className="p-3 text-right">الحالة</th>
-                  <th className="p-3 text-right">التتبع</th>
                   <th className="p-3 text-right">إجراءات</th>
                 </tr>
               </thead>
               <tbody>
                 {orders.map((order) => (
-                  <tr key={order.id} className="border-t border-line align-top">
+                  <tr key={order.id} className="border-t border-line align-top transition-colors hover:bg-surface-muted/40 [&>td]:px-4 [&>td]:py-4">
                     <td className="p-3">
                       <button
                         type="button"
                         onClick={() => onView(order)}
-                        className="font-mono font-bold text-brand-600 transition hover:text-brand-700 hover:underline"
+                        className="inline-block max-w-full break-all rounded font-mono font-bold text-brand-600 transition hover:text-brand-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-brand-600"
                         title="عرض تفاصيل أمر التوصيل"
                       >
-                        {order.orderNumber}
+                        <bdi>{order.orderNumber}</bdi>
                       </button>
-                      <div className="text-xs text-brand-600">
-                        {order.invoiceNumber}
-                      </div>
+                      <button type="button" onClick={() => onInvoiceAction(order, "view")} className="mt-1 block max-w-full break-all rounded text-xs text-brand-600 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600" title="عرض الفاتورة">
+                        <bdi>{order.invoiceNumber}</bdi>
+                      </button>
                       <div className="mt-1 text-[11px] text-ink-faint">
                         {formatDate(order.createdAt)}
                       </div>
                     </td>
                     <td className="p-3">
-                      <div className="font-semibold text-ink">
+                      <div className="truncate font-semibold text-ink" title={order.customerName}>
                         {order.customerName}
                       </div>
-                      <div className="mt-1 max-w-xs text-xs text-ink-muted">
-                        {order.address.governorate}، {order.address.city}
-                        {order.address.district
-                          ? `، ${order.address.district}`
-                          : ""}{" "}
-                        — {order.address.addressLine}
-                      </div>
                       <div
-                        className="mt-1 font-mono text-xs text-ink-faint"
+                        className="mt-1 text-right text-xs tabular-nums text-ink-muted"
                         dir="ltr"
                       >
                         {order.address.phone}
                       </div>
+                      <div className="mt-2 line-clamp-2 break-words text-xs leading-5 text-ink-muted [overflow-wrap:anywhere]" title={[order.address.governorate, order.address.city, order.address.district, order.address.addressLine].filter(Boolean).join("، ")}>
+                        {[order.address.governorate, order.address.city, order.address.district, order.address.addressLine].filter(Boolean).join("، ")}
+                      </div>
                     </td>
                     <td className="p-3">
-                      {order.method === "branch_driver" ? (
-                        <Badge tone="blue">سائق الفرع</Badge>
-                      ) : null}
-                      <div
-                        className={
-                          order.method === "branch_driver"
-                            ? "mt-2 font-semibold text-ink"
-                            : "font-semibold text-ink"
-                        }
-                      >
+                      <div className="mb-2 text-xs text-ink-muted">{order.method === "branch_driver" ? "سائق الفرع" : "شركة شحن"}</div>
+                      <div className="truncate font-semibold text-ink" title={order.driverName || order.providerName}>
                         {order.driverName || order.providerName || "غير محدد"}
                       </div>
+                      {order.method === "shipping_company" ? (
+                        orderTrackingUrl(order) ? <a href={orderTrackingUrl(order)} target="_blank" rel="noreferrer" className="mt-2 inline-flex max-w-full items-center gap-1 rounded text-xs text-brand-600 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600"><ExternalLink className="h-3 w-3 shrink-0" /><bdi className="truncate">{order.trackingNumber || "فتح التتبع"}</bdi></a>
+                          : <div className="mt-2 break-all text-xs text-ink-muted">{order.trackingNumber ? <bdi>{order.trackingNumber}</bdi> : "لم يصدر رقم تتبع بعد"}</div>
+                      ) : null}
                     </td>
                     <td className="p-3">
-                      <div className="font-bold text-ink">
-                        رسوم: {formatCurrency(order.shippingFee)}
+                      <div className="mb-1 text-xs text-ink-muted">تحصيل عند التسليم</div>
+                      <div className="break-words font-bold tabular-nums text-ink">
+                        {formatCurrency(order.codAmount, currency)}
                       </div>
                       <div className="mt-1 text-xs text-ink-muted">
-                        التحصيل عند التسليم: {formatCurrency(order.codAmount)}
+                        {order.method === "branch_driver" ? "أجر السائق" : "رسوم الشحن"}: {formatCurrency(order.shippingFee, currency)}
                       </div>
                       {order.codSettledAt ? (
                         <Badge className="mt-2" tone="green">
-                          تم توريد التحصيل
+                          مورد{order.driverFeePaidAt ? " / الأجر مصروف" : ""}
                         </Badge>
                       ) : null}
                     </td>
@@ -827,14 +908,16 @@ function OrdersTable({
                         </div>
                       ) : (
                         <Select
-                          value={order.status}
+                          value={cancelledInvoiceIds.has(order.invoiceId) ? "cancelled" : order.status}
+                          disabled={cancelledInvoiceIds.has(order.invoiceId)}
                           onChange={(event) =>
                             onStatus(
                               order.id,
                               event.target.value as DeliveryOrderStatus,
                             )
                           }
-                          className="min-w-[150px]"
+                          aria-label={`حالة ${order.orderNumber}`}
+                          className="h-10 w-full min-w-0 text-xs"
                         >
                           {OPERATIONAL_STATUSES.map((item) => (
                             <option key={item} value={item}>
@@ -843,58 +926,29 @@ function OrdersTable({
                           ))}
                         </Select>
                       )}
-                      {isBostaOrder(order) &&
-                      order.trackingNumber &&
+                      {isBostaOrder(order) && order.trackingNumber &&
                       order.externalStateCode !== undefined &&
                       !(order.externalStateCode in BOSTA_STATUS) ? (
                         <Badge className="mt-2" tone="slate">
                           حالة غير معروفة
                         </Badge>
-                      ) : (
+                      ) : isBostaOrder(order) ? (
                         <Badge className="mt-2" tone={STATUS_TONE[order.status]}>
                           {DELIVERY_STATUS_LABELS[order.status]}
                         </Badge>
-                      )}
-                      {order.exceptionReason ? (
-                        <div className="mt-2 max-w-[220px] text-xs text-red-600">
-                          {order.exceptionReason}
-                        </div>
                       ) : null}
                     </td>
                     <td className="p-3">
-                      {order.trackingNumber ? (
-                        <>
-                          <div className="font-mono font-bold text-ink">
-                            {order.trackingNumber}
-                          </div>
-                          {orderTrackingUrl(order) ? (
-                            <a
-                              href={orderTrackingUrl(order)}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="mt-1 inline-flex items-center gap-1 text-xs text-brand-600"
-                            >
-                              فتح التتبع <ExternalLink className="h-3 w-3" />
-                            </a>
-                          ) : null}
-                        </>
-                      ) : (
-                        <span className="text-xs text-ink-faint">
-                          لم يُرسل للشركة بعد
-                        </span>
-                      )}
-                    </td>
-                    <td className="p-3">
-                      <div className="flex flex-col gap-2">
+                      <div className="flex flex-col items-stretch gap-2 [&>button]:min-h-9 [&>button]:whitespace-nowrap">
                         <Button
                           size="sm"
                           variant="outline"
                           onClick={() => onView(order)}
                         >
-                          <Eye className="h-3.5 w-3.5" /> عرض التفاصيل
+                          <Eye className="h-3.5 w-3.5" /> تفاصيل
                         </Button>
                         {isBostaOrder(order) ? (
-                          order.trackingNumber ? (
+                          (order.trackingNumber || order.externalShipmentId) ? (
                             <Button
                               size="sm"
                               variant="outline"
@@ -914,18 +968,20 @@ function OrdersTable({
                               }
                               onClick={() => onSubmitBosta(order)}
                             >
-                              <Truck className="h-3.5 w-3.5" /> إرسال إلى بوسطه
+                              <Truck className="h-3.5 w-3.5" /> {order.bostaSubmission?.state === "pending" ? "التحقق من الشحنة" : "إرسال إلى بوسطه"}
                             </Button>
                           )
                         ) : null}
-                        {order.status === "delivered" &&
-                        order.codAmount > 0 &&
-                        !order.codSettledAt ? (
+                        {order.status === "delivered" && !cancelledInvoiceIds.has(order.invoiceId) &&
+                        (order.codAmount > 0 || (order.method === "branch_driver" && order.shippingFee > 0)) &&
+                        (!order.codSettledAt || (order.method === "branch_driver" && order.shippingFee > 0 && !order.driverFeePaidAt)) ? (
                           <Button size="sm" onClick={() => onSettle(order)}>
-                            <CheckCircle2 className="h-3.5 w-3.5" /> تأكيد توريد
-                            التحصيل
+                            <CheckCircle2 className="h-3.5 w-3.5" /> {order.codSettledAt ? "صرف الأجر" : "توريد"}
                           </Button>
                         ) : null}
+                        {order.status === "returned" && !cancelledInvoiceIds.has(order.invoiceId) && (canReturn || returnedInvoiceIds.has(order.invoiceId)) && <Button size="sm" variant="outline" onClick={() => onInvoiceAction(order, returnedInvoiceIds.has(order.invoiceId) ? "view" : "return")}>{returnedInvoiceIds.has(order.invoiceId) ? "عرض المرتجع" : "تأكيد المرتجع"}</Button>}
+                        {order.status === "cancelled" && !cancelledInvoiceIds.has(order.invoiceId) && canCancel && <Button size="sm" variant="outline" onClick={() => onInvoiceAction(order, "cancel")}>تأكيد الإلغاء</Button>}
+                        {cancelledInvoiceIds.has(order.invoiceId) && <Badge tone="slate">الفاتورة ملغاة</Badge>}
                       </div>
                     </td>
                   </tr>
@@ -942,14 +998,13 @@ function OrdersTable({
 function OrderDetails({
   order,
   currency,
+  invoiceRemaining,
 }: {
   order: DeliveryOrder;
   currency: string;
+  invoiceRemaining?: number;
 }) {
-  const outstandingCod = Math.max(
-    0,
-    order.codAmount - (order.codSettledAmount ?? 0),
-  );
+  const outstandingCod = outstandingDeliveryCod(order, invoiceRemaining);
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface-muted/35 px-3 py-2.5">
@@ -996,6 +1051,11 @@ function OrderDetails({
           ) : null}
         </DetailBlock>
       </div>
+
+      {order.method === "branch_driver" && <div className="grid grid-cols-2 gap-2">
+        <DetailValue label="أجر السائق" value={formatCurrency(order.shippingFee, currency)} />
+        <DetailValue label="المصروف للسائق" value={formatCurrency(order.driverFeePaidAmount ?? 0, currency)} />
+      </div>}
 
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <DetailValue label="رسوم التوصيل" value={formatCurrency(order.shippingFee, currency)} />
@@ -1054,7 +1114,7 @@ function DetailBlock({
   return (
     <div className={`rounded-xl border p-3 ${danger ? "border-red-500/30 bg-red-500/5" : "border-line bg-surface"}`}>
       <div className={`mb-1.5 text-xs font-semibold ${danger ? "text-red-600" : "text-ink-muted"}`}>{title}</div>
-      <div className="text-sm text-ink">{children}</div>
+      <div className="min-w-0 break-words text-sm text-ink [overflow-wrap:anywhere]">{children}</div>
     </div>
   );
 }

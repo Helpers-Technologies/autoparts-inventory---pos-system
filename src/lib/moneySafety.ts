@@ -18,3 +18,17 @@ export function assertMoney(value: unknown, path = "input"): void {
   }
 }
 
+
+/** Explain storage precision rejection without suggesting a retry can change the outcome. */
+export function financialErrorMessage(error: unknown): string | undefined {
+  const message = error instanceof Error ? error.message : typeof error === "string" ? error : undefined;
+  if (message === "invalid_sale_due_date") return "اختر موعد سداد من تاريخ البيع أو بعده";
+  if (message?.includes("invalid_money:precision_loss")) return "لا يمكن حفظ هذه العملية بدقة مع القيم الحالية. لم يتم تسجيل أي مبلغ أو تغيير الفاتورة.";
+  if(message?.includes('invalid_piece_quantity'))return 'الكمية يجب أن تمثل عددًا صحيحًا من القطع.';
+  if(message?.includes('invalid_sale_cost'))return 'تكلفة الصنف يجب أن تكون رقمًا غير سالب.';
+  if(message?.includes('cannot_change_returned_line_unit_or_quantity'))return 'لا يمكن تغيير وحدة بند سبق إرجاعه أو خفض كميته عن الكمية المرتجعة.';
+  if(message?.includes('returned_line_provenance_required'))return 'تعذر مطابقة المرتجع ببند الفاتورة الأصلية. راجع البيانات قبل التعديل.';
+  if(message?.includes('branch_stock_reconciliation_required'))return 'رصيد فروع هذا الصنف يحتاج إلى مراجعة قبل تنفيذ العملية.';
+  if(message?.includes('invalid_money:derived_'))return 'القيمة الناتجة غير مدعومة للتخزين بدقة. لم يتم تسجيل العملية.';
+  return message;
+}

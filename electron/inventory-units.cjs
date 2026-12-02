@@ -1,0 +1,110 @@
+"use strict";
+function pieceCount(product, required = false) {
+  const value = product.piecesPerUnit;
+  if (value === undefined || value === null || value === 0) {
+    if (required) throw new Error("invalid_piece_unit_metadata");
+    return 1;
+  }
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) throw new Error("invalid_piece_unit_metadata");
+  return value;
+}
+/** Explicit costPrice is already a snapshot in the sold unit. Only derive absent snapshots. */
+function saleLineCost(product, line) {
+  const pieces = pieceCount(product, Boolean(line.isRetailUnit));
+  if (line.isRetailUnit && (!Number.isSafeInteger(line.quantity) || line.quantity <= 0)) throw new Error("invalid_piece_quantity");
+  const cost = line.costPrice === undefined ? (product.avgCost ?? product.purchasePrice) / (line.isRetailUnit ? pieces : 1) : line.costPrice;
+  return validateSaleCost(cost);
+}
+function validateSaleCost(cost) { if (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0) throw new Error('invalid_sale_cost');return cost; }
+/** An omitted edited cost retains the transaction snapshot, including zero. */
+function editedSaleLineCost(product, line, previous) {
+  if (line.costPrice !== undefined || !previous || previous.costPrice === undefined) return saleLineCost(product,line);
+  const old = saleLineCost(product,previous);
+  const changed = Boolean(previous.isRetailUnit) !== Boolean(line.isRetailUnit);
+  const costPrice = !changed ? old : line.isRetailUnit ? old / pieceCount(product,true) : old * pieceCount(product,true);
+  return saleLineCost(product,{...line,costPrice});
+}
+/** Branch and product quantities remain whole units plus integer loose pieces. */
+function stockBaseUnits(product, stock = product) {
+  const pieces = pieceCount(product);
+  const quantity = stock.quantity ?? 0, loose = stock.looseQuantity ?? 0;
+  if (typeof quantity !== 'number' || !Number.isFinite(quantity) || quantity < 0 || typeof loose !== 'number' || !Number.isFinite(loose) || loose < 0) throw new Error('invalid_branch_stock_quantity');
+  const result = quantity * pieces + loose;
+  if (product.piecesPerUnit && (!Number.isSafeInteger(result) || !Number.isSafeInteger(loose) || loose >= pieces)) throw new Error('invalid_piece_quantity');
+  if (!product.piecesPerUnit && loose) throw new Error('invalid_piece_unit_metadata');
+  return result;
+}
+function lineBaseUnits(product, line) {
+  const value = line.quantity * (line.isRetailUnit ? 1 : pieceCount(product));
+  if (!Number.isFinite(value) || (product.piecesPerUnit && !Number.isSafeInteger(value))) throw new Error('invalid_piece_quantity');
+  return value;
+}
+function changeStockBaseUnits(product, stock, delta) {
+  const next = require('./decimal-money.cjs').moneyAdd(stockBaseUnits(product,stock),delta);
+  if (next < 0) throw new Error('insufficient_branch_stock');
+  if (product.piecesPerUnit) {
+    if (!Number.isSafeInteger(next)) throw new Error('invalid_piece_quantity');
+    const pieces=pieceCount(product);
+    return {...stock,quantity:Math.floor(next/pieces),looseQuantity:next%pieces};
+  }
+  return {...stock,quantity:next};
+}
+function changeBranchLines(rows, branchId, lines, products, direction = -1) {
+  const next=rows.map(row=>({...row})), deltas=new Map();
+  for(const line of lines){const product=products.find(p=>p.id===line.productId);if(!product)throw new Error('product_not_found');deltas.set(line.productId,require('./decimal-money.cjs').moneyAdd(deltas.get(line.productId)||0,lineBaseUnits(product,line)*direction));}
+  for(const [id,delta] of deltas){const product=products.find(p=>p.id===id),index=next.findIndex(r=>r.branchId===branchId&&r.productId===id);if(index<0&&delta<0)throw new Error('branch_stock_missing');const row=index<0?{branchId,productId:id,quantity:0}:next[index];const updated=changeStockBaseUnits(product,row,delta);if(index<0)next.push(updated);else next[index]=updated;}
+  return next;
+}
+function inventoryValue(product) {
+  const pieces = pieceCount(product);
+  const loose = product.looseQuantity ?? 0;
+  if (typeof loose !== "number" || !Number.isFinite(loose) || loose < 0 || (loose && !product.piecesPerUnit)) throw new Error("invalid_loose_quantity");
+  const units = product.quantity + loose / pieces;
+  return {purchase: units * (product.avgCost ?? product.purchasePrice), wholesale: units * product.wholesalePrice,
+    retail: (product.piecesPerUnit ? product.quantity * pieces + loose : product.quantity) * product.retailPrice};
+}
+/** Compute and reject before mutating anything. Movement quantities retain the base-unit convention. */
+function stockAdjustment(product, delta, looseDelta = 0) {
+  if (typeof delta !== "number" || !Number.isFinite(delta) || typeof looseDelta !== "number" || !Number.isFinite(looseDelta)) throw new Error("invalid_stock_adjustment");
+  const pieces = pieceCount(product);
+  if (!Number.isFinite(product.quantity) || product.quantity < 0) throw new Error("invalid_stock_quantity");
+  if (product.piecesPerUnit) {
+    if (![delta,looseDelta,product.quantity,product.looseQuantity ?? 0].every(Number.isSafeInteger)) throw new Error("invalid_piece_quantity");
+    const before = product.quantity * pieces + (product.looseQuantity ?? 0);
+    const after = before + delta * pieces + looseDelta;
+    if (!Number.isSafeInteger(before) || !Number.isSafeInteger(after)) throw new Error("invalid_stock_quantity");
+    if (after < 0) throw new Error("insufficient_stock: الكمية المطلوبة أكبر من المخزون المتاح");
+    const quantity = Math.floor(after / pieces), looseQuantity = after % pieces;
+    return {product:{...product,quantity,looseQuantity}, quantity:quantity-product.quantity,
+      looseDelta:looseQuantity-(product.looseQuantity ?? 0), piecesPerUnit:pieces};
+  }
+  if (looseDelta) throw new Error("invalid_piece_unit_metadata");
+  const quantity = product.quantity + delta;
+  if (!Number.isFinite(quantity)) throw new Error("invalid_stock_quantity");
+  if (quantity < 0) throw new Error("insufficient_stock: الكمية المطلوبة أكبر من المخزون المتاح");
+  return {product:{...product,quantity},quantity:delta,looseDelta:0};
+}
+/** Existing global-adjustment policy allocates additions to main and consumes main first. */
+function adjustmentBranches(rows, branches, product, previousProduct) {
+  const ids = new Set(branches.map(b=>b.id));
+  const main = branches.find(b=>b.isMain)?.id ?? branches[0]?.id;
+  if (!main) throw new Error("adjustment_branch_unresolved");
+  const next = rows.map(r=>({...r}));
+  const selected = next.filter(r=>r.productId===product.id);
+  if (selected.some(r=>!ids.has(r.branchId)||!Number.isFinite(r.quantity)||r.quantity<0)) throw new Error("invalid_branch_stock");
+  const allocated=selected.reduce((n,r)=>n+stockBaseUnits(product,r),0);
+  if(product.piecesPerUnit&&previousProduct&&allocated!==stockBaseUnits(previousProduct))throw new Error('branch_stock_reconciliation_required');
+  let difference = stockBaseUnits(product)-allocated;
+  if (difference > 0) {
+    const row = selected.find(r=>r.branchId===main);
+    if (row) Object.assign(row,changeStockBaseUnits(product,row,difference)); else next.push(changeStockBaseUnits(product,{productId:product.id,branchId:main,quantity:0},difference));
+  } else {
+    let remove = -difference;
+    for (const row of selected.sort((a,b)=>Number(b.branchId===main)-Number(a.branchId===main))) {
+      const amount = Math.min(remove,stockBaseUnits(product,row));Object.assign(row,changeStockBaseUnits(product,row,-amount));remove-=amount;
+    }
+    if (remove > 1e-9) throw new Error("insufficient_branch_stock");
+  }
+  return next;
+}
+module.exports={pieceCount,saleLineCost,validateSaleCost,editedSaleLineCost,stockBaseUnits,lineBaseUnits,changeStockBaseUnits,changeBranchLines,inventoryValue,stockAdjustment,adjustmentBranches};

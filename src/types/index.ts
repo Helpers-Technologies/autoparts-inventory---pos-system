@@ -200,6 +200,7 @@ export interface UserPermissions {
     editOpeningBalance: boolean;
   };
   reports: { view: boolean; analytics: boolean; export: boolean };
+  einvoicing: { view: boolean; configure: boolean; submit: boolean; cancel: boolean };
 }
 
 export interface MonthlyEmployeeConfig {
@@ -267,6 +268,12 @@ export interface Customer {
   marketingConsent?: "unknown" | "opted_in" | "opted_out";
   /** Maximum allowed outstanding balance (on-account sales). Unset/0 ⇒ no limit enforced. */
   creditLimit?: number;
+  /** Tax Registration Number (VAT / RIN) for B2B e-Invoicing (optional). */
+  taxId?: string;
+  /** Commercial Registration Number for B2B e-Invoicing (optional). */
+  crNumber?: string;
+  /** Structured fiscal address for B2B e-Invoicing (optional). */
+  taxAddress?: CustomerTaxAddress;
   notes?: string;
   archived?: boolean;
   createdAt: string;
@@ -359,6 +366,10 @@ export interface Product {
   /** Whether a customer can return this product for a refund/credit. Defaults
    * to true when unset, so existing products stay returnable unless someone
    * explicitly marks them otherwise (e.g. electrical parts, special orders). */
+  /** E-Invoicing item code standard (GS1 or EGS for Egypt ETA). Optional & backward-compatible. */
+  einvoicingItemType?: "GS1" | "EGS";
+  /** E-Invoicing item code (GS1 GTIN or EGS code like EG-123456789-PART01). */
+  einvoicingItemCode?: string;
   returnable?: boolean;
   createdAt: string;
 }
@@ -428,6 +439,7 @@ export interface SalesInvoice {
   paymentMethodLabel?: string;
   priceType: SalesPriceType;
   paymentDueDate?: string;
+  expectedCollectionMethod?: ExpectedCollectionMethod;
   status: PaymentStatus;
   notes?: string;
   cancelled?: boolean;
@@ -438,6 +450,16 @@ export interface SalesInvoice {
   branchName?: string;
   priceTierId?: ID;
   priceTierName?: string;
+  /** Display-only fiscal status snapshot (authoritative state lives in encrypted SQLite). */
+  einvoice?: {
+    platform?: EInvoicingPlatform;
+    environment?: EInvoicingEnvironment;
+    status?: EInvoicingDocumentStatus;
+    uuid?: string;
+    longId?: string;
+    qr?: string;
+    verificationUrl?: string;
+  };
   createdByUserId?: ID;
   shiftId?: ID;
   createdAt: string;
@@ -546,6 +568,10 @@ export interface DeliveryOrder {
   codSettledAmount?: number;
   codSettledAt?: string;
   codSettlementMethod?: PaymentMethod;
+  driverFeePaidAmount?: number;
+  driverFeePaidAt?: string;
+  driverFeeCashEntryId?: ID;
+  driverFeeCashChunkIndex?: number;
   driverId?: ID;
   driverName?: string;
   providerId?: ID;
@@ -555,6 +581,7 @@ export interface DeliveryOrder {
   trackingNumber?: string;
   trackingUrl?: string;
   externalStateCode?: number;
+  bostaSubmission?: { reference: string; state: "pending" | "confirmed"; eventAt?: number };
   promisedDate?: string;
   exceptionReason?: string;
   packageType?: "SMALL" | "MEDIUM" | "LARGE" | "Light Bulky" | "Heavy Bulky";
@@ -565,6 +592,18 @@ export interface DeliveryOrder {
   events: DeliveryStatusEvent[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DeliverySettlementResult {
+  ok: boolean;
+  error?: string;
+  amount?: number;
+  driverFeePaid?: number;
+  invoice?: SalesInvoice;
+  order?: DeliveryOrder;
+  cashEntries?: CashEntry[];
+  auditEntries?: AuditLog[];
+  committedRows?: Record<string, string>;
 }
 
 export interface BostaIntegrationConfig {
@@ -625,6 +664,8 @@ export type StockMovementType =
   "purchase" | "sale" | "adjustment-in" | "adjustment-out" | "return";
 
 export interface ReturnLine {
+  /** Original unit cost snapshot, used to reverse COGS. */
+  costPrice?: number;
   id: ID;
   sourceLineId?: ID;
   productId: ID;
@@ -677,10 +718,16 @@ export interface StockMovement {
   productName: string;
   type: StockMovementType;
   quantity: number;
+  /** Sale/return quantity is in the sold unit; true identifies individual pieces. */
+  isRetailUnit?: boolean;
   reason?: string;
   referenceId?: ID;
-  referenceType?: "purchase" | "sale" | "manual";
+  referenceType?: "purchase" | "sale" | "manual" | "stocktake" | "transfer";
+  branchId?: ID;
   date: string;
+  looseDelta?: number;
+  piecesPerUnit?: number;
+  openingUnitCost?: number;
 }
 
 export interface StocktakeItem {
@@ -702,6 +749,7 @@ export interface Stocktake {
   id: ID;
   date: string;
   status: StocktakeStatus;
+  branchId?: ID;
   notes?: string;
   items: StocktakeItem[];
   appliedAt?: string;
@@ -729,6 +777,16 @@ export interface Quotation {
   branchName?: string;
   priceTierId?: ID;
   priceTierName?: string;
+  /** Display-only fiscal status snapshot (authoritative state lives in encrypted SQLite). */
+  einvoice?: {
+    platform?: EInvoicingPlatform;
+    environment?: EInvoicingEnvironment;
+    status?: EInvoicingDocumentStatus;
+    uuid?: string;
+    longId?: string;
+    qr?: string;
+    verificationUrl?: string;
+  };
   createdAt: string;
 }
 
@@ -745,12 +803,20 @@ export type PaymentMethod =
   // "other" and "bank" are retained only for historical records; new payments reject them.
   "cash" | "bank" | "card" | "vodafone" | "instapay" | "other" | "credit";
 
+export type ExpectedCollectionMethod = "cash" | "card" | "instapay" | "vodafone";
+
+export interface DurablePaymentReceipt {
+  operationId: string;
+  replayed: boolean;
+}
+
 export interface PaymentLogEntry {
   id: ID;
   date: string;
   amount: number;
   paymentMethod: PaymentMethod;
   notes?: string;
+  operationId?: string;
 }
 
 export interface CashEntry {
@@ -759,6 +825,7 @@ export interface CashEntry {
   amount: number;
   description: string;
   referenceId?: ID;
+  branchId?: ID;
   date: string;
   paymentMethod?: PaymentMethod;
   /** الوردية التي حدثت خلالها الحركة، لمنع خلط خزنة أكثر من كاشير. */
@@ -911,7 +978,102 @@ export type AuditAction =
   | "user_updated"
   | "user_permissions_updated"
   | "user_deleted"
-  | "stock_transfer_created";
+  | "stock_transfer_created"
+  | "einvoicing_configured"
+  | "einvoicing_submitted"
+  | "einvoicing_cancelled";
+
+export type EInvoicingPlatform = "zatca" | "eta";
+export type EInvoicingEnvironment = "sandbox" | "simulation" | "production";
+export type EInvoicingDocumentStatus =
+  | "draft"
+  | "queued"
+  | "submitting"
+  | "cleared"
+  | "reported"
+  | "valid"
+  | "rejected"
+  | "invalid"
+  | "failed_retryable"
+  | "cancelled";
+
+export interface CustomerTaxAddress {
+  country?: string;
+  governorate?: string;
+  city?: string;
+  district?: string;
+  street?: string;
+  buildingNumber?: string;
+  postalCode?: string;
+  additionalNumber?: string;
+  floor?: string;
+  room?: string;
+  landmark?: string;
+}
+
+export interface EInvoicingSecretStatus {
+  isConfigured: boolean;
+  masked: string;
+}
+
+export interface EInvoicingConfigView {
+  branchId: string;
+  platform: EInvoicingPlatform;
+  environment: EInvoicingEnvironment;
+  enabled: boolean;
+  config: Record<string, unknown>;
+  secrets: Record<string, EInvoicingSecretStatus>;
+  chain: { icv: number; pih: string; updatedAt: string | null };
+  updatedAt: string | null;
+}
+
+export interface EInvoicingDocumentSummary {
+  id: string;
+  sourceType: "salesInvoice" | "salesReturn";
+  sourceId: string;
+  sourceNumber: string;
+  branchId: string;
+  platform: EInvoicingPlatform;
+  environment: EInvoicingEnvironment;
+  docType: "invoice" | "credit_note" | "debit_note";
+  docSubtype: "standard" | "simplified" | "receipt";
+  status: EInvoicingDocumentStatus;
+  icv: number | null;
+  pih: string | null;
+  invoiceHash: string | null;
+  uuid: string | null;
+  longId: string | null;
+  submissionId: string | null;
+  qr: string | null;
+  verificationUrl: string | null;
+  taxSnapshot: {
+    vatRate?: number;
+    taxInclusive?: boolean;
+    taxExclusiveAmount?: number;
+    taxExclusiveAmountText?: string;
+    taxAmount?: number;
+    taxAmountText?: string;
+    payableAmount?: number;
+    payableAmountText?: string;
+  } | null;
+  errors: Array<{ code?: string; category?: string; target?: string; message: string }>;
+  warnings: Array<{ code?: string; category?: string; message: string }>;
+  attempts: number;
+  nextAttemptAt: string | null;
+  deadlineAt: string | null;
+  submittedAt: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  hasSignedPayload: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EInvoicingStats {
+  counts: Record<string, number>;
+  overdueCount: number;
+  nearDeadlineCount: number;
+}
 
 /**
  * Full snapshot captured when an invoice is deleted — everything the delete
@@ -1012,6 +1174,7 @@ export interface BranchStock {
   branchId: ID;
   productId: ID;
   quantity: number;
+  looseQuantity?: number;
   updatedAt: string;
 }
 

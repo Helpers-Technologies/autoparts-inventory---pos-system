@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react";
-import type { CommissionTier, Customer, Driver, ID, OfflineEmployee, OfflineEmployeeTransaction, OfflineEmployeeTransactionType, Product, Stocktake, Supplier } from "../types";
+import type { CommissionTier, Customer, CustomerAddress, Driver, ID, OfflineEmployee, OfflineEmployeeTransaction, OfflineEmployeeTransactionType, Product, Stocktake, Supplier } from "../types";
 import type { MobileStockOp, MobileStockCommitResult } from "../features/mobile/mobileStockOps";
 
 export interface CatalogContextValue {
@@ -13,6 +13,7 @@ export interface CatalogContextValue {
   addStocktake: (s: Omit<Stocktake, "id" | "createdAt" | "status">) => Stocktake;
   updateStocktakeItems: (stocktakeId: string, items: import("../types").StocktakeItem[]) => void;
   applyStocktake: (stocktakeId: string) => void;
+  applyStocktakeAwait: (stocktakeId: string, items: import("../types").StocktakeItem[]) => Promise<void>;
   deleteStocktake: (stocktakeId: string) => void;
   nextProductCode: number;
   nextSupplierCode: number;
@@ -21,7 +22,13 @@ export interface CatalogContextValue {
   updateProduct: (id: string, patch: Partial<Product>) => void;
   deleteProduct: (id: string) => boolean;
   archiveProduct: (id: string, archived: boolean) => void;
-  adjustStock: (productId: string, delta: number, reason: string, looseDelta?: number) => void;
+  adjustStock: (
+    productId: string,
+    delta: number,
+    reason: string,
+    looseDelta?: number,
+    recovery?: { operationId: string; retry?: boolean },
+  ) => void | Promise<void>;
   applyMobileStockOps: (ops: MobileStockOp[]) => Promise<MobileStockCommitResult>;
   addSupplier: (s: Omit<Supplier, "id" | "createdAt">) => Supplier;
   updateSupplier: (id: string, patch: Partial<Supplier>) => void;
@@ -32,6 +39,7 @@ export interface CatalogContextValue {
   deleteCommissionTier: (supplierId: string, tierId: string) => void;
   addCustomer: (c: Omit<Customer, "id" | "createdAt">) => Customer;
   updateCustomer: (id: string, patch: Partial<Customer>) => void;
+  updateCustomerAddresses: (id: string, update: (addresses: CustomerAddress[]) => CustomerAddress[]) => Promise<Customer>;
   deleteCustomer: (id: string) => boolean;
   archiveCustomer: (id: string, archived: boolean) => void;
   addDriver: (d: Omit<Driver, "id" | "createdAt">) => Driver;

@@ -324,9 +324,18 @@ export function DashboardPage() {
   const { isEnabled } = useFeatures();
   const creditSalesEnabled = isEnabled("creditSales");
   const activeProducts = useMemo(() => products.filter((product) => !product.archived), [products]);
+  const branchId = window.desktopAPI && currentUser?.role !== "owner" ? currentUser?.branchId : undefined;
+  const summaryScope = JSON.stringify([currentUser?.id, branchId]);
+  const inventoryProducts = useMemo(() => {
+    if (!branchId) return activeProducts;
+    const quantities = new Map(pro.branchStocks.filter(row => row.branchId === branchId).map(row => [row.productId, row.quantity]));
+    return activeProducts.map(product => ({ ...product, quantity: quantities.get(product.id) ?? 0 }));
+  }, [activeProducts, branchId, pro.branchStocks]);
 
   const [customizeOpen, setCustomizeOpen] = useState(false);
-  const [dashboardSummary, setDashboardSummary] = useState<DashboardHistorySummary | null>(null);
+  const [loadedSummary, setLoadedSummary] = useState<{ scope: string; summary: DashboardHistorySummary }>();
+  const dashboardSummary = loadedSummary?.scope === summaryScope ? loadedSummary.summary : undefined;
+  const financialSummaryAvailable = !branchId || Boolean(dashboardSummary);
   const { cards, sections, toggleCard, toggleSection, moveCard, reset } = useDashboardConfig();
   useEffect(() => {
     phase9Mark("dashboard-react-commit");
@@ -343,17 +352,17 @@ export function DashboardPage() {
     const timer = window.setTimeout(() => {
       void load().then((value) => {
         if (!cancelled && value && typeof value === "object" && "accounts" in value && "stats" in value) {
-          setDashboardSummary(value as DashboardHistorySummary);
+          setLoadedSummary({ scope: summaryScope, summary: value as DashboardHistorySummary });
         }
       }).catch(() => {
-        // Keep local totals visible if the desktop summary cannot be loaded.
+        // Branch-restricted finance requires the authoritative desktop summary.
       });
     }, 5000);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [summaryScope]);
 
   const canViewProducts  = hasPermission(currentUser, "products");
   const canViewInventory = hasPermission(currentUser, "inventory");
@@ -379,10 +388,11 @@ export function DashboardPage() {
     const branchStockUnits = pro.branchStocks
       .filter((row) => activeProductIds.has(row.productId))
       .reduce((sum, row) => sum + row.quantity, 0);
-    const totalStockUnits = pro.branchStocks.some((row) => activeProductIds.has(row.productId))
+    const totalStockUnits = branchId ? inventoryProducts.reduce((sum, product) => sum + product.quantity, 0)
+      : pro.branchStocks.some((row) => activeProductIds.has(row.productId))
       ? branchStockUnits
       : activeProducts.reduce((sum, product) => sum + product.quantity, 0);
-    const lowStock = activeProducts.filter((p) => p.quantity > 0 && p.quantity <= p.minStock).length;
+    const lowStock = inventoryProducts.filter((p) => p.quantity > 0 && p.quantity <= p.minStock).length;
     const fittedIds = new Set(vehicleCatalog.productFitments.map((fitment) => fitment.productId));
     const unmappedParts = activeProducts.filter((product) => !fittedIds.has(product.id)).length;
     const validSales = salesInvoices.filter((invoice) => !invoice.cancelled);
@@ -426,9 +436,9 @@ export function DashboardPage() {
       todaySales, monthlySales, grossProfitMonth, deadStockValue, openWarrantyClaims,
       receivables, payables, cashBalance: currentCashBalance(),
       totalCustomerVehicles: pro.customerVehicles.filter((vehicle) => !vehicle.archived).length,
-      activeBranches: pro.branches.filter((branch) => branch.active).length,
+      activeBranches: pro.branches.filter((branch) => branch.active && (!branchId || branch.id === branchId)).length,
     };
-  }, [activeProducts, salesInvoices, salesReturns, customers, suppliers, customerBalance, supplierBalance, currentCashBalance, pro.branchStocks, pro.branches, pro.customerVehicles, pro.warrantyClaims, vehicleCatalog.productFitments]);
+  }, [activeProducts, inventoryProducts, branchId, salesInvoices, salesReturns, customers, suppliers, customerBalance, supplierBalance, currentCashBalance, pro.branchStocks, pro.branches, pro.customerVehicles, pro.warrantyClaims, vehicleCatalog.productFitments]);
   const stats = dashboardSummary ? { ...localStats, ...dashboardSummary.stats } : localStats;
 
   const localAccounts = useMemo(() => {
@@ -504,8 +514,8 @@ export function DashboardPage() {
   const topSellingProducts = dashboardSummary?.topSellingProducts ?? localTopSellingProducts;
 
   const lowStockList = useMemo(() =>
-    activeProducts.filter((p) => p.quantity > 0 && p.quantity <= p.minStock).sort((a, b) => a.quantity - b.quantity).slice(0, 6),
-    [activeProducts]
+    inventoryProducts.filter((p) => p.quantity > 0 && p.quantity <= p.minStock).sort((a, b) => a.quantity - b.quantity).slice(0, 6),
+    [inventoryProducts]
   );
 
   const localRecentActivity = useMemo(() => {
@@ -523,27 +533,27 @@ export function DashboardPage() {
     totalStock:       canViewInventory,
     lowStock:         canViewAlerts,
     expiringSoon:     canViewProducts,
-    todaySales:       canViewSales,
-    todayPurchases:   canViewSales,
-    monthlySales:     canViewSales,
-    monthlyPurchases: canViewInventory,
-    receivables:      canViewCustomers && creditSalesEnabled,
-    payables:         canViewSuppliers,
-    cashBalance:      canViewCashbox,
-    accountInvoices:  canViewSales && creditSalesEnabled,
-    overdueCount:     canViewSales && creditSalesEnabled,
+    todaySales:       canViewSales && financialSummaryAvailable,
+    todayPurchases:   canViewSales && !branchId,
+    monthlySales:     canViewSales && financialSummaryAvailable,
+    monthlyPurchases: canViewInventory && financialSummaryAvailable,
+    receivables:      canViewCustomers && creditSalesEnabled && financialSummaryAvailable,
+    payables:         canViewSuppliers && financialSummaryAvailable,
+    cashBalance:      canViewCashbox && financialSummaryAvailable,
+    accountInvoices:  canViewSales && creditSalesEnabled && financialSummaryAvailable,
+    overdueCount:     canViewSales && creditSalesEnabled && financialSummaryAvailable,
     totalCustomers:   canViewCustomers,
     totalSuppliers:   canViewInventory,
-    netProfitToday:   canViewSales,
+    netProfitToday:   canViewSales && financialSummaryAvailable,
   };
 
   const sectionAllowed: Record<SectionId, boolean> = {
-    trendChart:      canViewSales || canViewPurchases,
-    stockChart:      canViewInventory,
-    topSellingChart: canViewSales,
-    recentActivity:  canViewSales || canViewPurchases,
+    trendChart:      (canViewSales || canViewPurchases) && financialSummaryAvailable,
+    stockChart:      canViewInventory && financialSummaryAvailable,
+    topSellingChart: canViewSales && financialSummaryAvailable,
+    recentActivity:  (canViewSales || canViewPurchases) && financialSummaryAvailable,
     lowStockPanel:   (canViewInventory || canViewAlerts) && isEnabled("alerts"),
-    overduePanel:    canViewSales && creditSalesEnabled,
+    overduePanel:    canViewSales && creditSalesEnabled && financialSummaryAvailable,
     quickActions:    canAddSales || canAddPurchases || canAddProduct || canAddCustomer || canViewProducts || canViewCustomers || canViewReturns || canViewInventory || canViewPOS,
   };
 
@@ -561,7 +571,7 @@ export function DashboardPage() {
       case "monthlyPurchases": return <StatCard key={id} title="قيمة مخزون راكد +90 يوم" value={formatCurrency(stats.deadStockValue, cur)} icon={<PackageSearch className="w-5 h-5" />} tone="slate" onClick={canViewProducts ? () => navigate("/purchasing-assistant") : undefined} />;
       case "receivables":      return <StatCard key={id} title="مستحقات من العملاء" value={formatCurrency(stats.receivables, cur)} icon={<HandCoins className="w-5 h-5" />} tone="amber" onClick={() => navigate("/dues")} />;
       case "payables":         return <StatCard key={id} title="مستحقات الموردين" value={formatCurrency(stats.payables, cur)} icon={<ShoppingBag className="w-5 h-5" />} tone="slate" onClick={() => navigate("/dues")} />;
-      case "cashBalance":      return <StatCard key={id} title="رصيد الخزينة الحالي" value={formatCurrency(stats.cashBalance, cur)} icon={<Wallet className="w-5 h-5" />} tone="green" onClick={canViewCashbox ? () => navigate("/cashbox") : undefined} />;
+      case "cashBalance":      return <StatCard key={id} title={branchId ? "صافي الحركة النقدية للفرع" : "رصيد الخزينة الحالي"} value={formatCurrency(stats.cashBalance, cur)} icon={<Wallet className="w-5 h-5" />} tone="green" onClick={canViewCashbox ? () => navigate("/cashbox") : undefined} />;
       case "accountInvoices":  return <StatCard key={id} title="فواتير آجل مفتوحة" value={formatCurrency(accountInvoicesTotal, cur)} icon={<Clock className="w-5 h-5" />} tone="indigo" delta={`${accountInvoicesCount} فاتورة`} onClick={() => navigate("/dues")} />;
       case "overdueCount":     return <StatCard key={id} title="فواتير متأخرة" value={formatNumber(overdueInvoiceCount)} icon={<AlertTriangle className="w-5 h-5" />} tone="red" delta={overdueTotal > 0 ? formatCurrency(overdueTotal, cur) : "لا يوجد تأخير"} onClick={() => navigate("/dues")} />;
       case "totalCustomers":   return <StatCard key={id} title="سيارات العملاء المسجلة" value={formatNumber(stats.totalCustomerVehicles)} icon={<CarFront className="w-5 h-5" />} tone="violet" onClick={canViewCustomers ? () => navigate("/customer-garage") : undefined} />;

@@ -10,6 +10,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { renderHook, act, cleanup } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { webcrypto } from "node:crypto";
+import { createRequire } from "node:module";
 import { AppProvider, useApp } from "../../../src/store/AppContext";
 import type { InvoiceLine, Product } from "../../../src/types";
 import { lsClearAll, lsGet } from "../../../src/lib/storage";
@@ -252,13 +253,13 @@ describe("PROBE-RET — pay after return reaches zero (not the returned amount)"
       });
     });
     expect(result.current.salesInvoices.find((s) => s.id === invId)!.remaining).toBe(400);
-    act(() => { result.current.recordSalesReceipt(invId, 400); });
+    await act(async () => { await result.current.recordSalesReceipt(invId, 400); });
     const inv = result.current.salesInvoices.find((s) => s.id === invId)!;
     expect(inv.remaining).toBe(0);
     expect(inv.status).toBe("paid");
   });
 
-  it("purchase: 1000 invoice, paid 600, return 250, then pay 150 → remaining 0, paid", () => {
+  it("purchase: 1000 invoice, paid 600, return 250, then pay 150 → remaining 0, paid", async () => {
     const { result } = mountStore();
     let pid = "";
     act(() => { pid = result.current.addProduct(baseProduct({ name: "ريت-شرا", quantity: 1000 })).id; });
@@ -278,7 +279,7 @@ describe("PROBE-RET — pay after return reaches zero (not the returned amount)"
       });
     });
     expect(result.current.purchaseInvoices.find((p) => p.id === invId)!.remaining).toBe(150);
-    act(() => { result.current.recordPurchasePayment(invId, 150); });
+    await act(async () => { await result.current.recordPurchasePayment(invId, 150); });
     const inv = result.current.purchaseInvoices.find((p) => p.id === invId)!;
     expect(inv.remaining).toBe(0);
     expect(inv.status).toBe("paid");
@@ -327,7 +328,7 @@ describe("PROBE-F — customer dues / credit lifecycle", () => {
         paymentType: "account", priceType: "wholesale",
       })).id;
     });
-    act(() => { result.current.recordSalesReceipt(invId, 130); });
+    await act(async () => { await result.current.recordSalesReceipt(invId, 130); });
     const inv = result.current.salesInvoices.find((i) => i.id === invId)!;
     expect(inv.amountReceived).toBe(100);
     expect(inv.status).toBe("paid");
@@ -399,7 +400,7 @@ describe("PROBE-G — stocktake apply", () => {
 // ── P12: supplier credit settlement ──────────────────────────────────────────
 
 describe("PROBE-H — supplier dues lifecycle", () => {
-  it("P12: overpayment on purchase becomes credit and settles a later invoice", () => {
+  it("P12: overpayment on purchase becomes credit and settles a later invoice", async () => {
     const { result } = mountStore();
     let inv1 = "", inv2 = "";
     act(() => {
@@ -409,7 +410,7 @@ describe("PROBE-H — supplier dues lifecycle", () => {
         lines: [makeLine("g6", 10, 100)], total: 1000, amountPaid: 300,
       }).id;
     });
-    act(() => { result.current.recordPurchasePayment(inv1, 900); });
+    await act(async () => { await result.current.recordPurchasePayment(inv1, 900); });
     const i1 = result.current.purchaseInvoices.find((i) => i.id === inv1)!;
     expect(i1.amountPaid).toBe(1000);
     expect(i1.overpayment).toBe(200);
@@ -437,6 +438,38 @@ describe("PROBE-I — importBackup", () => {
   function fileOf(content: string): File {
     return { text: async () => content } as unknown as File;
   }
+
+  it("RC-BACKUP-01: imports a real compressed v3 export durably and rejects a wrong passphrase unchanged", async () => {
+    const { encryptBackupWithPassphrase, decryptBackupWithPassphrase } = createRequire(import.meta.url)("../../../electron/backup-crypto.cjs");
+    const { result } = mountStore();
+    const backup = JSON.stringify({ version: "1.0", state: {
+      products: [{ ...baseProduct(), id: "v3-restored", code: "9300", createdAt: "2026-10-15" }],
+      customers: [], suppliers: [],
+    } });
+    const encrypted = encryptBackupWithPassphrase(backup, "RC-backup-2026");
+    expect(JSON.parse(encrypted).v).toBe(3);
+    const previous = window.desktopAPI;
+    // Exercise the provider's envelope dispatch with the real native codec.
+    Object.defineProperty(window, "desktopAPI", { configurable: true, value: { backup: {
+      decryptContent: async (text: string, passphrase: string) => {
+        try { return { ok: true, plaintext: decryptBackupWithPassphrase(text, passphrase) }; }
+        catch { return { ok: false }; }
+      },
+    } } });
+    try {
+      const before = result.current.products;
+      let ok = true;
+      await act(async () => { ok = await result.current.importBackup(fileOf(encrypted), "wrong-passphrase"); });
+      expect(ok).toBe(false);
+      expect(result.current.products).toEqual(before);
+      await act(async () => { ok = await result.current.importBackup(fileOf(encrypted), "RC-backup-2026"); });
+      expect(ok).toBe(true);
+      expect(result.current.products.map(p => p.id)).toEqual(["v3-restored"]);
+      expect(lsGet<Array<{ id: string }>>("products", []).map(p => p.id)).toEqual(["v3-restored"]);
+    } finally {
+      Object.defineProperty(window, "desktopAPI", { configurable: true, value: previous });
+    }
+  });
 
   it("P13a: a valid backup file replaces catalog state", async () => {
     const { result } = mountStore();

@@ -100,5 +100,56 @@ assert.deepEqual(cardReturns.rows[0].refundPaymentMethods,["card"]);
 assert.equal(cardReturns.rows[0].refundAmount,4);
 assert.equal(projection.queryPage(db,"salesReturns",{refundMode:"no-refund",page:0,pageSize:30}).rows[0].id,"ret-unpaid");
 assert.equal(projection.queryPage(db,"salesReturns",{refundMode:"historical",page:0,pageSize:30}).rows[0].id,"ret-old");
+
+// Historical returns inherit the original invoice's branch.
+const scopedInvoices = changed.map(row => ({ ...row, branchId: row.id === "s1" ? "main" : "other" }));
+const scopedAt = "2026-10-04T10:00:00Z";
+const replace = db.prepare("INSERT INTO kv_store VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at");
+replace.run(prefix + "salesInvoices#0000", JSON.stringify(scopedInvoices), scopedAt);
+replace.run(prefix + "salesInvoices#meta", JSON.stringify({chunks:1,size:500,total:3}), scopedAt);
+replace.run(prefix + "shifts", JSON.stringify([{id:"other-drawer", branchId:"other"}]), scopedAt);
+replace.run(prefix + "cashEntries", JSON.stringify([
+  {id:"scoped-cash", referenceId:"s2", paymentMethod:"cash", amount:5},
+  {id:"scoped-card", referenceId:"s2", paymentMethod:"card", amount:40},
+  {id:"old-cross-branch", referenceId:"s1", shiftId:"other-drawer", paymentMethod:"cash", amount:7},
+  {id:"unattributed", paymentMethod:"cash", amount:1000},
+]), scopedAt);
+projection.runUpgrade(db);
+const branchReturns = projection.queryPage(db, "salesReturns", {branchId:"other", pageSize:30});
+assert.equal(branchReturns.total, 2);
+assert.deepEqual(new Set(branchReturns.rows.map(row => row.id)), new Set(["ret-unpaid", "ret-old"]));
+const scopedPermissions = {sales:true, cash:true, customers:true};
+const reportDate = new Date("2026-10-04T12:00:00");
+const otherDashboard = projection.dashboard(db, {...scopedPermissions, branchId:"other"}, reportDate);
+const mainDashboard = projection.dashboard(db, {...scopedPermissions, branchId:"main"}, reportDate);
+assert.equal(otherDashboard.stats.todaySales, -3);
+assert.equal(mainDashboard.stats.todaySales, -4);
+assert.equal(otherDashboard.stats.cashBalance, 12);
+assert.equal(mainDashboard.stats.cashBalance, 0);
+const ledger = [
+  {id:"a-legacy-sale", referenceId:"s2", type:"sale"},
+  {id:"b-legacy-return", referenceType:"sale", referenceId:"ret-unpaid", type:"return"},
+  {id:"c-foreign-return", referenceType:"sale", referenceId:"ret-card", type:"return"},
+  {id:"d-assigned", branchId:"other", looseDelta:1, piecesPerUnit:4, type:"adjustment-in"},
+  {id:"e-unattributed", type:"adjustment-in"},
+].map(row => ({productId:"p1", date:"2026-10-04", quantity:1, ...row}));
+replace.run(prefix+"stockMovements", JSON.stringify(ledger), "2026-10-04T11:00:00Z");
+projection.runUpgrade(db);
+const branchLedger = projection.queryPage(db, "stockMovements", {branchId:"other", pageSize:2});
+assert.equal(branchLedger.total, 3);
+assert.deepEqual(branchLedger.rows.map(row=>row.id), ["d-assigned", "b-legacy-return"]);
+assert.equal(branchLedger.rows[0].looseDelta, 1);
+assert.equal(projection.queryPage(db, "stockMovements", {branchId:"main"}).rows[0].id, "c-foreign-return");
+assert.equal(projection.queryPage(db, "stockMovements").total, 5);
+// An interrupted older upgrade can leave tables without entity version markers.
+db.exec(`
+  DROP TABLE pf_stock_movements;
+  CREATE TABLE pf_stock_movements(id TEXT PRIMARY KEY, chunk_index INTEGER, ordinal INTEGER,
+    date TEXT, product_id TEXT, movement_type TEXT, quantity REAL, reference_id TEXT);
+  DELETE FROM pf_query_projection_meta;
+`);
+assert.equal(projection.runUpgrade(db).state, "COMPLETE");
+assert.equal(projection.queryPage(db, "stockMovements", {branchId:"other"}).total, 3);
+assert.deepEqual(JSON.parse(db.prepare("SELECT value FROM kv_store WHERE key=?").pluck().get(prefix+"stockMovements")), ledger);
 console.log(JSON.stringify({ok:true,records:db.prepare("SELECT COUNT(*) count FROM pf_query_records").get().count,integrity:db.pragma("integrity_check",{simple:true})}));
 db.close();

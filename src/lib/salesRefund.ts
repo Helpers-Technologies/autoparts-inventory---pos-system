@@ -1,3 +1,4 @@
+import { moneyAdd, moneySubtract, moneySum, moneyProportion } from "@partflow/decimal-money";
 import type { CashEntry, PaymentMethod, SalesInvoice, SalesReturn } from "../types";
 import { PAYMENT_METHOD_LABELS } from "./format";
 
@@ -27,7 +28,7 @@ export function getSalesRefundPayments(
   cashEntries: CashEntry[] = [],
 ): RefundPayment[] {
   const available = new Map<PaymentMethod, number>();
-  const add = (method: PaymentMethod, value: number) => available.set(method, (available.get(method) ?? 0) + Math.round(value * 100));
+  const add = (method: PaymentMethod, value: number) => available.set(method, moneyAdd(available.get(method) ?? 0, value));
   const payments = (invoice.paymentLog ?? []).filter((payment) => payment.amount > 0 && isMoneyPayment(payment.paymentMethod, payment.notes));
   const receipts = cashEntries.filter((entry) => entry.referenceId === invoice.id && entry.type === "sales-receipt" && entry.amount > 0 && isMoneyPayment(entry.paymentMethod));
   const hasHistoricalPayments = payments.length > 0 || receipts.length > 0;
@@ -36,7 +37,7 @@ export function getSalesRefundPayments(
   } else if (receipts.length > 0) {
     for (const receipt of receipts) add(receipt.paymentMethod ?? "cash", receipt.amount);
   } else if (!invoice.paymentLog?.length && isMoneyPayment(invoice.paymentMethod)) {
-    add(invoice.paymentMethod ?? "cash", invoice.amountReceived + (invoice.overpayment ?? 0));
+    add(invoice.paymentMethod ?? "cash", moneyAdd(invoice.amountReceived, invoice.overpayment ?? 0));
   }
   if (hasHistoricalPayments) {
     for (const ret of returns.filter((item) => item.originalInvoiceId === invoice.id)) {
@@ -48,21 +49,16 @@ export function getSalesRefundPayments(
       }
     }
   }
-  const buckets = [...available].filter(([, cents]) => cents > 0);
-  const totalCents = buckets.reduce((sum, [, cents]) => sum + cents, 0);
-  const requestedCents = Math.min(Math.round(Math.max(0, amount) * 100), Math.round(Math.max(0, invoice.amountReceived + (invoice.overpayment ?? 0)) * 100), totalCents);
-  if (requestedCents <= 0) return [];
-  // Largest remainders preserve exact cents when a mixed payment is refunded proportionally.
-  const allocations = buckets.map(([paymentMethod, cents]) => {
-    const exact = requestedCents * cents / totalCents;
-    return { paymentMethod, cents: Math.floor(exact), remainder: exact - Math.floor(exact) };
-  });
-  let remaining = requestedCents - allocations.reduce((sum, item) => sum + item.cents, 0);
-  const byRemainder = [...allocations].sort((a, b) => b.remainder - a.remainder);
-  for (const allocation of byRemainder) {
-    if (remaining <= 0) break;
-    allocation.cents += 1;
-    remaining -= 1;
-  }
-  return allocations.filter((allocation) => allocation.cents > 0).map((allocation) => ({ paymentMethod: allocation.paymentMethod, amount: allocation.cents / 100 }));
+  const buckets = [...available].filter(([, value]) => value > 0);
+  const total = moneySum(buckets.map(([, value]) => value));
+  const requested = Math.min(Math.max(0, amount), moneyAdd(invoice.amountReceived, invoice.overpayment ?? 0), total);
+  if (requested <= 0) return [];
+  // Preserve sub-cent refunds. The last channel absorbs the Number division
+  // residual, so allocations conserve the requested amount without cent rounding.
+  let left = requested;
+  return buckets.map(([paymentMethod, value], index) => {
+    const allocation = index === buckets.length - 1 ? left : Math.min(left, moneyProportion(requested,value,total,'legacy-product'));
+    left = moneySubtract(left, allocation);
+    return { paymentMethod, amount: allocation };
+  }).filter((allocation) => allocation.amount > 0);
 }

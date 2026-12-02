@@ -1,4 +1,5 @@
 import { CustomerCreditorInfo } from "../components/ui/CustomerCreditorInfo";
+import { OpeningBalancesPanel } from "../features/dataImport/OpeningBalances";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -625,6 +626,7 @@ export function DuesPage() {
         }
       />
       <CustomerCreditorInfo />
+      <OpeningBalancesPanel />
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
         <StatCard

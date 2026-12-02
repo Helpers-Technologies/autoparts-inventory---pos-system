@@ -54,6 +54,23 @@ async function hashFile(filePath) {
   return hash.digest("hex");
 }
 
+async function verifyPackagedEntrypoints(asarPath, expectedVersion) {
+  const { extractFile, statFile } = await import("@electron/asar");
+  const files = ["package.json", "electron/main.cjs", "electron/preload.cjs", "dist/index.html"];
+  for (const name of files) {
+    const raw = extractFile(asarPath, name);
+    const expectedHash = statFile(asarPath, name).integrity?.hash;
+    const actualHash = crypto.createHash("sha256").update(raw).digest("hex");
+    if (!expectedHash || actualHash !== expectedHash) throw new Error(`Invalid ASAR content for ${name}`);
+    if (name === "package.json") {
+      const manifest = JSON.parse(raw.toString("utf8"));
+      if (manifest.version !== expectedVersion || manifest.main !== "electron/main.cjs") {
+        throw new Error("Packaged manifest version or entry point differs from the build");
+      }
+    }
+  }
+}
+
 exports.default = async function afterPack(context) {
   if (context.electronPlatformName !== "win32") return;
 
@@ -71,6 +88,7 @@ exports.default = async function afterPack(context) {
   const resourcesDir = path.join(context.appOutDir, "resources");
   const asarPath = path.join(resourcesDir, "app.asar");
   const integrityPath = path.join(resourcesDir, "asar-integrity.sha256");
+  await verifyPackagedEntrypoints(asarPath, context.packager.appInfo.version);
   const hash = await hashFile(asarPath);
   await fs.writeFile(integrityPath, `${hash}\n`, "utf8");
   console.log(`[after-pack] wrote asar-integrity.sha256 (${hash.slice(0, 12)}...)`);

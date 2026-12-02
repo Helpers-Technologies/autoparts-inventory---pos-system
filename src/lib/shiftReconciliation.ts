@@ -1,3 +1,4 @@
+import { moneySubtract } from "@partflow/decimal-money";
 import { CASH_PAYMENT_METHODS } from "./format";
 import type { CashierShift, PaymentMethod } from "../types";
 
@@ -15,11 +16,8 @@ export function reconcileShiftPayments(
     if (typeof amount !== "number" || !Number.isFinite(amount)) {
       throw new Error("أدخل مبلغًا فعليًا صحيحًا لكل وسيلة دفع، أو صفر إذا لم يوجد تحصيل");
     }
-    const roundedAmount = Math.round(amount * 100) / 100;
-    closingPaymentMethodActuals[method] = roundedAmount;
-    paymentMethodDifferences[method] = Math.round(
-      (roundedAmount - (summary.paymentMethodTotals?.[method] ?? 0)) * 100,
-    ) / 100;
+    closingPaymentMethodActuals[method] = amount;
+    paymentMethodDifferences[method] = moneySubtract(amount, summary.paymentMethodTotals?.[method] ?? 0);
   }
   return { closingPaymentMethodActuals, paymentMethodDifferences };
 }

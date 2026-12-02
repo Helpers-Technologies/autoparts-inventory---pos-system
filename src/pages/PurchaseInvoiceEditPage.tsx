@@ -16,6 +16,8 @@ import type { InvoiceLine } from "../types";
 import { formatCurrency } from "../lib/format";
 import { SearchableProductSelect } from "../components/ui/SearchableProductSelect";
 import { useFeatures } from "../lib/useFeatures";
+import { moneyAdd, moneyMultiply, moneySubtract, moneySum } from "@partflow/decimal-money";
+import { financialErrorMessage } from "../lib/moneySafety";
 
 interface LineDraft {
   id: string;
@@ -29,7 +31,7 @@ export function PurchaseInvoiceEditPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
-  const { purchaseInvoices, updatePurchaseInvoice } = useInvoicing();
+  const { purchaseInvoices, updatePurchaseInvoice, updatePurchaseInvoiceAwait } = useInvoicing();
   const { products } = useCatalog();
   const { settings } = useSettings();
   const { isEnabled } = useFeatures();
@@ -73,7 +75,7 @@ export function PurchaseInvoiceEditPage() {
   );
 
   const total = useMemo(
-    () => lines.reduce((a, l) => a + (l.quantity || 0) * (l.price || 0), 0),
+    () => moneySum(lines.map(l => moneyMultiply(l.quantity || 0, l.price || 0))),
     [lines]
   );
 
@@ -110,7 +112,7 @@ export function PurchaseInvoiceEditPage() {
     setLines((arr) => arr.filter((l) => l.id !== lineId));
   }
 
-  function submit() {
+  async function submit() {
     if (!inv) return;
     if (lines.length === 0) {
       toast.error("أضف بنود الفاتورة");
@@ -122,6 +124,7 @@ export function PurchaseInvoiceEditPage() {
       return;
     }
 
+    try {
     const invLines: InvoiceLine[] = lines.map((l) => {
       const p = products.find((x) => x.id === l.productId)!;
       return {
@@ -135,15 +138,21 @@ export function PurchaseInvoiceEditPage() {
         quantity: l.quantity,
         price: l.price,
         expiryDate: expiryTrackingEnabled ? l.expiryDate : undefined,
-        subtotal: l.quantity * l.price,
+        subtotal: moneyMultiply(l.quantity, l.price),
       };
     });
 
-    updatePurchaseInvoice(inv.id, {
+    const patch = {
       lines: invLines,
       date,
       notes: notes.trim() || undefined,
-    });
+    };
+    if (updatePurchaseInvoiceAwait) await updatePurchaseInvoiceAwait(inv.id, patch);
+    else updatePurchaseInvoice(inv.id, patch);
+    } catch (error) {
+      toast.error("تعذر تحديث الفاتورة", financialErrorMessage(error) || "حاول مرة أخرى");
+      return;
+    }
 
     dirtyRef.current = false;
     toast.success("تم تحديث الفاتورة");
@@ -329,7 +338,7 @@ export function PurchaseInvoiceEditPage() {
             <div className="border-t border-line pt-2 flex justify-between text-lg font-bold text-amber-700 dark:text-amber-400">
               <span>المتبقي</span>
               <span className="font-mono">
-                {formatCurrency(Math.max(0, total - inv.amountPaid - (inv.overpayment ?? 0)), settings.currency)}
+                {formatCurrency(Math.max(0, moneySubtract(total, moneyAdd(inv.amountPaid, inv.overpayment ?? 0))), settings.currency)}
               </span>
             </div>
             <div className="bg-blue-50 dark:bg-blue-500/10 border border-blue-200 dark:border-blue-500/30 rounded-lg p-3 text-xs text-blue-800 dark:text-blue-400">

@@ -22,12 +22,13 @@ export function StocktakeDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
-  const { stocktakes, products, updateStocktakeItems, applyStocktake, deleteStocktake } = useCatalog();
+  const { stocktakes, products, updateStocktakeItems, applyStocktakeAwait, deleteStocktake } = useCatalog();
   const { currentUser } = useAuth();
   const canAdjust = hasPermission(currentUser, "inventory", "adjust");
 
   const [search, setSearch] = useState("");
   const [applyOpen, setApplyOpen] = useState(false);
+  const [applying, setApplying] = useState(false);
   const [delOpen, setDelOpen] = useState(false);
   const [localItems, setLocalItems] = useState<StocktakeItem[] | null>(null);
 
@@ -319,15 +320,22 @@ export function StocktakeDetailPage() {
 
       <ConfirmDialog
         open={applyOpen}
-        onClose={() => setApplyOpen(false)}
-        onConfirm={() => {
-          if (hasUnsavedChanges) {
-            updateStocktakeItems(stk.id, localItems!);
+        closeOnConfirm={false}
+        busy={applying}
+        onClose={() => { if (!applying) setApplyOpen(false); }}
+        onConfirm={async () => {
+          if (applying) return;
+          setApplying(true);
+          try {
+            await applyStocktakeAwait(stk.id, items);
             setLocalItems(null);
+            toast.success("تم تطبيق الجردة", `تم تعديل ${variances.length} منتج في المخزون`);
+            setApplyOpen(false);
+          } catch (error) {
+            toast.error("تعذّر تطبيق الجردة", error instanceof Error ? error.message : undefined);
+          } finally {
+            setApplying(false);
           }
-          applyStocktake(stk.id);
-          toast.success("تم تطبيق الجردة", `تم تعديل ${variances.length} منتج في المخزون`);
-          setApplyOpen(false);
         }}
         title="تطبيق الجردة"
         message={`سيتم تعديل كميات ${variances.length > 0 ? variances.length : "لا"} منتج في المخزون. هذا الإجراء لا يمكن التراجع عنه.`}

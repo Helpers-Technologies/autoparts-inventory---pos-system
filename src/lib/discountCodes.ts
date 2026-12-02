@@ -1,4 +1,6 @@
 import type { DiscountCode, SalesInvoice, SalesPriceType } from "../types";
+import {moneyProportion} from '@partflow/decimal-money';
+import {financialErrorMessage} from './moneySafety';
 
 export type DiscountCodeResult =
   | { ok: true; code: DiscountCode; discount: number }
@@ -50,7 +52,9 @@ export function evaluateDiscountCode(args: {
     return { ok: false, error: "العميل استخدم الكود بالحد الأقصى" };
   }
 
-  const raw = code.type === "percentage" ? args.subtotal * code.value / 100 : code.value;
+  let raw:number;
+  try {raw=code.type === "percentage" ? moneyProportion(args.subtotal,code.value,100) : code.value;}
+  catch(error){return {ok:false,error:financialErrorMessage(error)||'invalid_money'};}
   const capped = code.maxDiscount ? Math.min(raw, code.maxDiscount) : raw;
-  return { ok: true, code, discount: Math.round(Math.min(args.subtotal, Math.max(0, capped)) * 100) / 100 };
+  return { ok: true, code, discount: Math.min(args.subtotal, Math.max(0, capped)) };
 }

@@ -1,0 +1,1711 @@
+import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createRequire } from "node:module";
+import type { Branch, BranchStock, CashEntry, CashierShift, Customer, DeliveryOrder, Product, PurchaseInvoice, PurchaseReturn, SalesInvoice, SalesReturn, StockMovement, Stocktake, StockTransfer, Supplier } from "../../../src/types";
+import { buildXlsx, type XlsxSheet } from "../../../src/lib/xlsx";
+import type { ImportReceipt, OpeningBalance, OpeningSettlement } from "../../../src/types/dataImport";
+import { authenticatedShellMarker, dismissWhatsNewIfPresent } from "../../helpers/electron-app";
+import { FirstRunScreen } from "../screens/FirstRunScreen";
+
+const require = createRequire(import.meta.url);
+const electronPath = process.env.PARTFLOW_AUDIT_ELECTRON ?? require("electron") as string;
+const { generateTotp } = require("../../../electron/mfa.cjs") as { generateTotp: (secret: string) => string };
+const bootstrap = path.resolve("tests/e2e/helpers/financialAuditBootstrap.cjs");
+const fixture = path.resolve("tests/e2e/helpers/financialAuditFixture.cjs");
+const key = "autoparts_inventory_v1::";
+
+type DiskState = {
+  products: Product[]; branchStocks: BranchStock[]; stockMovements: StockMovement[];
+  branches: Branch[]; customers: Customer[]; suppliers: Supplier[];
+  salesInvoices: SalesInvoice[]; purchaseInvoices: PurchaseInvoice[];
+  salesReturns: SalesReturn[]; purchaseReturns: PurchaseReturn[]; cashEntries: CashEntry[];
+  stocktakes: Stocktake[]; stockTransfers: StockTransfer[]; shifts: CashierShift[]; integrity: string;
+  deliveryOrders: DeliveryOrder[];
+  openingBalances: OpeningBalance[];
+  openingSettlements: OpeningSettlement[];
+  importReceipts: ImportReceipt[];
+  catalogVersion: number | null;
+};
+
+type Fault = { channel: string; drop?: boolean; capture?: boolean; match?: string; failKey?: string; failureStage?: string; requireMutationProof?: boolean; argument?: string; delayMs?: number; error?: string };
+
+async function auditShop(scenario = "base") {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "partflow-financial-e2e-")));
+  const env: NodeJS.ProcessEnv = {
+    ...process.env, NODE_ENV: "test", HW_E2E: "1", PARTFLOW_AUDIT_PROFILE: root,
+    HW_E2E_DB_PATH: path.join(root, "audit.sqlite"), TMP: root, TEMP: root,
+  };
+  const carrierFile = path.join(root, "bosta-sim.json");
+  const carrier = () => JSON.parse(fs.readFileSync(carrierFile, "utf8")) as {
+    created: Array<{ reference: string; cod: number }>; events: Array<{ id: string; payload: unknown }>; acks: string[];
+  };
+  if (scenario === "bosta-recovery") {
+    env.PARTFLOW_AUDIT_BOSTA = "1";
+    fs.writeFileSync(carrierFile, JSON.stringify({ created: [], events: [], acks: [] }));
+  } else delete env.PARTFLOW_AUDIT_BOSTA;
+  for (const name of ["ELECTRON_RENDERER_URL", "ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "PARTFLOW_FIN02_FAIL_STAGE",
+    "PARTFLOW_HARDENING_FAIL_SALE_STAGE", "PARTFLOW_FIN02_KILL_STAGE", "PARTFLOW_PAYMENT_KILL_STAGE"]) delete env[name];
+  const disk = (mode: "seed" | "inspect") => execFileSync(electronPath, [fixture, mode, root, scenario], {
+    env: { ...env, ELECTRON_RUN_AS_NODE: "1" }, encoding: "utf8", windowsHide: true, timeout: 25_000,
+  });
+  disk("seed");
+  const inspect = (): DiskState => {
+    const state = JSON.parse(disk("inspect")) as DiskState;
+    expect(state.integrity).toBe("ok");
+    return state;
+  };
+  let app: ElectronApplication;
+  let page: Page;
+  async function launch(username = "auditowner", firstRun = false) {
+    app = await electron.launch({ executablePath: electronPath, args: [bootstrap], env: env as Record<string, string>, timeout: 60_000 });
+    const mainErrors: string[] = [];
+    app.process().stderr?.on("data", chunk => mainErrors.push(String(chunk)));
+    try {
+      page = app.windows()[0] ?? await app.firstWindow({ timeout: 60_000 });
+    } catch (error) {
+      await test.info().attach("electron-startup", { body: mainErrors.join(""), contentType: "text/plain" });
+      await app.close().catch(() => {});
+      throw error;
+    }
+    expect(await app.evaluate(({ app }) => app.getPath("userData"))).toBe(path.join(root, "profile"));
+    await page.waitForLoadState("domcontentloaded");
+    if (firstRun) {
+      await expect(new FirstRunScreen(page).heading()).toBeVisible({ timeout: 30_000 });
+      return;
+    }
+    const login = page.locator('form input[autocomplete="username"]').first();
+    try {
+      await expect(login.or(authenticatedShellMarker(page)).first()).toBeVisible({ timeout: 60_000 });
+    } catch (error) {
+      await test.info().attach("startup", { body: await page.locator("body").innerText().catch(() => ""), contentType: "text/plain" });
+      await app.close().catch(() => {});
+      throw error;
+    }
+    if (await login.isVisible()) {
+      await login.fill(username);
+      await page.locator('input[type="password"]').first().fill("Audit2026-only!");
+      await page.getByRole("button", { name: "تسجيل الدخول", exact: true }).click();
+    }
+    await expect(authenticatedShellMarker(page)).toBeVisible({ timeout: 30_000 });
+    await dismissWhatsNewIfPresent(page);
+  }
+  await launch("auditowner", scenario === "migration-first-run");
+  return {
+    get page() { return page; },
+    async resize(width: number, height: number) {
+      await app.evaluate(({ BrowserWindow }, bounds) => BrowserWindow.getAllWindows()[0].setSize(bounds.width, bounds.height), { width, height });
+      await expect.poll(() => page.evaluate(({ width, height }) =>
+        Math.max(Math.abs(window.outerWidth - width), Math.abs(window.outerHeight - height)), { width, height })).toBeLessThanOrEqual(4);
+    },
+    async restart(username?: string) { await app.close(); await launch(username); },
+    async stopAfterAcknowledgement() {
+      const child = app.process();
+      const closed = app.waitForEvent("close");
+      const exited = new Promise<void>(resolve => child.once("exit", () => resolve()));
+      if (process.platform === "win32") {
+        execFileSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
+      } else child.kill("SIGKILL");
+      await Promise.all([closed, exited]);
+      let persisted: DiskState | undefined;
+      await expect.poll(() => {
+        try { persisted = inspect(); }
+        catch (error) {
+          // Windows can release the killed process's WAL mapping after its exit event.
+          if (process.platform !== "win32" || !String(error).includes("SQLITE_IOERR_TRUNCATE")) throw error;
+        }
+        return persisted;
+      }, { timeout: 15_000 }).toBeDefined();
+      await launch();
+      return persisted!;
+    },
+    async close() { await app.close().catch(() => {}); },
+    inspect,
+    async downloadFile(click: () => Promise<void>, valid: (bytes: Buffer) => boolean =
+      bytes => JSON.parse(bytes.toString("utf8")).enc === "aes-256-gcm") {
+      const target = path.join(root, "captured-download-" + crypto.randomUUID());
+      await app.evaluate(({ session }, target) => {
+        session.defaultSession.once("will-download", (_event, download) => {
+          download.setSavePath(target);
+        });
+      }, target);
+      await click();
+      await expect.poll(() => {
+        try { return valid(fs.readFileSync(target)); }
+        catch { return false; }
+      }, { timeout: 15_000 }).toBe(true);
+      return fs.readFileSync(target);
+    },
+    fault(config: Fault) { fs.writeFileSync(path.join(root, "fault.json"), JSON.stringify(config)); },
+    faultPending() { return fs.existsSync(path.join(root, "fault.json")); },
+    delayedReply() {
+      const marker = path.join(root, "delayed-reply.txt");
+      return fs.existsSync(marker) ? fs.readFileSync(marker, "utf8") : "";
+    },
+    captured() { return JSON.parse(fs.readFileSync(path.join(root, "captured.json"), "utf8")); },
+    carrier,
+    addCarrierEvent(id: string, payload: unknown) {
+      const state = carrier();
+      state.events.push({ id, payload });
+      fs.writeFileSync(carrierFile, JSON.stringify(state));
+    },
+  };
+}
+
+async function route(page: Page, destination: string) {
+  await page.evaluate(value => { location.hash = value; }, destination);
+}
+const button = (page: Page, name: string | RegExp) => page.getByRole("button", { name, exact: typeof name === "string" });
+const stock = (state: DiskState, branchId?: string, productId = "A100") => branchId
+  ? state.branchStocks.find(row => row.branchId === branchId && row.productId === productId)?.quantity ?? 0
+  : state.products.find(row => row.id === productId)?.quantity;
+
+function money(value: number): bigint {
+  const [whole, fraction = ""] = Math.abs(value).toString().split(".");
+  expect(fraction.length).toBeLessThanOrEqual(10);
+  const scaled = BigInt(whole) * 10_000_000_000n + BigInt(fraction.padEnd(10, "0"));
+  return value < 0 ? -scaled : scaled;
+}
+const drawer = (state: DiskState) => money(1000) + state.cashEntries
+  .filter(entry => !entry.paymentMethod || entry.paymentMethod === "cash")
+  .reduce((total, entry) => total + money(entry.amount), 0n);
+const supplierBalance = (state: DiskState) => state.purchaseInvoices
+  .reduce((balance, invoice) => balance + money(invoice.remaining) - money(invoice.overpayment ?? 0), 0n);
+
+async function fillPurchase(page: Page, quantity: number, unitCost: number, paid: number) {
+  await route(page, "/purchases/new");
+  await button(page, "إضافة بند").first().click();
+  await button(page, /اختر منتجاً أو ابحث/).first().click();
+  await button(page, /AUD A100/).last().click();
+  const inputs = page.locator('tbody input[type="number"]');
+  await inputs.nth(0).fill(String(quantity));
+  await inputs.nth(1).fill(String(unitCost));
+  await page.getByLabel("فرع الاستلام", { exact: true }).selectOption("other");
+  await page.locator('input[type="number"]').last().fill(String(paid));
+}
+
+async function fillSale(page: Page) {
+  await route(page, "/pos");
+  const search = page.getByPlaceholder("ابحث عن منتج بالاسم أو الرمز...");
+  await expect(search).toBeVisible();
+  const opening = page.getByPlaceholder("مثال: 500");
+  await opening.fill("1000");
+  await button(page, /بدء الوردية الآن/).click();
+  await search.fill("AUD A100");
+  const item = page.getByTestId("pos-product-tile").filter({ hasText: "AUD A100" });
+  for (let count = 0; count < 3; count++) await item.click();
+  await page.getByTestId("pos-customer-select").getByRole("button").first().click();
+  await button(page, /AUD Customer/).last().click();
+  await page.locator("label").filter({ hasText: "الخصم" }).locator("input").fill("10");
+  await page.locator("label").filter({ hasText: "المدفوع" }).locator("input").fill("100");
+  await page.getByRole("combobox", { name: "طريقة التحصيل المتوقعة" }).selectOption("cash");
+}
+
+async function submitTransfer(page: Page, quantity: number) {
+  await route(page, "/branches");
+  await button(page, /تحويل مخزون|تحويل جديد|نقل مخزون/).first().click();
+  const dialog = page.getByRole("dialog");
+  const pickBranch = dialog.getByRole("button", { name: "اختر الفرع", exact: true });
+  if (await pickBranch.count() === 2) {
+    await pickBranch.first().click();
+    await button(page, "AUD Main").last().click();
+  }
+  await pickBranch.first().click();
+  await button(page, "AUD Other").last().click();
+  await dialog.getByRole("button", { name: "اختر القطعة المراد تحويلها", exact: true }).click();
+  await button(page, /AUD A100/).last().click();
+  await dialog.locator('input[type="number"]').first().fill(String(quantity));
+  await dialog.getByRole("button", { name: "تنفيذ التحويل", exact: true }).click();
+  await expect(dialog).toBeHidden();
+}
+
+test("purchase recovers its original receipt after a dropped reply and restart", async () => {
+  test.setTimeout(180_000);
+  const shop = await auditShop();
+  try {
+    const expected = { total: 120, amountPaid: 50, remaining: 70, branchId: "other" };
+    const opening = shop.inspect();
+    expect([stock(opening), stock(opening, "main"), stock(opening, "other"), drawer(opening)]).toEqual([10, 10, 0, money(1000)]);
+    await fillPurchase(shop.page, 2, 60, 50);
+    for (const entity of ["purchaseInvoices", "cashEntries"]) {
+      shop.fault({ channel: "purchases:create", failKey: key + entity + "#0000" });
+      await button(shop.page, "حفظ الفاتورة").first().click();
+      await expect(shop.page.getByText("injected_failure_after_canonical_write").last()).toBeVisible();
+      const rejected = shop.inspect();
+      expect(rejected.purchaseInvoices).toEqual([]);
+      expect(rejected.stockMovements).toEqual([]);
+      expect([stock(rejected), drawer(rejected)]).toEqual([10, money(1000)]);
+    }
+    shop.fault({ channel: "purchases:create", drop: true, capture: true });
+    await button(shop.page, "حفظ الفاتورة").first().click();
+    await expect(shop.page.getByText(/تعذّر تأكيد نتيجة الحفظ/)).toBeVisible();
+    const posted = shop.inspect();
+    expect(posted.purchaseInvoices).toHaveLength(1);
+    const invoice = posted.purchaseInvoices[0];
+    expect(invoice).toMatchObject(expected);
+    expect(invoice.lines).toMatchObject([{ quantity: 2, price: 60 }]);
+    const command = shop.captured();
+    expect(command.operationId).toEqual(expect.any(String));
+    await shop.restart();
+    await route(shop.page, "/purchases/new");
+    await button(shop.page, "استعادة الفاتورة").click();
+    await expect(shop.page).toHaveURL(new RegExp(`#/purchases/${invoice.id}$`));
+    const conflict = await shop.page.evaluate(async original => window.desktopAPI!.purchases!.create({
+      ...original, invoice: { ...original.invoice, amountPaid: 49 },
+    }), command);
+    expect(conflict).toMatchObject({ ok: false, error: "invoice_operation_conflict" });
+    await shop.restart();
+    const recovered = shop.inspect();
+    expect([stock(recovered), stock(recovered, "main"), stock(recovered, "other"), drawer(recovered)]).toEqual([12, 10, 2, money(950)]);
+    expect(recovered.purchaseInvoices).toEqual([invoice]);
+    expect(recovered.stockMovements).toMatchObject([{ referenceId: invoice.id, quantity: 2 }]);
+    expect(recovered.cashEntries).toMatchObject([{ referenceId: invoice.id, amount: -50 }]);
+  } finally { await shop.close(); }
+});
+
+test("POS changes the price on each line and opens the discount code only when requested", async () => {
+  test.setTimeout(120_000);
+  const shop = await auditShop("pos-line-prices");
+  try {
+    await route(shop.page, "/pos");
+    await shop.page.getByPlaceholder("مثال: 500").fill("1000");
+    await button(shop.page, "بدء الوردية الآن").click();
+    const search = shop.page.getByPlaceholder("ابحث عن منتج بالاسم أو الرمز...");
+    for (const name of ["AUD A100", "AUD B200"]) {
+      await search.fill(name);
+      await shop.page.getByTestId("pos-product-tile").filter({ hasText: name }).click();
+    }
+    const first = shop.page.getByRole("combobox", { name: "نوع سعر AUD A100" });
+    const last = shop.page.getByRole("combobox", { name: "نوع سعر AUD B200" });
+    await first.selectOption("retail");
+    await last.selectOption("retail");
+    await last.selectOption("wholesale");
+    await expect(first).toHaveValue("retail");
+    await first.selectOption("wholesale");
+    await expect(first).toHaveValue("wholesale");
+    await expect(last).toHaveValue("wholesale");
+    const input = shop.page.getByRole("textbox", { name: "كود الخصم" });
+    await expect(input).toHaveCount(0);
+    await button(shop.page, "إضافة كود خصم").click();
+    await expect(input).toBeVisible();
+    await button(shop.page, "إخفاء كود الخصم").click();
+    await expect(input).toHaveCount(0);
+    await expect(shop.page.getByTestId("pos-checkout-actions")).toBeVisible();
+  } finally { await shop.close(); }
+});
+
+test("POS pins checkout and saves expected collection separately from the actual receipt", async () => {
+  test.setTimeout(180_000);
+  const shop = await auditShop("pos-checkout-credit");
+  try {
+    await route(shop.page, "/pos");
+    await shop.page.getByPlaceholder("مثال: 500").fill("1000");
+    await button(shop.page, "بدء الوردية الآن").click();
+    const search = shop.page.getByPlaceholder("ابحث عن منتج بالاسم أو الرمز...");
+    for (let index = 1; index <= 14; index++) {
+      const code = `CREDIT-${String(index).padStart(2, "0")}`;
+      await search.fill(code);
+      await shop.page.getByTestId("pos-product-tile").filter({ hasText: code }).click();
+    }
+    await shop.page.getByTestId("pos-customer-select").getByRole("button").first().click();
+    await button(shop.page, /AUD Customer/).last().click();
+    const items = shop.page.getByTestId("pos-checkout-scroll");
+    const primary = shop.page.getByTestId("pos-amount-due-card");
+    const secondary = shop.page.getByTestId("pos-items-total-card");
+    const actions = shop.page.getByTestId("pos-checkout-actions");
+    const terms = shop.page.getByRole("combobox", { name: "طريقة التحصيل المتوقعة" });
+    const date = shop.page.getByLabel("موعد السداد");
+    const checkout = button(shop.page, /إتمام البيع/);
+    for (const [width, height] of [[1280, 800], [1100, 720]]) {
+      await shop.resize(width, height);
+      await button(shop.page, "نقدي").click();
+      const pinned = await actions.boundingBox();
+      const mainCard = await primary.boundingBox();
+      const itemCard = await secondary.boundingBox();
+      expect(mainCard!.width).toBeGreaterThan(itemCard!.width);
+      await items.evaluate(element => { element.scrollTop = element.scrollHeight; });
+      await expect.poll(() => items.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+      expect(await actions.boundingBox()).toEqual(pinned);
+      expect(await primary.boundingBox()).toEqual(mainCard);
+      await button(shop.page, "آجل").click();
+      await expect(terms).toBeVisible();
+      const suggested = await date.evaluate(input => {
+        const value = new Date((input as HTMLInputElement).min + "T12:00:00Z");
+        value.setUTCDate(value.getUTCDate() + 7);
+        return value.toISOString().slice(0, 10);
+      });
+      await expect(date).toHaveValue(suggested);
+      expect(await primary.boundingBox()).toEqual(mainCard);
+      expect(await secondary.boundingBox()).toEqual(itemCard);
+      await expect(checkout).toBeInViewport();
+      await test.info().attach(`checkout-${width}x${height}`, { body: await shop.page.screenshot(), contentType: "image/png" });
+    }
+    await checkout.click();
+    await expect(shop.page.getByText("اختر طريقة التحصيل المتوقعة", { exact: true })).toBeVisible();
+    await terms.selectOption("instapay");
+    await date.fill("2000-01-01");
+    await shop.page.keyboard.press("F10");
+    await expect(shop.page.getByText("اختر موعد سداد من تاريخ البيع أو بعده", { exact: true })).toBeVisible();
+    expect(shop.inspect().salesInvoices).toEqual([]);
+    const promised = "2099-03-02";
+    await date.fill(promised);
+    await button(shop.page, "تعليق").click();
+    await button(shop.page, /الفواتير المعلّقة/).click();
+    await button(shop.page, "استعادة").click();
+    await expect(date).toHaveValue(promised);
+    await expect(terms).toHaveValue("instapay");
+    shop.fault({ channel: "sales:create", capture: true });
+    await shop.page.keyboard.press("F10");
+    await expect(button(shop.page, "عملية بيع جديدة")).toBeVisible();
+    const postedCommand = shop.captured();
+    const rejected = await shop.page.evaluate(async command => {
+      const sale = window.desktopAPI!.sales!;
+      return [
+        await sale.create({ ...command, operationId: "bad-credit-method", invoiceId: "bad-credit-method",
+          invoice: { ...command.invoice, expectedCollectionMethod: "other" } }),
+        await sale.create({ ...command, operationId: "bad-credit-date", invoiceId: "bad-credit-date",
+          invoice: { ...command.invoice, paymentDueDate: "2099-02-30" } }),
+      ];
+    }, postedCommand);
+    expect(rejected).toEqual([{ ok: false, error: "payment_method_unavailable" }, { ok: false, error: "invalid_sale_due_date" }]);
+    await shop.restart();
+    const saved = shop.inspect();
+    expect(saved.salesInvoices).toHaveLength(1);
+    const invoice = saved.salesInvoices[0];
+    expect(invoice).toMatchObject({ paymentDueDate: promised, expectedCollectionMethod: "instapay", remaining: 140000, amountReceived: 0 });
+    expect(saved.cashEntries).toEqual([]);
+    await route(shop.page, `/sales/${invoice.id}`);
+    await expect(shop.page.getByText("طريقة التحصيل المتوقعة", { exact: true })).toBeVisible();
+    await button(shop.page, "تسجيل دفعة").click();
+    const dialog = shop.page.getByRole("dialog", { name: "تسجيل دفعة" });
+    const actualMethod = dialog.getByRole("combobox");
+    await expect(actualMethod).toHaveValue("instapay");
+    await actualMethod.selectOption("card");
+    await dialog.getByRole("button", { name: "تسجيل", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await shop.restart();
+    const settled = shop.inspect();
+    expect(settled.salesInvoices[0]).toMatchObject({ remaining: 0, paymentLog: [{ amount: 140000, paymentMethod: "card" }] });
+    expect(settled.cashEntries).toMatchObject([{ amount: 140000, paymentMethod: "card", referenceId: invoice.id }]);
+  } finally { await shop.close(); }
+});
+
+test("POS delivery loads the selected customer's saved address on first open", async () => {
+  const shop = await auditShop("pos-delivery-customer");
+  try {
+    await route(shop.page, "/pos");
+    await shop.page.getByPlaceholder("مثال: 500").fill("1000");
+    await button(shop.page, "بدء الوردية الآن").click();
+    await shop.page.getByTestId("pos-customer-select").getByRole("button").first().click();
+    await button(shop.page, "AUD Customer").click();
+    await expect(shop.page.getByTestId("pos-customer-select")).toContainText("AUD Customer");
+    await button(shop.page, "استلام من الفرع").click();
+    const modal = shop.page.getByRole("dialog", { name: "إعداد التوصيل والشحن" });
+    await modal.getByRole("button", { name: "سائق الفرع", exact: true }).click();
+    await expect(modal.getByRole("combobox", { name: "عنوان العميل" })).toHaveValue("audit-shipping-address");
+    const save = modal.getByRole("button", { name: "حفظ وإغلاق" });
+    await expect(save).toBeDisabled();
+    await modal.getByRole("combobox", { name: "سائق الفرع" }).selectOption("audit-driver");
+    await save.click();
+    await button(shop.page, /سائق الفرع.*القاهرة/).click();
+    await modal.getByRole("button", { name: "شركة شحن", exact: true }).click();
+    await modal.getByRole("radio", { name: "AUD Local Carrier" }).click();
+    await expect(modal.getByText(/تم تطبيق سعر المحافظة/)).toBeVisible();
+    await expect(modal.getByText(/^45\.00\s/)).toBeVisible();
+    await save.click();
+    await button(shop.page, /يشحن بـ AUD Local Carrier/).click();
+    await modal.getByRole("button", { name: "استلام من الفرع", exact: true }).click();
+    await save.click();
+    await expect(button(shop.page, "استلام من الفرع")).toBeVisible();
+  } finally { await shop.close(); }
+});
+
+async function chooseDeliveryCustomer(page: Page, name: string) {
+  const picker = page.getByTestId("pos-customer-select");
+  await picker.getByRole("button").first().click();
+  await button(page, new RegExp(name)).last().click();
+  await expect(picker).toContainText(name);
+}
+
+test("POS delivery ignores late customer details and clears the previous address", async () => {
+  test.setTimeout(100_000);
+  const shop = await auditShop("pos-delivery-customer");
+  try {
+    await route(shop.page, "/pos");
+    await shop.page.getByPlaceholder("مثال: 500").fill("1000");
+    await button(shop.page, "بدء الوردية الآن").click();
+    const modal = shop.page.getByRole("dialog", { name: "إعداد التوصيل والشحن" });
+    const openPickup = () => button(shop.page, "استلام من الفرع").click();
+    const driver = modal.getByRole("button", { name: "سائق الفرع", exact: true });
+    const save = modal.getByRole("button", { name: "حفظ وإغلاق" });
+    const addresses = modal.getByRole("combobox", { name: "عنوان العميل" });
+    await openPickup();
+    await driver.click();
+    await expect(modal.getByText(/اختر العميل أولًا/)).toBeVisible();
+    await expect(save).toBeDisabled();
+    await shop.page.keyboard.press("Escape");
+
+    shop.fault({ channel: "query:catalog-detail", argument: "customer", delayMs: 12_000 });
+    await chooseDeliveryCustomer(shop.page, "AUD Customer");
+    await expect.poll(shop.faultPending).toBe(false);
+    await openPickup();
+    await driver.click();
+    await expect(modal.getByText(/جارٍ تحميل بيانات العميل/)).toBeVisible();
+    await shop.page.keyboard.press("Escape");
+    await chooseDeliveryCustomer(shop.page, "AUD Other Address");
+    await openPickup();
+    await driver.click();
+    await expect(addresses).toHaveValue("audit-other-address");
+    await expect.poll(shop.delayedReply).toBe("customer");
+    await expect(addresses).toHaveValue("audit-other-address");
+    await expect(modal.getByRole("option", { name: /عنوان المخزن/ })).toHaveCount(0);
+    await modal.getByRole("combobox", { name: "سائق الفرع" }).selectOption("audit-driver");
+    await save.click();
+    await expect(button(shop.page, /سائق الفرع.*المعادي/)).toBeVisible();
+
+    await chooseDeliveryCustomer(shop.page, "AUD Customer");
+    await expect(button(shop.page, /سائق الفرع.*المعادي/)).toHaveCount(0);
+    await button(shop.page, /^سائق الفرع$/).click();
+    await expect(addresses).toHaveValue("audit-shipping-address");
+    await expect(modal.getByRole("option", { name: /عنوان الفرع الثاني/ })).toHaveCount(0);
+  } finally { await shop.close(); }
+});
+
+test("POS delivery recovers a failed customer lookup and saves a new address durably", async () => {
+  test.setTimeout(120_000);
+  const shop = await auditShop("pos-delivery-customer");
+  try {
+    await route(shop.page, "/pos");
+    await shop.page.getByPlaceholder("مثال: 500").fill("1000");
+    await button(shop.page, "بدء الوردية الآن").click();
+    shop.fault({ channel: "query:catalog-detail", argument: "no-address", error: "query_failed" });
+    await chooseDeliveryCustomer(shop.page, "AUD No Address");
+    await button(shop.page, "استلام من الفرع").click();
+    const modal = shop.page.getByRole("dialog", { name: "إعداد التوصيل والشحن" });
+    const driver = modal.getByRole("button", { name: "سائق الفرع", exact: true });
+    const save = modal.getByRole("button", { name: "حفظ وإغلاق" });
+    await driver.click();
+    await expect(modal.getByRole("status")).toContainText("تعذّر تحميل بيانات العميل.");
+    await expect(save).toBeDisabled();
+    await modal.getByRole("button", { name: "إعادة المحاولة" }).click();
+    await expect(modal.getByText(/أضف عنوان توصيل للعميل/)).toBeVisible();
+    await expect(save).toBeDisabled();
+    await modal.getByRole("button", { name: "اختر المحافظة", exact: true }).click();
+    await button(shop.page, "القاهرة").click();
+    await modal.getByRole("button", { name: "اختر المدينة / المركز", exact: true }).click();
+    await button(shop.page, "المعادي").click();
+    await modal.getByPlaceholder("الشارع، رقم العقار، علامة مميزة").fill("شارع الاختبار 303");
+    await modal.getByRole("button", { name: "حفظ العنوان للعميل" }).click();
+    await expect(modal.getByRole("option", { name: /شارع الاختبار 303/ })).toHaveCount(1);
+    expect(shop.inspect().customers.find(row => row.id === "no-address")?.addresses).toMatchObject([
+      { governorate: "القاهرة", city: "المعادي", addressLine: "شارع الاختبار 303", isDefault: true },
+    ]);
+    await shop.restart();
+    await route(shop.page, "/pos");
+    await chooseDeliveryCustomer(shop.page, "AUD No Address");
+    await button(shop.page, "استلام من الفرع").click();
+    const reopened = shop.page.getByRole("dialog", { name: "إعداد التوصيل والشحن" });
+    await reopened.getByRole("button", { name: "سائق الفرع", exact: true }).click();
+    await expect(reopened.getByRole("combobox", { name: "عنوان العميل" }).locator("option:checked")).toHaveText(/شارع الاختبار 303/);
+    expect(shop.inspect().customers.find(row => row.id === "no-address")?.addresses).toHaveLength(1);
+  } finally { await shop.close(); }
+});
+
+test("new sales invoice delivery uses the address of the current customer", async () => {
+  const shop = await auditShop("pos-delivery-customer");
+  try {
+    await route(shop.page, "/sales/new");
+    await button(shop.page, "اختر العميل").click();
+    await button(shop.page, "AUD Customer").click();
+    await button(shop.page, "سائق الفرع").click();
+    const addresses = shop.page.getByRole("combobox", { name: "عنوان العميل" });
+    await expect(addresses).toHaveValue("audit-shipping-address");
+    await button(shop.page, "AUD Customer").click();
+    await button(shop.page, "AUD Other Address").click();
+    await expect(addresses).toHaveValue("audit-other-address");
+    await expect(shop.page.getByRole("option", { name: /عنوان المخزن/ })).toHaveCount(0);
+  } finally { await shop.close(); }
+});
+
+test("migration first run keeps the catalogue empty after restarting Electron", async () => {
+  test.setTimeout(150_000);
+  const shop = await auditShop("migration-first-run");
+  try {
+    await new FirstRunScreen(shop.page).createOwner("auditowner", "Audit2026-only!", true);
+    await expect(authenticatedShellMarker(shop.page)).toBeVisible();
+    await shop.restart();
+    const initial = shop.inspect();
+    expect(initial.catalogVersion).toBe(Number.MAX_SAFE_INTEGER);
+    expect([initial.products.length, initial.suppliers.length, initial.branchStocks.length, initial.cashEntries.length]).toEqual([0, 0, 0, 0]);
+    expect(initial.branches).toMatchObject([{ id: "branch_main", isMain: true, active: true }]);
+    await route(shop.page, "/backup-and-restore?mode=migration");
+    await expect(button(shop.page, "نقل من نظام آخر")).toBeVisible();
+    await expect(button(shop.page, "نقل من نظام آخر")).toHaveAttribute("aria-pressed", "true");
+    await expect(shop.page.getByRole("heading", { name: "بياناتك جاية منين؟" })).toBeVisible();
+    await expect(shop.page.getByRole("heading", { name: "قاعدة بيانات سهل" })).toBeVisible();
+    await expect(button(shop.page, "اسحب مباشرة من سهل")).toBeVisible();
+  } finally { await shop.close(); }
+});
+
+test("daily import rejects corrupt input and adds only approved new rows", async () => {
+  test.setTimeout(120_000);
+  const shop = await auditShop("daily-import");
+  try {
+    await route(shop.page, "/backup-and-restore");
+    await button(shop.page, "استيراد يومي").click();
+    await expect(shop.page.getByLabel("تاريخ بداية الأرصدة في PartFlow")).toBeHidden();
+    const picker = shop.page.getByLabel("اختر ملفات Excel أو CSV");
+    await picker.setInputFiles({ name: "broken.xlsx", mimeType: "application/octet-stream", buffer: Buffer.from("bad workbook") });
+    await expect(shop.page.getByRole("alert")).toContainText("تعذّر قراءة الملف");
+    const csv = (name: string, text: string) => ({ name: name + ".csv", mimeType: "text/csv", buffer: Buffer.from(text) });
+    await picker.setInputFiles([
+      csv("المنتجات", "الكود,الاسم,الكمية الأولية\nA100,محاولة تعديل,16\n0060,قطعة جديدة,3"),
+      csv("العملاء", "الكود,الاسم,الهاتف\n000101,عميل جديد,01012345678"),
+      csv("الموردين", "الكود,الاسم\n000202,مورد جديد"),
+    ]);
+    await button(shop.page, "متابعة وتغيير الدفعة").click();
+    await button(shop.page, "متابعة لربط البيانات").click();
+    await button(shop.page, "حفظ خريطة الأعمدة").click();
+    await expect(shop.page.getByText("تم حفظ خريطة الأعمدة")).toBeVisible();
+    await button(shop.page, "معاينة الدفعة").click();
+    await expect(button(shop.page, "متابعة للاعتماد")).toBeDisabled();
+    await button(shop.page, "النسخ الاحتياطي").click();
+    await button(shop.page, "نقل من نظام آخر").click();
+    await expect(shop.page.getByRole("heading", { name: "بياناتك جاية منين؟" })).toBeVisible();
+    await button(shop.page, "استيراد يومي").click();
+    await expect(shop.page.getByRole("heading", { name: "معاينة الدفعة" })).toBeVisible();
+    await button(shop.page, "الرجوع لربط البيانات").click();
+    await button(shop.page, "معاينة الدفعة").click();
+    await shop.page.getByRole("checkbox", { name: /تخطّي الصفوف/ }).check();
+    await button(shop.page, "متابعة للاعتماد").click();
+    await button(shop.page, "اعتماد الدفعة").click();
+    await expect(shop.page.getByText(/تم حفظ الدفعة/)).toBeVisible();
+    const matchReport = await shop.downloadFile(() => button(shop.page, "تنزيل المطابقة").click(),
+      bytes => bytes.toString("utf8").includes("تاريخ الاستيراد") && bytes.toString("utf8").includes("0060"));
+    expect(matchReport.toString("utf8")).toContain("0060");
+    await shop.restart();
+    const ledger = shop.inspect();
+    expect(ledger.products.find(row => row.code === "A100")).toMatchObject({ name: "AUD A100", quantity: 10 });
+    const added = ledger.products.find(row => row.code === "0060")!;
+    expect(added).toMatchObject({ name: "قطعة جديدة", quantity: 3 });
+    expect(ledger.branchStocks).toContainEqual(expect.objectContaining({ branchId: "main", productId: added.id, quantity: 3 }));
+    expect(ledger.customers.find(row => row.code === "000101")?.phone).toBe("01012345678");
+    expect(ledger.suppliers.find(row => row.code === "000202")?.name).toBe("مورد جديد");
+    expect(ledger.importReceipts).toMatchObject([{ mode: "daily", skipped: 1 }]);
+  } finally { await shop.close(); }
+});
+
+test("Sahl account report adds contacts to an active store without changing opening balances", async () => {
+  const shop = await auditShop("daily-import");
+  try {
+    const before = shop.inspect();
+    await route(shop.page, "/backup-and-restore?mode=migration");
+    await button(shop.page, "ملفات Excel من سهل").click();
+    const workspace = shop.page.getByRole("region", { name: "مساحة عمل النقل من نظام آخر" });
+    await workspace.getByLabel("اختر ملفات Excel أو CSV").setInputFiles({
+      name: "sahl-example.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      buffer: Buffer.from(buildXlsx([
+        { name: "Sheet1", headers: ["الحسابات"], rows: [
+          ["", "رقم الحساب", "اسم الحساب", "الرصيد الحالى", "الرصيد الحالى", "شيكات وأقساط", "شيكات وأقساط"],
+          ["", "رقم الحساب", "اسم الحساب", "عليه - مدين", "له - دائن", "عليه - مدين", "له - دائن", "طبيعة الحساب", "", "", "كود الحساب", "موبايل", "عنوان"],
+          [1, 102, "عميل اختباري", 125, 0, 0, 0, "عميل", "", "", "", "01012345678"],
+          [2, 201, "مورد اختباري", 0, 70, 0, 0, "مورد"],
+          [3, 103, "عميل مكرر", 5, 0, 0, 0, "عميل", "", "", "", "01012345678"],
+        ] },
+        { name: "Sheet2", headers: ["تقرير بضاعة مخزن"], rows: [
+          ["", "اسم الصنف", "الكمية", "سعر الشراء", "إجمالى سعر الشراء", "سعر البيع"],
+          [1, "قطعة اختبار", 2, 60, 120, 75],
+        ] },
+      ])),
+    });
+    await expect(workspace.getByText(/تقرير بضاعة المخزن المرفق يفتقد كود الصنف/)).toBeVisible();
+    await expect(workspace.getByLabel("تاريخ بداية الأرصدة في PartFlow")).toBeHidden();
+    await button(shop.page, "مراجعة إضافة العملاء والموردين").click();
+    await expect(workspace.getByText("0 منتج · 1 عميل · 1 مورد")).toBeVisible();
+    await expect(workspace.getByText(/خارج هذه الدفعة:.*مخزون الفروع.*الذمم الافتتاحية/)).toBeVisible();
+    const review = button(shop.page, "متابعة للاعتماد");
+    await expect(review).toBeDisabled();
+    await workspace.getByRole("checkbox", { name: /تخطّي الصفوف/ }).check();
+    await review.click();
+    await button(shop.page, "اعتماد الدفعة").click();
+    await expect(workspace.getByText(/تم حفظ الدفعة/)).toBeVisible();
+    await shop.restart();
+    await route(shop.page, "/backup-and-restore?mode=migration");
+    await expect(shop.page.getByRole("region", { name: "مساحة عمل النقل من نظام آخر" }).getByText(/تم حفظ الدفعة/)).toBeVisible();
+    const saved = shop.inspect();
+    expect(saved.customers.find(row => row.code === "102")).toMatchObject({ name: "عميل اختباري" });
+    expect(saved.suppliers.find(row => row.code === "201")).toMatchObject({ name: "مورد اختباري" });
+    expect(saved.customers.find(row => row.code === "103")).toBeUndefined();
+    expect(saved.openingBalances).toEqual(before.openingBalances);
+    expect(saved.branchStocks).toEqual(before.branchStocks);
+    expect(saved.cashEntries).toEqual(before.cashEntries);
+    expect(saved.importReceipts).toMatchObject([{ mode: "daily", skipped: 1 }]);
+  } finally { await shop.close(); }
+});
+
+test("backup workspace downloads Excel for an existing dataset", async () => {
+  const shop = await auditShop("daily-import");
+  try {
+    await route(shop.page, "/backup-and-restore");
+    await button(shop.page, "التصدير").click();
+    const file = await shop.downloadFile(() => button(shop.page, "تصدير Excel — المنتجات").click(),
+      bytes => bytes.subarray(0, 2).toString() === "PK" && bytes.includes(Buffer.from("AUD A100")));
+    const { readFiles } = require("../../../electron/import-file-worker.cjs");
+    const sheets = await readFiles([{ name: "products.xlsx", bytes: file }]);
+    expect(sheets[0].rows.some((row: { cells: string[] }) => row.cells.includes("AUD A100"))).toBe(true);
+    await expect(shop.page.getByRole("status").filter({ hasText: "تم تجهيز ملف Excel للتنزيل" })).toBeVisible();
+  } finally { await shop.close(); }
+});
+
+for (const format of ["xlsx", "csv"] as const) {
+  test(`external ${format} migration settles opening balances and survives a lost reply`, async () => {
+    test.setTimeout(240_000);
+    const shop = await auditShop("external-migration");
+    const sheets: XlsxSheet[] = [
+      { name: "المنتجات", headers: ["الكود", "الاسم", "عدد القطع في العبوة", "سعر الشراء", "متوسط التكلفة الافتتاحية للوحدة أو العبوة"], rows: [["0001", "صنف افتتاحي", 10, 60, 55.25]] },
+      { name: "العملاء", headers: ["الكود", "الاسم", "الهاتف"], rows: [["D01", "عميل الترحيل", "01012345678"]] },
+      { name: "الموردين", headers: ["الكود", "الاسم"], rows: [["S01", "مورد الترحيل"]] },
+      { name: "مخزون الفروع", headers: ["الكود", "الفرع", "العبوات أو الوحدات", "قطع مفردة"], rows: [["0001", "الفرع أ", 2, 3], ["0001", "الفرع ب", 1, 0]] },
+      { name: "الذمم الافتتاحية", headers: ["نوع الطرف", "الكود", "الفرع", "المبلغ"], rows: [["عميل", "D01", "الفرع أ", 125.50], ["مورد", "S01", "الفرع أ", 70]] },
+      { name: "الخزينة الافتتاحية", headers: ["الفرع", "المبلغ"], rows: [["الفرع أ", 1000]] },
+    ];
+    try {
+      await route(shop.page, "/backup-and-restore");
+      await button(shop.page, "نقل من نظام آخر").click();
+      await button(shop.page, format === "xlsx" ? "ملفات Excel من سهل" : "النقل من ملفات Excel أو CSV").click();
+      const workspace = shop.page.getByRole("region", { name: "مساحة عمل النقل من نظام آخر" });
+      const openingDate = workspace.getByLabel("تاريخ بداية الأرصدة في PartFlow");
+      await openingDate.fill("2026-01-12");
+      await expect(workspace.getByText("١٢ يناير ٢٠٢٦", { exact: true })).toBeVisible();
+      const files = format === "xlsx"
+        ? [{ name: "sample.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: Buffer.from(buildXlsx(sheets)) }]
+        : sheets.map(sheet => ({ name: sheet.name + ".csv", mimeType: "text/csv",
+          buffer: Buffer.from("\uFEFF" + [sheet.headers, ...sheet.rows].map(row => row.join(";")).join("\r\n")) }));
+      await workspace.getByLabel("اختر ملفات Excel أو CSV").setInputFiles(files);
+      await button(shop.page, format === "xlsx" ? "متابعة بالربط اليدوي" : "متابعة لربط البيانات").click();
+      if (format === "xlsx") {
+        await expect(button(shop.page, "معاينة الدفعة")).toBeDisabled();
+        for (const [index, kind] of ["products", "customers", "suppliers", "stock", "dues", "cash"].entries()) {
+          const sheet = workspace.locator("details").filter({ has: shop.page.locator("summary").filter({ hasText: sheets[index].name }) });
+          await sheet.locator("summary").click();
+          await sheet.getByLabel("نوع البيانات").selectOption(kind);
+        }
+      }
+      await button(shop.page, "معاينة الدفعة").click();
+      await shop.page.getByLabel("الفرع أ", { exact: true }).selectOption("main");
+      await shop.page.getByLabel("الفرع ب", { exact: true }).selectOption("other");
+      await button(shop.page, "معاينة الدفعة").click();
+      await expect(workspace.getByText("١٢٧٫٠٧٥ EGP", { exact: true })).toBeVisible();
+      await expect(workspace.getByText("٥٥٫٢٥ EGP", { exact: true })).toBeVisible();
+      await button(shop.page, "متابعة للاعتماد").click();
+      await expect(workspace.getByText("١٢ يناير ٢٠٢٦", { exact: true })).toBeVisible();
+      for (const failureStage of ["after_write", "before_commit"]) {
+        shop.fault({ channel: "data-import:commit", failureStage });
+        await button(shop.page, "اعتماد الدفعة").click();
+        await expect(shop.page.getByRole("alert")).toContainText(`injected_import_${failureStage === "after_write" ? "write" : "commit"}`);
+        const empty = shop.inspect();
+        expect([empty.products.length, empty.openingBalances.length, empty.cashEntries.length, empty.importReceipts.length]).toEqual([0, 0, 0, 0]);
+      }
+      shop.fault({ channel: "data-import:commit", capture: true, drop: true });
+      await button(shop.page, "اعتماد الدفعة").click();
+      await expect(shop.page.getByRole("alert")).toContainText("تعذّر تأكيد نتيجة الحفظ");
+      await shop.restart();
+      await route(shop.page, "/backup-and-restore");
+      await button(shop.page, "استيراد يومي").click();
+      await expect(shop.page.getByText(/تم حفظ الدفعة/)).toBeHidden();
+      await button(shop.page, "نقل من نظام آخر").click();
+      await expect(shop.page.getByText(/تم حفظ الدفعة/)).toBeVisible();
+      const reconciliation = await shop.downloadFile(() => button(shop.page, "تنزيل المطابقة").click(),
+        bytes => bytes.toString("utf8").includes("127.075"));
+      expect(reconciliation.toString("utf8")).toContain("0001,2,3,23,55.25");
+      const request = shop.captured();
+      const replay = await shop.page.evaluate(input => window.desktopAPI!.dataImport.commit(input), request);
+      expect(replay).toMatchObject({ ok: true, replayed: true });
+      const migrated = shop.inspect();
+      expect(migrated.importReceipts).toHaveLength(1);
+      expect(migrated.products).toMatchObject([{ code: "0001", quantity: 3, looseQuantity: 3, purchasePrice: 60, avgCost: 55.25 }]);
+      expect(migrated.branchStocks).toEqual(expect.arrayContaining([
+        expect.objectContaining({ branchId: "main", quantity: 2, looseQuantity: 3 }),
+        expect.objectContaining({ branchId: "other", quantity: 1, looseQuantity: 0 }),
+      ]));
+      expect(migrated.stockMovements).toEqual(expect.arrayContaining([
+        expect.objectContaining({ branchId: "main", quantity: 2, looseDelta: 3, openingUnitCost: 55.25, referenceId: migrated.importReceipts[0].id }),
+        expect.objectContaining({ branchId: "other", quantity: 1, looseDelta: 0, openingUnitCost: 55.25, referenceId: migrated.importReceipts[0].id }),
+      ]));
+      expect(migrated.customers.find(c => c.code === "D01")?.phone).toBe("01012345678");
+      const changedReplay = await shop.page.evaluate(input => window.desktopAPI!.dataImport.commit(input),
+        { ...request, fingerprint: "different" });
+      expect(changedReplay).toEqual({ ok: false, error: "import_operation_conflict" });
+      await route(shop.page, "/dues");
+      const panel = shop.page.getByRole("region", { name: "الأرصدة الافتتاحية" });
+      for (const [label, amount] of [["تحصيل افتتاحي", "25.50"], ["سداد افتتاحي", "20"]]) {
+        await panel.getByRole("button", { name: label }).click();
+        await panel.getByLabel("مبلغ التسوية").fill(amount);
+        await panel.getByRole("button", { name: "حفظ التسوية" }).click();
+        await expect(panel.getByText("تم حفظ التسوية", { exact: true })).toBeVisible();
+      }
+      await shop.restart();
+      const settled = shop.inspect();
+      expect(settled.openingBalances.map(row => money(row.remaining))).toEqual([money(100), money(50)]);
+      expect(settled.openingSettlements).toHaveLength(2);
+      expect(settled.cashEntries.reduce((sum, row) => sum + money(row.amount), 0n)).toBe(money(1005.50));
+      expect(settled.cashEntries.map(row => row.type)).toEqual(["adjustment", "adjustment", "adjustment"]);
+      expect([settled.salesInvoices.length, settled.purchaseInvoices.length]).toEqual([0, 0]);
+      if (format === "xlsx") {
+        const customer = settled.customers.find(c => c.code === "D01")!;
+        await route(shop.page, `/customers/${customer.id}/statement`);
+        await expect(shop.page.getByText(/^رصيد افتتاحي ·/)).toBeVisible();
+        await expect(shop.page.getByText(/^تسوية رصيد افتتاحي ·/)).toBeVisible();
+        await route(shop.page, "/backup-and-restore");
+        await shop.page.getByText("حماية النسخة بكلمة سر", { exact: true }).click();
+        await shop.page.getByLabel("كلمة سر النسخة (اختياري)").fill("Audit migration archive");
+        const archive = await shop.downloadFile(() => button(shop.page, "تنزيل نسخة احتياطية").click());
+        expect(JSON.parse(archive.toString("utf8"))).toMatchObject({ enc: "aes-256-gcm" });
+        await button(shop.page, "استعادة نسخة").click();
+        await shop.page.locator('input[type="file"][accept=".json,.hwbak"]').setInputFiles({
+          name: "migration-audit.hwbak", mimeType: "application/octet-stream", buffer: archive,
+        });
+        await shop.page.getByLabel("كلمة سر النسخة المحلية").fill("Audit migration archive");
+        await button(shop.page, "متابعة للاستعادة").click();
+        const reloaded = shop.page.waitForEvent("load");
+        await shop.page.getByRole("dialog", { name: "استعادة نسخة احتياطية" })
+          .getByRole("button", { name: "استبدال كل البيانات", exact: true }).click();
+        await reloaded;
+        const restored = shop.inspect();
+        expect(restored.openingBalances).toEqual(settled.openingBalances);
+        expect(restored.openingSettlements).toEqual(settled.openingSettlements);
+        expect(restored.importReceipts).toEqual(settled.importReceipts);
+        expect(restored.cashEntries).toEqual(settled.cashEntries);
+        await shop.restart("auditstaff");
+        const denied = await shop.page.evaluate(async balanceId => ({
+          read: await window.desktopAPI!.dataImport.read([]),
+          balances: await window.desktopAPI!.openingBalances.list(),
+          raw: await window.desktopAPI!.storage.getCollection!("openingBalances"),
+          settle: await window.desktopAPI!.openingBalances.settle({ balanceId, amount: 1, operationId: "branch-denied", method: "cash" }),
+        }), restored.openingBalances[0].id);
+        expect(denied).toEqual({
+          read: { ok: false, error: "not_authorized" }, balances: { ok: true, balances: [], settlements: [] }, raw: {},
+          settle: { ok: false, error: "branch_access_denied" },
+        });
+      }
+    } finally { await shop.close(); }
+  });
+}
+
+test("POS recovers a committed sale without letting shutdown overwrite stock", async () => {
+  test.setTimeout(180_000);
+  const shop = await auditShop();
+  try {
+    await fillSale(shop.page);
+    for (const entity of ["salesInvoices", "cashEntries"]) {
+      shop.fault({ channel: "sales:create", failKey: key + entity + "#0000" });
+      await button(shop.page, /إتمام البيع/).click();
+      await expect(shop.page.getByText("sale_failed").last()).toBeVisible();
+      const rejected = shop.inspect();
+      expect(rejected.salesInvoices).toEqual([]);
+      expect(rejected.stockMovements).toEqual([]);
+      expect([stock(rejected), drawer(rejected)]).toEqual([10, money(1000)]);
+    }
+    shop.fault({ channel: "sales:create", drop: true, capture: true });
+    await button(shop.page, /إتمام البيع/).click();
+    await expect(shop.page.getByText(/تعذّر تأكيد نتيجة الحفظ/)).toBeVisible();
+    const posted = shop.inspect();
+    expect(posted.salesInvoices).toHaveLength(1);
+    const invoice = posted.salesInvoices[0];
+    expect(invoice).toMatchObject({ total: 289.97, amountReceived: 100, remaining: 189.97 });
+    const command = shop.captured();
+    await shop.restart();
+    await route(shop.page, "/pos");
+    await button(shop.page, "استعادة الفاتورة").click();
+    await expect(button(shop.page, "عملية بيع جديدة")).toBeVisible();
+    const replay = await shop.page.evaluate(original => window.desktopAPI!.sales!.create(original), command);
+    expect(replay).toMatchObject({ ok: true, replayed: true, invoice: { id: invoice.id, invoiceNumber: invoice.invoiceNumber } });
+    const conflict = await shop.page.evaluate(original => window.desktopAPI!.sales!.create({
+      ...original, invoice: { ...original.invoice, amountReceived: 99 },
+    }), command);
+    expect(conflict).toMatchObject({ ok: false, error: "invoice_operation_conflict" });
+    await shop.restart();
+    const recovered = shop.inspect();
+    expect([stock(recovered), stock(recovered, "main"), drawer(recovered)]).toEqual([7, 7, money(1100)]);
+    expect(recovered.salesInvoices).toEqual([invoice]);
+    expect(recovered.stockMovements).toMatchObject([{ referenceId: invoice.id, quantity: -3 }]);
+    expect(recovered.cashEntries).toMatchObject([{ referenceId: invoice.id, amount: 100 }]);
+  } finally { await shop.close(); }
+});
+
+for (const split of [[3], [1, 2], [1, 1, 1]]) {
+  test(`reference sale closes exactly after returns ${split.join(" + ")}`, async () => {
+    test.setTimeout(180_000);
+    const shop = await auditShop();
+    try {
+      await fillSale(shop.page);
+      await button(shop.page, /إتمام البيع/).click();
+      await expect(button(shop.page, "عملية بيع جديدة")).toBeVisible();
+      const original = shop.inspect().salesInvoices[0];
+      await route(shop.page, `/sales/${original.id}`);
+      await button(shop.page, "تسجيل دفعة").click();
+      const payment = shop.page.getByRole("dialog");
+      await payment.locator('input[type="number"]').fill("50");
+      await payment.getByRole("button", { name: "تسجيل", exact: true }).click();
+      await expect(payment).toBeHidden();
+      const collected = shop.inspect();
+      expect([stock(collected), drawer(collected)]).toEqual([7, money(1150)]);
+      expect(collected.salesInvoices[0]).toMatchObject({ total: 289.97, remaining: 139.97, amountReceived: 150 });
+      const profitBefore = await shop.page.evaluate(async () => {
+        const dashboard = await window.desktopAPI!.storage.getDashboardSummary!() as { stats: { grossProfitMonth: number } };
+        return dashboard.stats.grossProfitMonth;
+      });
+      expect(profitBefore).toBeCloseTo(139.97, 6);
+      for (let index = 0; index < split.length; index++) {
+        await route(shop.page, `/sales/${original.id}`);
+        await button(shop.page, /مرتجع/).first().click();
+        const dialog = shop.page.getByRole("dialog");
+        await dialog.locator('input[type="number"]').first().fill(String(split[index]));
+        const save = dialog.getByRole("button", { name: "اعتماد المرتجع", exact: true });
+        if (split.length === 1) {
+          for (const failedEntity of ["salesReturns", "stockMovements"]) {
+            shop.fault({ channel: "storage:set-batch", match: key + "salesReturns#0000", failKey: key + failedEntity + "#0000" });
+            await save.click();
+            await expect(shop.page.getByText("تعذّر حفظ مرتجع المبيعات.").last()).toBeVisible();
+            expect(await dialog.isVisible()).toBe(true);
+            const rejected = shop.inspect();
+            expect(rejected.salesReturns).toEqual([]);
+            expect(rejected.salesInvoices).toEqual(collected.salesInvoices);
+            expect(rejected.stockMovements).toEqual(collected.stockMovements);
+            expect(rejected.cashEntries).toEqual(expect.arrayContaining(collected.cashEntries));
+            expect(rejected.cashEntries).toHaveLength(collected.cashEntries.length);
+            expect(stock(rejected, "main")).toBe(7);
+          }
+          shop.fault({ channel: "storage:set-batch", match: key + "salesReturns#0000", drop: true });
+        }
+        await save.click();
+        await expect(dialog).toBeHidden();
+        await shop.restart();
+      }
+      const state = shop.inspect();
+      expect([stock(state), stock(state, "main"), drawer(state)]).toEqual([10, 10, money(1000)]);
+      expect(state.salesInvoices[0]).toMatchObject({ id: original.id, amountReceived: 0, remaining: 0, total: 289.97 });
+      expect(state.salesReturns).toHaveLength(split.length);
+      const refundIds = new Set(state.salesReturns.map(ret => ret.id));
+      expect(state.salesReturns.reduce((total, ret) => total + money(ret.total), 0n)).toBe(money(289.97));
+      for (const ret of state.salesReturns) {
+        expect(ret).toMatchObject({ originalInvoiceId: original.id, lines: [{ sourceLineId: original.lines[0].id, costPrice: 50 }] });
+        expect(state.stockMovements).toContainEqual(expect.objectContaining({ referenceId: ret.id, quantity: ret.lines[0].quantity }));
+      }
+      const payouts = state.cashEntries.filter(row => row.referenceId && refundIds.has(row.referenceId));
+      expect(payouts.every(row => row.paymentMethod === "cash")).toBe(true);
+      expect(payouts.reduce((total, row) => total - money(row.amount), 0n)).toBe(money(150));
+      const report = await shop.page.evaluate(async () => window.desktopAPI!.query!.page("salesInvoices", { salesNet: true }));
+      expect(report).toMatchObject({ ok: true, totals: { total: 0 } });
+      const profitAfter = await shop.page.evaluate(async () => {
+        const dashboard = await window.desktopAPI!.storage.getDashboardSummary!() as { stats: { grossProfitMonth: number } };
+        return dashboard.stats.grossProfitMonth;
+      });
+      expect(profitAfter).toBe(0);
+    } finally { await shop.close(); }
+  });
+}
+
+test("BU05 purchase return lowers only the receiving branch and creates supplier credit", async () => {
+  test.setTimeout(240_000);
+  const shop = await auditShop();
+  try {
+    await fillPurchase(shop.page, 2, 60, 120);
+    await button(shop.page, "حفظ الفاتورة").first().click();
+    await expect(shop.page).toHaveURL(/#\/purchases\/(?!new).+/);
+    await fillPurchase(shop.page, 3, 80, 0);
+    await button(shop.page, "حفظ الفاتورة").first().click();
+    await expect(shop.page).toHaveURL(/#\/purchases\/(?!new).+/);
+    for (const amount of [50, 190]) {
+      await button(shop.page, "تسجيل دفعة").click();
+      const payment = shop.page.getByRole("dialog");
+      await payment.locator('input[type="number"]').first().fill(String(amount));
+      await payment.getByRole("button", { name: /تسجيل|حفظ|سداد/ }).last().click();
+      await expect(payment).toBeHidden();
+    }
+    const opening = shop.inspect();
+    expect([stock(opening), stock(opening, "main"), stock(opening, "other"), drawer(opening), supplierBalance(opening)])
+      .toEqual([15, 10, 5, money(640), 0n]);
+    const original = opening.purchaseInvoices.find(invoice => invoice.total === 240)!;
+    await button(shop.page, /إنشاء مرتجع|مرتجع/).first().click();
+    const dialog = shop.page.getByRole("dialog");
+    await dialog.locator('input[type="number"]').first().fill("1");
+    const save = dialog.getByRole("button", { name: "اعتماد المرتجع", exact: true });
+    for (const row of ["purchaseReturns#0000", "branchStocks#0000"]) {
+      shop.fault({ channel: "storage:set-batch", requireMutationProof: true, match: key + "purchaseReturns#0000", failKey: key + row });
+      await save.click();
+      await expect.poll(shop.faultPending).toBe(false);
+      await expect(shop.page.getByText("تعذّر حفظ مرتجع المشتريات.").last()).toBeVisible();
+      await expect(dialog).toBeVisible();
+      const rejected = shop.inspect();
+      expect(rejected.purchaseReturns).toEqual([]);
+      for (const name of ["purchaseInvoices", "branchStocks", "stockMovements", "cashEntries"] as const) {
+        expect(rejected[name]).toHaveLength(opening[name].length);
+        expect(rejected[name]).toEqual(expect.arrayContaining(opening[name]));
+      }
+      expect([drawer(rejected), supplierBalance(rejected)]).toEqual([money(640), 0n]);
+    }
+    shop.fault({ channel: "storage:set-batch", requireMutationProof: true, match: key + "purchaseReturns#0000", drop: true });
+    await save.click();
+    await expect(dialog).toBeHidden();
+    expect(shop.faultPending()).toBe(false);
+    await shop.restart();
+    const state = shop.inspect();
+    expect([stock(state), stock(state, "main"), stock(state, "other"), drawer(state), supplierBalance(state)])
+      .toEqual([14, 10, 4, money(640), money(-80)]);
+    expect(state.purchaseReturns).toHaveLength(1);
+    const returned = state.purchaseReturns[0];
+    expect(returned).toMatchObject({ originalInvoiceId: original.id, total: 80, lines: [{ sourceLineId: original.lines[0].id, quantity: 1 }] });
+    expect(state.stockMovements).toContainEqual(expect.objectContaining({ referenceId: returned.id, branchId: "other", quantity: -1 }));
+    expect(state.cashEntries).toEqual(expect.arrayContaining(opening.cashEntries));
+    expect(state.cashEntries).toHaveLength(opening.cashEntries.length);
+  } finally { await shop.close(); }
+});
+
+test("sales edit and cancellation acknowledge only committed stock, cash and invoice changes", async () => {
+  test.setTimeout(240_000);
+  const shop = await auditShop();
+  try {
+    await fillSale(shop.page);
+    await button(shop.page, /إتمام البيع/).click();
+    await expect(button(shop.page, "عملية بيع جديدة")).toBeVisible();
+    const posted = shop.inspect();
+    const invoice = posted.salesInvoices[0];
+    await route(shop.page, `/sales/${invoice.id}/edit`);
+    const dueDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    await shop.page.locator('input[type="date"]').last().fill(dueDate);
+    await shop.page.locator('tbody input[type="number"]').first().fill("2");
+    const save = button(shop.page, "حفظ التعديلات").first();
+    for (const row of ["salesInvoices#0000", "stockMovements#0000"]) {
+      shop.fault({ channel: "storage:set-batch", requireMutationProof: true, match: key + "salesInvoices#0000", failKey: key + row });
+      await save.click();
+      await expect.poll(shop.faultPending).toBe(false);
+      await expect(shop.page.getByText("تعذّر حفظ تعديل فاتورة المبيعات.").last()).toBeVisible();
+      const rejected = shop.inspect();
+      expect(rejected.salesInvoices).toEqual(posted.salesInvoices);
+      expect(rejected.stockMovements).toEqual(posted.stockMovements);
+      expect([stock(rejected, "main"), drawer(rejected)]).toEqual([7, money(1100)]);
+    }
+    shop.fault({ channel: "storage:set-batch", requireMutationProof: true, match: key + "salesInvoices#0000", drop: true });
+    await save.click();
+    await expect(shop.page).toHaveURL(new RegExp(`#/sales/${invoice.id}$`));
+    await shop.restart();
+    const edited = shop.inspect();
+    expect([stock(edited, "main"), drawer(edited)]).toEqual([8, money(1100)]);
+    expect(edited.salesInvoices[0]).toMatchObject({ id: invoice.id, total: 189.98, remaining: 89.98, amountReceived: 100 });
+    expect(edited.stockMovements.filter(row => row.referenceId === invoice.id).reduce((total, row) => total + row.quantity, 0)).toBe(-2);
+
+    await route(shop.page, `/sales/${invoice.id}`);
+    await button(shop.page, "إلغاء").first().click();
+    const cancellation = shop.page.getByRole("dialog");
+    const refund = cancellation.getByRole("button", { name: "رد المبلغ بوسيلته الأصلية", exact: true });
+    for (const row of ["stockMovements#0000", "cashEntries#0000"]) {
+      shop.fault({ channel: "storage:set-batch", requireMutationProof: true, match: key + "salesInvoices#0000", failKey: key + row });
+      await refund.click();
+      await expect.poll(shop.faultPending).toBe(false);
+      await expect(shop.page.getByText("تعذّر حفظ إلغاء الفاتورة.").last()).toBeVisible();
+      await expect(cancellation).toBeVisible();
+      const rejected = shop.inspect();
+      expect(rejected.salesInvoices).toEqual(edited.salesInvoices);
+      expect(rejected.stockMovements).toEqual(edited.stockMovements);
+      expect([stock(rejected, "main"), drawer(rejected)]).toEqual([8, money(1100)]);
+    }
+    shop.fault({ channel: "storage:set-batch", requireMutationProof: true, match: key + "salesInvoices#0000", drop: true });
+    await refund.click();
+    await expect(cancellation).toBeHidden();
+    expect(shop.faultPending()).toBe(false);
+    await shop.restart();
+    const cancelled = shop.inspect();
+    expect([stock(cancelled), stock(cancelled, "main"), drawer(cancelled)]).toEqual([10, 10, money(1000)]);
+    expect(cancelled.salesInvoices[0]).toMatchObject({ id: invoice.id, cancelled: true, remaining: 0, amountReceived: 0 });
+    expect(cancelled.cashEntries).toContainEqual(expect.objectContaining({ referenceId: invoice.id, amount: -100, paymentMethod: "cash" }));
+    expect(cancelled.stockMovements.filter(row => row.referenceId === invoice.id).reduce((total, row) => total + row.quantity, 0)).toBe(0);
+  } finally { await shop.close(); }
+});
+
+test("stocktake and branch transfer commit their balance changes, document and ledger together", async () => {
+  test.setTimeout(300_000);
+  const shop = await auditShop("stock");
+  try {
+    await route(shop.page, "/stocktakes/audit-stocktake");
+    await button(shop.page, "تطبيق الجردة").click();
+    const dialog = shop.page.getByRole("dialog");
+    const confirm = dialog.getByRole("button", { name: "تطبيق", exact: true });
+    for (const row of ["stocktakes", "branchStocks#0000"]) {
+      shop.fault({ channel: "stock:apply-take", failKey: key + row });
+      await confirm.click();
+      await expect(shop.page.getByText("تعذّر اعتماد الجرد. راجع الكميات والفرع ثم أعد المحاولة.").last()).toBeVisible();
+      const rejected = shop.inspect();
+      expect([stock(rejected, "main"), stock(rejected, "other"), stock(rejected, "main", "B200")]).toEqual([8, 2, 5]);
+      expect(rejected.stocktakes[0].status).toBe("draft");
+      expect(rejected.stockMovements).toEqual([]);
+    }
+    shop.fault({ channel: "stock:apply-take", drop: true });
+    await confirm.click();
+    await expect(shop.page.getByText(/تم تطبيق هذه الجردة/)).toBeVisible();
+    await shop.restart();
+    const applied = shop.inspect();
+    expect([stock(applied), stock(applied, "main"), stock(applied, "other"), stock(applied, "main", "B200")]).toEqual([12, 10, 2, 4]);
+    expect(applied.stocktakes[0].status).toBe("applied");
+    expect(applied.stockMovements).toEqual(expect.arrayContaining([
+      expect.objectContaining({ productId: "A100", branchId: "main", referenceId: "audit-stocktake", quantity: 2 }),
+      expect.objectContaining({ productId: "B200", branchId: "main", referenceId: "audit-stocktake", quantity: -1 }),
+    ]));
+
+    // IPC checks the command and both transfer legs independently of the UI.
+    const date = new Date().toISOString().slice(0, 10);
+    const command = { productId: "A100", productName: "AUD A100", fromBranchId: "main", toBranchId: "other", date };
+    const transfer = (operationId: string, quantity: number, failureStage?: string) =>
+      shop.page.evaluate(input => window.desktopAPI!.inventory!.transfer!(input), { ...command, operationId, quantity, failureStage });
+    for (const stage of ["after_document", "after_stock"]) {
+      expect(await transfer("transfer-partial", 3, stage)).toMatchObject({ ok: false });
+      const unchanged = shop.inspect();
+      expect(unchanged.stockTransfers).toEqual([]);
+      expect(unchanged.branchStocks).toEqual(applied.branchStocks);
+      expect(unchanged.stockMovements).toEqual(applied.stockMovements);
+    }
+    shop.fault({ channel: "stock:transfer", capture: true, drop: true });
+    await submitTransfer(shop.page, 3);
+    const first = shop.captured();
+    const afterForcedStop = await shop.stopAfterAcknowledgement();
+    expect([stock(afterForcedStop), stock(afterForcedStop, "main"), stock(afterForcedStop, "other")]).toEqual([12, 7, 5]);
+    const afterPartial = shop.inspect();
+    expect([stock(afterPartial), stock(afterPartial, "main"), stock(afterPartial, "other")]).toEqual([12, 7, 5]);
+    const replay = await shop.page.evaluate(input => window.desktopAPI!.inventory!.transfer!(input), first);
+    expect(replay).toMatchObject({ ok: true, transfer: { id: first.operationId, quantity: 3 } });
+    const changedTransfer = await shop.page.evaluate(input => window.desktopAPI!.inventory!.transfer!({ ...input, quantity: 4 }), first);
+    expect(changedTransfer).toMatchObject({ ok: false, error: "stock_transfer_conflict" });
+    await submitTransfer(shop.page, 7);
+    expect(await transfer("transfer-overdraw", 1)).toMatchObject({ ok: false, error: "insufficient_branch_stock" });
+    await shop.restart();
+    const state = shop.inspect();
+    expect([stock(state), stock(state, "main"), stock(state, "other")]).toEqual([12, 0, 12]);
+    expect(state.stockTransfers).toHaveLength(2);
+    expect(state.stockMovements).toHaveLength(6);
+    for (const record of state.stockTransfers) {
+      expect(state.stockMovements.filter(move => move.referenceId === record.id)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ branchId: "main", quantity: -record.quantity, referenceType: "transfer" }),
+        expect.objectContaining({ branchId: "other", quantity: record.quantity, referenceType: "transfer" }),
+      ]));
+    }
+  } finally { await shop.close(); }
+});
+
+test("overnight shift includes both Cairo dates and keeps card out of the drawer", async () => {
+  test.setTimeout(120_000);
+  const shop = await auditShop("overnight");
+  try {
+    expect(drawer(shop.inspect())).toBe(money(1080));
+    await route(shop.page, "/shifts");
+    const shift = shop.page.getByRole("row").filter({ has: shop.page.getByRole("cell", { name: "#1", exact: true }) });
+    await shift.getByRole("button", { name: "عرض التقرير", exact: true }).click();
+    const report = shop.page.getByRole("dialog", { name: /X-Report/ });
+    await expect(report.getByText("+ تحصيلات المبيعات النقدية:", { exact: true }).locator("..")).toContainText("100.00");
+    await expect(report.getByText("فيزا / ماكينة:", { exact: true }).locator("..")).toContainText("50.00");
+    await expect(report.getByText("إجمالي المبيعات الكامل:", { exact: true }).locator("..")).toContainText("200.00");
+    await expect(report.getByText(/1,080\.00/).first()).toBeVisible();
+    await report.getByRole("button", { name: "إغلاق", exact: true }).click();
+    await shift.getByRole("button", { name: "تقفيل", exact: true }).click();
+    const close = shop.page.getByRole("dialog", { name: /إغلاق وتقفيل الوردية/ });
+    await close.getByPlaceholder("اكتب نتيجة عدّ الدرج").fill("1080");
+    const actuals = await close.getByLabel(/^التحصيل الفعلي — /).all();
+    expect(actuals.length).toBeGreaterThan(0);
+    for (const actual of actuals) {
+      const title = await actual.getAttribute("aria-label");
+      await actual.fill(title?.includes("فيزا") ? "50" : "0");
+    }
+    await close.getByRole("button", { name: "تأكيد وتقفيل الوردية (Z-Report)", exact: true }).click();
+    const closingReport = shop.page.getByRole("dialog", { name: /Z-Report/ });
+    await expect(closingReport.getByText(/1,080\.00/).first()).toBeVisible();
+    await shop.restart();
+    const persisted = shop.inspect();
+    expect(drawer(persisted)).toBe(money(1080));
+    expect(persisted.shifts.find(row => row.id === "overnight")).toMatchObject({
+      status: "closed", expectedCash: 1080, closingCashActual: 1080, difference: 0,
+      totalSalesAmount: 200, closingPaymentMethodActuals: { card: 50 }, paymentMethodDifferences: { card: 0 },
+    });
+    await route(shop.page, "/shifts");
+    await shop.page.getByRole("row").filter({ has: shop.page.getByRole("cell", { name: "#1", exact: true }) })
+      .getByRole("button", { name: "عرض التقرير", exact: true }).click();
+    await expect(shop.page.getByRole("dialog", { name: /Z-Report/ })).toBeVisible();
+  } finally { await shop.close(); }
+});
+
+test("assigned employee cannot collect a payment on another branch invoice", async () => {
+  test.setTimeout(180_000);
+  const shop = await auditShop("restricted");
+  try {
+    const create = (id: string, branchId: string, shiftId?: string) => shop.page.evaluate(command => window.desktopAPI!.sales!.create(command), {
+      invoiceId: id, operationId: id, shiftId,
+      invoice: { branchId, date: new Date().toISOString().slice(0, 10), customerId: "customer", total: 99.99,
+        amountReceived: 0, paymentType: "credit", lines: [{ productId: "A100", quantity: 1, price: 99.99, priceType: "retail" }] },
+    });
+    expect(await create("main-payment-invoice", "main")).toMatchObject({ ok: true });
+    await shop.restart("auditstaff");
+    expect(await create("foreign-shift-invoice", "other", "audit-main-shift")).toMatchObject({ ok: false, error: "shift_access_denied" });
+    expect(await create("other-payment-invoice", "other", "audit-other-shift")).toMatchObject({ ok: true, invoice: { shiftId: "audit-other-shift" } });
+    const record = (invoiceId: string) => shop.page.evaluate(command => window.desktopAPI!.payments!.record(command), {
+      kind: "sale", operationId: `payment_${invoiceId}`, invoiceId, amount: 15, paymentMethod: "cash",
+    } as const);
+    expect(await record("main-payment-invoice")).toMatchObject({ ok: false, error: "branch_access_denied" });
+    expect(await record("other-payment-invoice")).toMatchObject({ ok: true, invoice: { remaining: 84.99 } });
+    await shop.restart();
+    const state = shop.inspect();
+    expect(state.salesInvoices.find(invoice => invoice.id === "main-payment-invoice")).toMatchObject({ remaining: 99.99 });
+    expect(state.cashEntries.filter(row => row.referenceId?.endsWith("-payment-invoice"))).toMatchObject([
+      { referenceId: "other-payment-invoice", amount: 15, shiftId: "audit-other-shift" },
+    ]);
+  } finally { await shop.close(); }
+});
+
+test("assigned employee sees only assigned cashbox movements", async () => {
+  test.setTimeout(180_000);
+  const shop = await auditShop("restricted-cash");
+  try {
+    await shop.restart("auditstaff");
+    const readCashbox = () => shop.page.evaluate(async prefix => {
+      const storage = window.desktopAPI!.storage;
+      const startup = await storage.getBatch!();
+      return {
+        collection: Object.values(await storage.getCollection!("cashEntries")).join(" "),
+        chunk: storage.get(prefix + "cashEntries#0000"),
+        collectionByChunk: await storage.getCollection!("cashEntries#0000"),
+        shifts: startup[prefix + "shifts#0000"],
+        openingBalance: JSON.parse(startup[prefix + "settings"]).openingBalance,
+      };
+    }, key);
+    let raw = await readCashbox();
+    expect.soft(raw.collection).toContain("audit-other-cash");
+    expect.soft(raw.collection).toContain("audit-other-card");
+    expect.soft(raw.collection).not.toContain("audit-main-cash");
+    expect.soft(raw.collection).not.toContain("audit-unassigned-cash");
+    expect.soft(raw.chunk ?? "").not.toContain("audit-main-cash");
+    expect.soft(raw.collectionByChunk).toEqual({});
+    expect.soft(raw.shifts).not.toContain("audit-main-shift");
+    expect.soft(raw.openingBalance).toBe(0);
+    await route(shop.page, "/cashbox");
+    await expect(shop.page.getByText("AUD Other Till", { exact: true })).toBeVisible();
+    await expect.soft(shop.page.getByText("AUD Main Till", { exact: true })).toHaveCount(0);
+    await expect.soft(shop.page.getByText("AUD Unassigned Till", { exact: true })).toHaveCount(0);
+    await expect(shop.page.getByText("صافي حركة الفرع", { exact: true }).locator("..")).toContainText("65.00 EGP");
+    await expect(shop.page.getByText("صافي الحركة النقدية 25.00 EGP", { exact: true })).toBeVisible();
+
+    const foreignWrite = await shop.page.evaluate(async prefix => {
+      const storage = window.desktopAPI!.storage;
+      const rows = await storage.getCollection!("cashEntries");
+      const name = prefix + "cashEntries#0000";
+      const entries = JSON.parse(rows[name]);
+      return storage.setBatch!({
+        [name]: JSON.stringify([...entries, {
+          ...entries[0], id: "audit-main-cash", amount: 999, shiftId: "audit-other-shift",
+        }]),
+        [prefix + "cashEntries#meta"]: JSON.stringify({ chunks: 1, total: entries.length + 1, size: 500 }),
+      });
+    }, key);
+    expect(foreignWrite).toBe(false);
+
+    await button(shop.page, "إضافة نقدية").click();
+    const dialog = shop.page.getByRole("dialog", { name: "إضافة نقدية" });
+    await dialog.locator('input[type="number"]').fill("12.34");
+    await dialog.getByRole("textbox").fill("AUD Branch Deposit");
+    await dialog.getByRole("button", { name: "حفظ", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect.poll(() => shop.inspect().cashEntries.find(entry => entry.description === "AUD Branch Deposit")).toMatchObject({
+      amount: 12.34, branchId: "other", shiftId: "audit-other-shift",
+    });
+    await shop.restart("auditstaff");
+    await route(shop.page, "/cashbox");
+    await expect(shop.page.getByText("AUD Branch Deposit", { exact: true })).toBeVisible();
+    await expect(shop.page.getByText("صافي الحركة النقدية 37.34 EGP", { exact: true })).toBeVisible();
+    await shop.restart();
+    raw = await readCashbox();
+    expect(raw.openingBalance).toBe(1000);
+    expect(raw.collection).toContain("audit-main-cash");
+    expect(raw.collection).toContain("audit-unassigned-cash");
+    expect(shop.inspect().cashEntries.map(entry => entry.amount).sort((a, b) => a - b)).toEqual([12.34, 20, 25, 40, 50]);
+  } finally { await shop.close(); }
+});
+
+test("manual inventory adjustment survives a lost acknowledgment without duplication", async () => {
+  test.setTimeout(180_000);
+  const shop = await auditShop();
+  try {
+    await route(shop.page, "/inventory");
+    await shop.page.getByRole("row").filter({ hasText: "AUD A100" }).getByRole("button", { name: "إضافة", exact: true }).click();
+    const adjustment = shop.page.getByRole("dialog", { name: /ضبط مخزون/ });
+    await adjustment.getByPlaceholder("مثل: 2").fill("2");
+    await adjustment.getByRole("textbox").fill("Audit manual stock recovery");
+    const save = adjustment.getByRole("button", { name: "حفظ", exact: true });
+    for (const failureStage of ["after_write", "after_projection"]) {
+      shop.fault({ channel: "inventory:adjust", failureStage });
+      await save.click();
+      await expect(shop.page.getByText("تعذر ضبط المخزون", { exact: true }).last()).toBeVisible();
+      await expect(save).toBeEnabled();
+      const rolledBack = shop.inspect();
+      expect([stock(rolledBack), stock(rolledBack, "main"), rolledBack.stockMovements.length]).toEqual([10, 10, 0]);
+    }
+    shop.fault({ channel: "inventory:adjust", drop: true, capture: true });
+    await save.click();
+    await expect(shop.page.getByText("تعذر تأكيد تعديل المخزون", { exact: true })).toBeVisible();
+    await expect(adjustment).toBeHidden();
+    const committed = shop.inspect();
+    expect([stock(committed), stock(committed, "main")]).toEqual([12, 12]);
+    expect(committed.stockMovements).toHaveLength(1);
+    const request = shop.captured();
+    expect(request.operationId).toMatch(/^[a-f0-9-]{36}$/);
+    await shop.stopAfterAcknowledgement();
+    await route(shop.page, "/inventory");
+    const pending = () => shop.page.evaluate(() => window.desktopAPI!.inventory!.pendingAdjustment());
+    expect(await pending()).toMatchObject({ ok: true, intent: { operationId: request.operationId, productId: "A100", delta: 2 } });
+    await button(shop.page, "استعادة تعديل المخزون").click();
+    await expect(shop.page.getByText("تم استعادة تعديل المخزون", { exact: true })).toBeVisible();
+    await expect(button(shop.page, "استعادة تعديل المخزون")).toBeHidden();
+    expect((await pending()).intent).toBeUndefined();
+    const replay = await shop.page.evaluate(input => window.desktopAPI!.inventory!.adjust(input), request);
+    expect(replay).toMatchObject({ ok: true, replayed: true, movement: { id: committed.stockMovements[0].id } });
+    const changed = await shop.page.evaluate(input => window.desktopAPI!.inventory!.adjust({ ...input, delta: 3 }), request);
+    expect(changed).toMatchObject({ ok: false, error: "invoice_operation_conflict" });
+    await shop.restart();
+    const recovered = shop.inspect();
+    expect([stock(recovered), stock(recovered, "main")]).toEqual([12, 12]);
+    expect(recovered.stockMovements).toEqual(committed.stockMovements);
+  } finally { await shop.close(); }
+});
+
+test("assigned employee sees only the branch movement ledger and valuation", async () => {
+  test.setTimeout(300_000);
+  const shop = await auditShop("restricted-inventory");
+  try {
+    await shop.restart("auditstaff");
+    const snapshot = await shop.page.evaluate(async () => {
+      const { query, storage } = window.desktopAPI!;
+      return {
+        movements: await query!.page("stockMovements", {}),
+        foreign: await query!.detail("stockMovements", "audit-main-movement"),
+        raw: Object.values(await storage.getCollection!("stockMovements")).join(" "),
+        balances: Object.values(await storage.getCollection!("branchStocks")).join(" "),
+      };
+    });
+    expect.soft(snapshot.movements).toMatchObject({ ok: true, total: 1, rows: [{ id: "audit-other-movement", branchId: "other", looseDelta: 1 }] });
+    expect.soft(snapshot.foreign).toMatchObject({ ok: false, error: "branch_access_denied" });
+    expect.soft(snapshot.raw).not.toContain("audit-main-movement");
+    expect.soft(snapshot.balances).not.toContain('"branchId":"main"');
+    await route(shop.page, "/inventory");
+    const movementRows = shop.page.getByRole("row").filter({ hasText: "تعديل زائد" });
+    await expect.soft(movementRows.filter({ hasText: "AUD A100" })).toHaveCount(1);
+    await expect.soft(movementRows.filter({ hasText: "AUD B200" })).toHaveCount(0);
+    await route(shop.page, "/reports/financial");
+    await button(shop.page, "قيمة مخزون القطع").click();
+    await expect.soft(shop.page.getByText("إجمالي قيمة الشراء", { exact: true }).locator("..")).toContainText("112.50 EGP");
+    await route(shop.page, "/reports");
+    await expect.soft(shop.page.getByText("قيمة المخزون", { exact: true }).locator("..")).toContainText("112.50 EGP");
+    const adjust = (delta: number, looseDelta: number, failureStage?: string) =>
+      shop.page.evaluate(input => window.desktopAPI!.inventory!.adjust(input), {
+        productId: "A100", delta, looseDelta, reason: "Audit branch stock adjustment", failureStage,
+      });
+    const opening = shop.inspect();
+    expect(await adjust(-3, 0)).toMatchObject({ ok: false, error: expect.stringContaining("insufficient_stock") });
+    expect(await adjust(0, 3, "after_write")).toMatchObject({ ok: false, error: "injected_stock_adjustment_failure" });
+    expect(await adjust(0, 3, "after_projection")).toMatchObject({ ok: false, error: "injected_stock_adjustment_projection_failure" });
+    expect(shop.inspect()).toMatchObject({
+      products: opening.products, branchStocks: opening.branchStocks, stockMovements: opening.stockMovements,
+    });
+    const committed = await adjust(0, 3);
+    expect(committed).toMatchObject({ ok: true, movement: { branchId: "other", quantity: 1, looseDelta: -1 } });
+    expect(Object.values(committed.committedRows ?? {}).join(" ")).not.toContain("audit-main-movement");
+    await shop.restart();
+    const owner = await shop.page.evaluate(() => window.desktopAPI!.query!.page("stockMovements", {}));
+    expect(owner).toMatchObject({ ok: true, total: 3 });
+    const persisted = shop.inspect();
+    expect(persisted.stockMovements).toHaveLength(3);
+    expect(persisted.branchStocks).toEqual(expect.arrayContaining([
+      expect.objectContaining({ branchId: "main", productId: "A100", quantity: 8 }),
+      expect.objectContaining({ branchId: "other", productId: "A100", quantity: 3, looseQuantity: 0 }),
+    ]));
+    expect(stock(persisted)).toBe(11);
+  } finally { await shop.close(); }
+});
+
+test("branch catalogue exposes only local quantities and preserves company balances on writes", async () => {
+  test.setTimeout(240_000);
+  const shop = await auditShop("restricted-catalogue");
+  type StockPair = { quantity: number; looseQuantity?: number };
+  try {
+    await shop.restart("auditstaff");
+    const readProducts = () => shop.page.evaluate(async prefix => {
+      const { query, storage } = window.desktopAPI!;
+      const pick = (row?: StockPair | null) => row && [row.quantity, row.looseQuantity ?? 0];
+      const productKey = prefix + "products";
+      const parseRows = (rows: Record<string, string>) => Object.entries(rows)
+        .filter(([name]) => name === productKey || name.startsWith(productKey + "#"))
+        .flatMap(([, value]) => { const json = JSON.parse(value); return Array.isArray(json) ? json as Product[] : []; });
+      const rawChunk = storage.get(productKey + "#0000");
+      const detail = await query!.detail("products", "A100");
+      const catalogue = await query!.catalogDetail("products", "A100");
+      const unstocked = await query!.catalogDetail("products", "B200");
+      const branch = await query!.branchStockDetail("other", "A100");
+      return {
+        catalogue: pick(catalogue.row as StockPair), detail: pick(detail.row as StockPair),
+        missing: pick(unstocked.row as StockPair),
+        raw: pick(rawChunk && (JSON.parse(rawChunk) as Product[]).find(row => row.id === "A100") || null),
+        collection: pick(parseRows(await storage.getCollection!("products")).find(row => row.id === "A100")),
+        batch: pick(parseRows(await storage.getBatch()).find(row => row.id === "A100")),
+        branch: pick(branch.row as StockPair),
+      };
+    }, key);
+    expect(await readProducts()).toEqual({ catalogue: [2, 1], detail: [2, 1], missing: [0, 0], raw: [2, 1], collection: [2, 1], batch: [2, 1], branch: [2, 1] });
+
+    await route(shop.page, "/products");
+    const displayed = shop.page.getByRole("row").filter({ hasText: "AUD A100" });
+    await expect(displayed.getByText(/^2 unit/)).toBeVisible();
+    await displayed.getByTitle("تعديل", { exact: true }).click();
+    const edit = shop.page.getByRole("dialog", { name: "تعديل منتج" });
+    const stockInput = edit.locator("label").filter({ hasText: "الكمية الحالية" }).locator("..").getByRole("spinbutton");
+    await expect(stockInput).toHaveValue("2");
+    await expect(stockInput).toHaveJSProperty("readOnly", true);
+    await edit.getByPlaceholder("مثال: A-03-02").fill("OTHER-AUDIT");
+    await edit.getByRole("button", { name: "حفظ التعديلات", exact: true }).click();
+    await expect(edit).toBeHidden();
+    await expect.poll(() => shop.inspect().products.find(row => row.id === "A100")?.rackLocation).toBe("OTHER-AUDIT");
+    expect(shop.inspect().products.find(row => row.id === "A100")).toMatchObject({ quantity: 10, looseQuantity: 1 });
+
+    const corruptStock = await shop.page.evaluate(async prefix => {
+      const storage = window.desktopAPI!.storage;
+      const productKey = prefix + "products";
+      const rawRows = await storage.getCollection!("products");
+      const rows = JSON.parse(rawRows[productKey + "#0000"]) as Product[];
+      const sample = rows.find(row => row.id === "A100")!;
+      const changed = rows.map(row => row.id === sample.id ? { ...row, quantity: 3 } : row);
+      return storage.setBatch({ [productKey]: JSON.stringify(changed) });
+    }, key);
+    expect(corruptStock).toBe(false);
+
+    await button(shop.page, "إضافة منتج").click();
+    const add = shop.page.getByRole("dialog", { name: "إضافة منتج جديد" });
+    await add.getByPlaceholder(/مثل: فلتر زيت تويوتا كورولا/).fill("AUD Branch Opening");
+    await add.getByPlaceholder("مثل: W 68/3").fill("AUD-CAT");
+    await add.getByRole("combobox", { name: "درجة الجودة", exact: true }).selectOption("genuine");
+    await add.locator("label").filter({ hasText: "الكمية الحالية" }).locator("..").getByRole("spinbutton").fill("3");
+    await add.getByRole("button", { name: "إضافة المنتج", exact: true }).click();
+    await expect(add).toBeHidden();
+    await expect.poll(() => shop.inspect().products.some(row => row.partNumber === "AUD-CAT")).toBe(true);
+    const afterOpening = shop.inspect();
+    const openingId = afterOpening.products.find(row => row.partNumber === "AUD-CAT")!.id;
+    expect(afterOpening.branchStocks.filter(row => row.productId === openingId)).toMatchObject([
+      { productId: openingId, branchId: "other", quantity: 3 },
+    ]);
+
+    await shop.restart("auditstaff");
+    expect((await readProducts()).catalogue).toEqual([2, 1]);
+    const adjustment = await shop.page.evaluate(() => window.desktopAPI!.inventory!.adjust({ productId: "A100", delta: 0, looseDelta: 3, reason: "Audit scoped stock reply" }));
+    expect(adjustment).toMatchObject({ ok: true, product: { quantity: 3, looseQuantity: 0 } });
+    const returnedProducts = Object.entries(adjustment.committedRows ?? {}).filter(([name]) => name.startsWith(key + "products#0"));
+    expect(returnedProducts.flatMap(([, rows]) => JSON.parse(rows) as Product[]).find(row => row.id === "A100")).toMatchObject({ quantity: 3, looseQuantity: 0 });
+
+    await shop.restart("auditstaff");
+    await fillPurchase(shop.page, 2, 60, 0);
+    await button(shop.page, "حفظ الفاتورة").first().click();
+    await expect(shop.page).toHaveURL(/#\/purchases\/[^/]+$/);
+    await route(shop.page, "/products");
+    await expect(shop.page.getByRole("row").filter({ hasText: "AUD A100" }).getByText(/^5 unit/)).toBeVisible();
+
+    await shop.restart();
+    const ownerViews = await readProducts();
+    expect(ownerViews.catalogue).toEqual([13, 0]);
+    expect(ownerViews.collection).toEqual([13, 0]);
+    const final = shop.inspect();
+    expect([stock(final), stock(final, "main"), stock(final, "other")]).toEqual([13, 8, 5]);
+    expect(final.products.find(row => row.id === openingId)).toMatchObject({ quantity: 3 });
+  } finally { await shop.close(); }
+});
+
+test("Bosta recovery survives a lost reply with one shipment and one COD settlement", async () => {
+  test.setTimeout(240_000);
+  const shop = await auditShop("bosta-recovery");
+  try {
+    const configured = await shop.page.evaluate(() => window.desktopAPI!.integrations!.bosta.saveConfig({
+      enabled: true, apiKey: "synthetic-bosta-key", businessLocationId: "audit-pickup", autoTrackingEnabled: false,
+      defaultPackageType: "SMALL", allowOpenPackage: false, webhookUrl: "https://bosta-audit.invalid/v1/bosta/webhook",
+      webhookHeaderName: "X-Audit", webhookHeaderValue: "synthetic-header", webhookPollToken: "synthetic-carrier-poll-token-only",
+    }));
+    expect(configured).toMatchObject({ ok: true, config: { webhookRelayReady: true } });
+    await shop.restart();
+    const order = () => shop.page.getByRole("row").filter({ hasText: "DLV-AUDIT" });
+    const closeMessage = async (name: string) => shop.page.getByRole("dialog", { name }).getByRole("button", { name: "إغلاق", exact: true }).click();
+    await route(shop.page, "/shipping");
+    const send = order().getByRole("button", { name: "إرسال إلى بوسطه", exact: true });
+    shop.fault({ channel: "integrations:bosta:create-delivery", failKey: key + "deliveryOrders" });
+    await send.click();
+    await closeMessage("تعذر إرسال الشحنة إلى بوسطه");
+    expect(shop.carrier().created).toHaveLength(0);
+    expect(shop.inspect().deliveryOrders[0].bostaSubmission).toBeUndefined();
+
+    await send.click();
+    await closeMessage("بانتظار تأكيد بوسطه");
+    const pending = shop.inspect().deliveryOrders[0];
+    expect(pending.bostaSubmission).toMatchObject({ state: "pending", reference: expect.stringMatching(/^PF-/) });
+    expect(shop.carrier().created).toEqual([{ reference: pending.bostaSubmission!.reference, cod: 200 }]);
+    await shop.stopAfterAcknowledgement();
+    await route(shop.page, "/shipping");
+    const recover = () => order().getByRole("button", { name: "التحقق من الشحنة", exact: true });
+    await recover().click();
+    await closeMessage("بانتظار تأكيد بوسطه");
+    expect(shop.carrier().created).toHaveLength(1);
+
+    const deliveredAt = Date.now();
+    const payload = { businessReference: pending.bostaSubmission!.reference, _id: "fake-shipment-1", trackingNumber: 78000101 };
+    const ready = "a".repeat(64), delivered = "b".repeat(64), late = "c".repeat(64), unknown = "d".repeat(64);
+    shop.addCarrierEvent(delivered, { ...payload, state: 45, timeStamp: deliveredAt });
+    shop.addCarrierEvent(ready, { ...payload, state: 10, timeStamp: deliveredAt - 1000 });
+    shop.addCarrierEvent(unknown, { businessReference: "unmatched", _id: "fake-unmatched", state: 10, timeStamp: deliveredAt });
+    shop.fault({ channel: "integrations:bosta:sync-webhook-events", failKey: key + "deliveryOrders" });
+    const sync = () => shop.page.evaluate(() => window.desktopAPI!.integrations!.bosta.syncWebhookEvents());
+    expect(await sync()).toMatchObject({ ok: false, error: "bosta_event_save_failed" });
+    expect(shop.carrier().acks).toEqual([]);
+    expect(shop.inspect().deliveryOrders[0]).toEqual(pending);
+
+    await recover().click();
+    await expect(order().getByText("78000101", { exact: true })).toBeVisible();
+    await expect(order().getByRole("button", { name: "توريد", exact: true })).toBeVisible();
+    expect(shop.carrier().acks).toEqual([ready, delivered]);
+    const confirmed = shop.inspect().deliveryOrders[0];
+    expect(confirmed).toMatchObject({ trackingNumber: "78000101", externalShipmentId: "fake-shipment-1", status: "delivered",
+      bostaSubmission: { state: "confirmed", eventAt: deliveredAt } });
+    shop.addCarrierEvent(late, { ...payload, state: 41, timeStamp: deliveredAt - 500 });
+    expect(await sync()).toMatchObject({ ok: true });
+    expect(shop.carrier().acks).toEqual([ready, delivered, late]);
+    expect(shop.inspect().deliveryOrders[0]).toEqual(confirmed);
+
+    // A delayed renderer snapshot from before confirmation cannot erase the carrier identity.
+    const oldSnapshot = { ...pending, bostaSubmission: undefined };
+    expect(await shop.page.evaluate(({ prefix, oldSnapshot }) => window.desktopAPI!.storage.setBatch({
+      [prefix + "deliveryOrders"]: JSON.stringify([oldSnapshot]),
+    }), { prefix: key, oldSnapshot })).toBe(true);
+    expect(shop.inspect().deliveryOrders[0]).toEqual(confirmed);
+    await order().getByRole("button", { name: "توريد", exact: true }).click();
+    await button(shop.page, "تأكيد التوريد").click();
+    await expect(shop.page.getByText("تم توريد مبلغ التحصيل", { exact: true })).toBeVisible();
+    const replay = await shop.page.evaluate(() => window.desktopAPI!.shipping!.settleCod({ orderId: "bosta-order", paymentMethod: "cash" }));
+    expect(replay).toMatchObject({ ok: false, error: "cod_already_settled" });
+    await shop.restart();
+    const disk = shop.inspect();
+    expect(shop.carrier().created).toHaveLength(1);
+    expect(disk.deliveryOrders[0]).toMatchObject({ trackingNumber: "78000101", codSettledAmount: 200 });
+    expect(disk.salesInvoices[0]).toMatchObject({ amountReceived: 200, remaining: 0 });
+    expect(disk.cashEntries.map(entry => entry.amount)).toEqual([200]);
+    expect(drawer(disk)).toBe(money(1200));
+  } finally { await shop.close(); }
+});
+
+test("assigned employee can post and query invoices only in the assigned branch", async () => {
+  test.setTimeout(180_000);
+  const shop = await auditShop("restricted");
+  try {
+    const date = new Date().toISOString().slice(0, 10);
+    const create = (id: string, branchId: string, amountReceived: number) => shop.page.evaluate(command => window.desktopAPI!.sales!.create(command), {
+      invoiceId: id, operationId: id,
+      invoice: { branchId, date, customerId: "customer", total: 99.99, amountReceived, paymentType: "credit", paymentMethod: "cash",
+        lines: [{ productId: "A100", quantity: 1, price: 99.99, priceType: "retail" }] },
+    });
+    const main = await create("main-invoice", "main", 50);
+    expect(main).toMatchObject({ ok: true });
+    await shop.restart("auditstaff");
+    expect(await create("denied-invoice", "main", 25)).toMatchObject({ ok: false, error: "branch_access_denied" });
+    const other = await create("other-invoice", "other", 25);
+    const snapshot = await shop.page.evaluate(async () =>
+      Object.values(await window.desktopAPI!.storage.getCollection!("salesInvoices")).join(" "));
+    expect(snapshot).toContain("other-invoice");
+    expect(snapshot).not.toContain("main-invoice");
+    expect(other).toMatchObject({ ok: true });
+    if (!main.ok || !other.ok) throw new Error("Could not seed the branch invoices");
+    const result = await shop.page.evaluate(async numbers => {
+      const query = window.desktopAPI!.query!;
+      return {
+        forbiddenStock: await query.branchStockDetail("main", "A100"),
+        forbiddenInvoice: await query.detail("salesInvoices", "main-invoice"),
+        allowedInvoice: await query.detail("salesInvoices", "other-invoice"),
+        defaultList: await query.page("salesInvoices", {}),
+        forbiddenSearch: await query.globalSearch({ q: numbers.main }),
+        allowedSearch: await query.globalSearch({ q: numbers.other }),
+        prefixSearch: await query.globalSearch({ q: numbers.main.slice(0, -1) }),
+        statement: await query.statement("customer", "customer", {}),
+        customerSearch: await query.catalogSearch("customers", { q: "C1" }),
+        customerDetail: await query.catalogDetail("customers", "customer"),
+        dues: await query.duesParties({ kind: "customer", branchId: "main" }),
+        dashboard: await window.desktopAPI!.storage.getDashboardSummary!(),
+      };
+    }, { main: main.invoice!.invoiceNumber, other: other.invoice!.invoiceNumber });
+    expect(result.forbiddenStock).toMatchObject({ ok: false, error: "branch_access_denied" });
+    expect(result.forbiddenInvoice).toMatchObject({ ok: false, error: "branch_access_denied" });
+    expect(result.allowedInvoice).toMatchObject({ ok: true, row: { id: "other-invoice" } });
+    expect(result.defaultList).toMatchObject({ ok: true, rows: [{ id: "other-invoice" }] });
+    expect(result.forbiddenSearch).toMatchObject({ ok: true, rows: [] });
+    expect(result.allowedSearch).toMatchObject({ ok: true, rows: [{ id: "other-invoice" }] });
+    expect(result.prefixSearch).toMatchObject({ ok: true, rows: [{ id: "other-invoice" }] });
+    expect(result.statement).toMatchObject({ ok: true, balance: 74.99, rows: [{ id: "other-invoice" }] });
+    expect(result.customerSearch).toMatchObject({ ok: true, rows: [{ id: "customer", balance: 74.99, openInvoices: 1 }] });
+    expect(result.customerDetail).toMatchObject({ ok: true, row: { id: "customer", financialSummary: { balance: 74.99, openInvoices: 1 } } });
+    expect.soft(result.dues).toMatchObject({ ok: true, total: 1, rows: [{ id: "customer", balance: 74.99, openInvoices: 1 }] });
+    expect.soft(result.dashboard).toMatchObject({
+      stats: { todaySales: 99.99, monthlySales: 99.99, receivables: 74.99, cashBalance: 25 },
+      accounts: { count: 1, total: 74.99 },
+      recentActivity: [{ id: "other-invoice" }],
+    });
+    await route(shop.page, "/");
+    const salesCard = shop.page.getByText("صافي مبيعات قطع اليوم", { exact: true }).locator("..");
+    await expect(salesCard).toContainText("99.99 EGP", { timeout: 20_000 });
+    await expect(salesCard).not.toContainText("199.98");
+    await route(shop.page, "/reports/financial");
+    const financialSales = shop.page.getByText("صافي المبيعات (بعد المرتجعات)", { exact: true }).locator("..");
+    await expect(financialSales).toContainText("99.99 EGP", { timeout: 20_000 });
+    const prints = await shop.page.evaluate(async () => {
+      const print = window.desktopAPI!.print!;
+      return [await print.route("/sales/main-invoice/print"), await print.savePdfRoute!("/sales/main-invoice/print")];
+    });
+    expect(prints).toEqual([{ ok: false, error: "branch_access_denied" }, { ok: false, error: "branch_access_denied" }]);
+    const ownPrint = await shop.page.evaluate(() => window.desktopAPI!.print.route("/sales/other-invoice/print"));
+    expect(ownPrint).toMatchObject({ ok: true });
+    await shop.restart();
+    const ownerSearch = await shop.page.evaluate(number => window.desktopAPI!.query!.globalSearch({ q: number }), main.invoice!.invoiceNumber);
+    expect(ownerSearch).toMatchObject({ ok: true, rows: [{ id: "main-invoice" }] });
+    const ownerReports = await shop.page.evaluate(async () => ({
+      dues: await window.desktopAPI!.query!.duesParties({ kind: "customer" }),
+      dashboard: await window.desktopAPI!.storage.getDashboardSummary!(),
+    }));
+    expect(ownerReports.dues).toMatchObject({ ok: true, rows: [{ id: "customer", balance: 124.98, openInvoices: 2 }] });
+    expect(ownerReports.dashboard).toMatchObject({ accounts: { count: 2 } });
+    expect((ownerReports.dashboard as { accounts: { total: number } }).accounts.total).toBeCloseTo(124.98, 6);
+    const persisted = shop.inspect();
+    expect([stock(persisted), stock(persisted, "main"), stock(persisted, "other")]).toEqual([8, 7, 1]);
+    expect(persisted.salesInvoices.map(invoice => invoice.id).sort()).toEqual(["main-invoice", "other-invoice"]);
+  } finally { await shop.close(); }
+});
+
+test("idle lock revokes Electron session access until authentication succeeds", async () => {
+  test.setTimeout(120_000);
+  const shop = await auditShop("locked");
+  try {
+    const lock = button(shop.page, "فتح الجلسة");
+    await expect(lock).toBeVisible({ timeout: 35_000 });
+    await expect.poll(async () => shop.page.evaluate(() => window.desktopAPI!.auth.getSession!())).toMatchObject({ ok: false });
+    const lockedQuery = await shop.page.evaluate(() => window.desktopAPI!.query!.catalogSearch("products", { q: "A100" }));
+    expect(lockedQuery).toMatchObject({ ok: false, error: "not_authorized" });
+    const password = shop.page.locator('input[autocomplete="current-password"]').last();
+    await password.fill("wrong audit password");
+    await lock.click();
+    await expect(shop.page.getByText("اسم المستخدم أو كلمة المرور غير صحيحة").last()).toBeVisible();
+    await password.fill("Audit2026-only!");
+    await lock.click();
+    await expect(lock).toBeHidden();
+    await expect.poll(async () => shop.page.evaluate(() => window.desktopAPI!.auth.getSession!())).toMatchObject({
+      ok: true, user: { id: "audit-owner" },
+    });
+  } finally { await shop.close(); }
+});
+
+test("idle lock requires the enrolled second factor before restoring the session", async () => {
+  test.setTimeout(120_000);
+  const shop = await auditShop("locked");
+  try {
+    const password = "Audit2026-only!";
+    const challenge = await shop.page.evaluate(secret => window.desktopAPI!.mfa.beginEnrollment(secret), password);
+    expect(challenge.ok).toBe(true);
+    const enrollment = await shop.page.evaluate(({ challengeId, code }) =>
+      window.desktopAPI!.mfa.confirmEnrollment(challengeId, code), {
+      challengeId: challenge.challengeId!, code: generateTotp(challenge.manualKey!),
+    });
+    expect(enrollment.ok).toBe(true);
+    const lock = button(shop.page, "فتح الجلسة");
+    await expect(lock).toBeVisible({ timeout: 35_000 });
+    await shop.page.locator('input[autocomplete="current-password"]').last().fill(password);
+    await lock.click();
+    const username = shop.page.getByPlaceholder("Login username");
+    const loginForm = shop.page.locator("form").filter({ has: username });
+    await expect(username).toBeVisible();
+    expect(await shop.page.evaluate(() => window.desktopAPI!.auth.getSession!())).toMatchObject({ ok: false });
+    await username.fill("auditowner");
+    await loginForm.locator('input[autocomplete="current-password"]').fill(password);
+    await loginForm.getByRole("button", { name: "تسجيل الدخول", exact: true }).click();
+    const factor = shop.page.getByRole("dialog", { name: "التحقق بخطوتين" });
+    await expect(factor).toBeVisible();
+    expect(await shop.page.evaluate(() => window.desktopAPI!.auth.getSession!())).toMatchObject({ ok: false });
+    await factor.getByPlaceholder("000000 أو XXXX-XXXX-XXXX-XXXX").fill(enrollment.recoveryCodes![0]);
+    await factor.getByRole("button", { name: "تحقق وسجّل الدخول" }).click();
+    await expect(authenticatedShellMarker(shop.page)).toBeVisible();
+    expect(await shop.page.evaluate(() => window.desktopAPI!.auth.getSession!())).toMatchObject({ ok: true, user: { id: "audit-owner" } });
+  } finally { await shop.close(); }
+});
+
+test("encrypted synthetic backup restores the opening ledger after restart", async () => {
+  test.setTimeout(240_000);
+  const shop = await auditShop("stock");
+  try {
+    const opening = shop.inspect();
+    expect([stock(opening), stock(opening, "main"), stock(opening, "other"), drawer(opening)]).toEqual([10, 8, 2, money(1000)]);
+    const snapshot = {
+      settings: { companyName: "AUD Restored", currency: "EGP", openingBalance: 1000, autoBackupEnabled: false, backupOnClose: false },
+      products: opening.products, customers: opening.customers, suppliers: opening.suppliers,
+      branches: opening.branches, branchStocks: opening.branchStocks, cashEntries: [],
+      stockMovements: [], salesInvoices: [], purchaseInvoices: [], salesReturns: [], purchaseReturns: [],
+    };
+    const passphrase = "Audit portable sample only";
+    const archive = await shop.page.evaluate(({ snapshot, passphrase }) =>
+      window.desktopAPI!.backup.encryptContent(JSON.stringify({ version: 2, state: snapshot }), passphrase), { snapshot, passphrase });
+    expect(archive.ok).toBe(true);
+    const file = { name: "synthetic-opening-ledger.hwbak", mimeType: "application/json", buffer: Buffer.from(archive.encrypted!) };
+    const envelope = JSON.parse(archive.encrypted!) as { data: string };
+    const ciphertext = Buffer.from(envelope.data, "base64");
+    ciphertext[0] ^= 1;
+    const corrupted = { ...file, name: "synthetic-corrupted-ledger.hwbak",
+      buffer: Buffer.from(JSON.stringify({ ...envelope, data: ciphertext.toString("base64") })) };
+    await fillSale(shop.page);
+    await button(shop.page, /إتمام البيع/).click();
+    await expect(button(shop.page, "عملية بيع جديدة")).toBeVisible();
+    expect([stock(shop.inspect()), drawer(shop.inspect())]).toEqual([7, money(1100)]);
+    await route(shop.page, "/backup-and-restore");
+    async function restoreFromSettings(password: string, archiveFile = file, cancel = false) {
+      await button(shop.page, "استعادة نسخة").click();
+      await shop.page.locator('input[type="file"][accept=".json,.hwbak"]').setInputFiles(archiveFile);
+      await shop.page.getByLabel("كلمة سر النسخة المحلية").fill(password);
+      await button(shop.page, "متابعة للاستعادة").click();
+      await shop.page.getByRole("dialog", { name: "استعادة نسخة احتياطية" })
+        .getByRole("button", { name: cancel ? "إلغاء" : "استبدال كل البيانات", exact: true }).click();
+    }
+    const decryptionError = shop.page.getByText("تعذر فك النسخة — تأكد من كلمة السر").last();
+    await restoreFromSettings(passphrase, file, true);
+    expect([stock(shop.inspect()), drawer(shop.inspect())]).toEqual([7, money(1100)]);
+    await restoreFromSettings("wrong passphrase");
+    await expect(decryptionError).toBeVisible();
+    expect([stock(shop.inspect()), drawer(shop.inspect())]).toEqual([7, money(1100)]);
+    await restoreFromSettings(passphrase, corrupted);
+    await expect(decryptionError).toBeVisible();
+    const afterCorruption = shop.inspect();
+    expect([stock(afterCorruption), stock(afterCorruption, "main"), stock(afterCorruption, "other"),
+      drawer(afterCorruption), afterCorruption.salesInvoices.length]).toEqual([7, 5, 2, money(1100), 1]);
+    for (const entry of ["settings", "branchStocks#0000"]) {
+      shop.fault({ channel: "backup:restore-snapshot", failKey: key + entry });
+      await restoreFromSettings(passphrase);
+      await expect.poll(shop.faultPending).toBe(false);
+      await expect(shop.page.getByText("تعذر فك النسخة — تأكد من كلمة السر").last()).toBeVisible();
+      const rejected = shop.inspect();
+      expect([stock(rejected), stock(rejected, "main"), stock(rejected, "other"), drawer(rejected)]).toEqual([7, 5, 2, money(1100)]);
+      await route(shop.page, "/settings");
+      await expect(shop.page.locator('input[value="AUD Synthetic"]')).toBeVisible();
+      await shop.restart();
+      const reopened = shop.inspect();
+      expect([stock(reopened), stock(reopened, "main"), stock(reopened, "other"), drawer(reopened)]).toEqual([7, 5, 2, money(1100)]);
+      await route(shop.page, "/backup-and-restore");
+    }
+    const reloaded = shop.page.waitForEvent("load");
+    await restoreFromSettings(passphrase);
+    await reloaded;
+    await shop.restart();
+    const after = shop.inspect();
+    expect([stock(after), stock(after, "main"), stock(after, "other"), drawer(after)]).toEqual([10, 8, 2, money(1000)]);
+    expect(after.salesInvoices).toEqual([]);
+    expect(after.cashEntries).toEqual([]);
+    expect(after.stockMovements).toEqual([]);
+  } finally { await shop.close(); }
+});

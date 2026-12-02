@@ -1,4 +1,6 @@
 import { buildXlsx, type XlsxCell } from "../lib/xlsx";
+import { inventoryValue as valueOfStock } from "@partflow/inventory-units";
+import { branchInventoryProducts } from "../lib/branchInventoryProducts";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, ArrowLeft, BadgeDollarSign, Building2, CarFront, MapPin, PackageSearch, ShieldCheck, TrendingUp, Undo2, Download, Printer } from "lucide-react";
@@ -64,10 +66,11 @@ export function AutoPartsReportsPage() {
   const periodSales = salesInvoices.filter((invoice) => !invoice.cancelled && (!periodStart || invoice.date.slice(0, 10) >= periodStart));
   const invoiceById = new Map(salesInvoices.map((invoice) => [invoice.id, invoice]));
   const periodReturns = salesReturns.filter((item) => !invoiceById.get(item.originalInvoiceId)?.cancelled && (!periodStart || item.date.slice(0, 10) >= periodStart));
-  const activeProducts = products.filter((product) => !product.archived);
+  const branchId = currentUser?.role !== "owner" ? currentUser?.branchId : undefined;
+  const activeProducts = branchInventoryProducts(products, pro.branchStocks, branchId).filter((product) => !product.archived);
   const fittedProductIds = new Set(vehicleCatalog.productFitments.map((fitment) => fitment.productId));
   const inventoryValue = activeProducts.reduce(
-    (sum, product) => sum + product.quantity * (product.avgCost ?? product.purchasePrice),
+    (sum, product) => sum + valueOfStock(product).purchase,
     0,
   );
   const lowStock = activeProducts.filter((product) => product.quantity > 0 && product.quantity <= product.minStock);
@@ -197,7 +200,7 @@ export function AutoPartsReportsPage() {
     }
     return [...map.entries()].map(([vehicle, row]) => ({ vehicle, ...row })).sort((a, b) => b.revenue - a.revenue).slice(0, 10);
   })();
-  const branchDistribution = pro.branches.filter((branch) => branch.active).map((branch) => {
+  const branchDistribution = pro.branches.filter((branch) => branch.active && (!branchId || branch.id === branchId)).map((branch) => {
     const rows = pro.branchStocks.filter((row) => row.branchId === branch.id);
     return {
       branch,

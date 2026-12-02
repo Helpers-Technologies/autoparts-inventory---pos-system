@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, Suspense } from "react";
 import type { ReactNode } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation } from "react-router-dom";
 import { AlertTriangle, X, Globe } from "lucide-react";
 import { Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
@@ -22,6 +22,7 @@ import { AppLayoutControlsProvider } from "./AppLayoutControls";
 import { UpdateBanner } from "../updates/UpdateBanner";
 import { useMobileStockOps } from "../../features/mobile/useMobileStockOps";
 import { useLicenseTiming } from "../../lib/useLicenseTiming";
+import { SubscriptionRenewalDialog } from "../SubscriptionRenewalDialog";
 
 const WHATS_NEW_KEY = "whatsNew_lastSeenVersion";
 
@@ -36,11 +37,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
   useMobileStockOps();
   const { settings } = useSettings();
   const { isEnabled } = useFeatures();
-  const navigate = useNavigate();
   const location = useLocation();
   const isPos = location.pathname === "/pos";
   const [posSidebarOpen, setPosSidebarOpen] = useState(false);
   const [renewDismissed, setRenewDismissed] = useState(false);
+  const [renewOpen, setRenewOpen] = useState(false);
   const { subscriptionRemainingDays: subDaysLeft } = useLicenseTiming(licenseStatus?.license);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -156,6 +157,13 @@ export function AppLayout({ children }: { children: ReactNode }) {
     >
       <div className="h-screen overflow-hidden flex bg-canvas" dir="rtl">
         {isLocked && <LockScreen />}
+        <SubscriptionRenewalDialog
+          open={renewOpen && !isLocked}
+          onClose={() => setRenewOpen(false)}
+          licenseStatus={licenseStatus}
+          companyName={settings.companyNameAr || settings.companyName}
+          remainingDays={subDaysLeft}
+        />
         <GlobalSearch
           open={globalSearchOpen}
           onClose={() => setGlobalSearchOpen(false)}
@@ -204,7 +212,9 @@ export function AppLayout({ children }: { children: ReactNode }) {
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
-                  onClick={() => navigate("/settings")}
+                  type="button"
+                  onClick={() => setRenewOpen(true)}
+                  aria-haspopup="dialog"
                   className={`h-7 px-3 rounded-lg text-white text-xs font-bold transition-colors ${
                     (subDaysLeft as number) <= 3
                       ? "bg-rose-600 hover:bg-rose-700"
@@ -296,13 +306,15 @@ export function PageHeader({
   title,
   description,
   actions,
+  stackOnNarrow = false,
 }: {
   title: string;
   description?: string;
   actions?: ReactNode;
+  stackOnNarrow?: boolean;
 }) {
   return (
-    <div className="flex items-start justify-between gap-4">
+    <div className={`flex items-start justify-between gap-4 ${stackOnNarrow ? "flex-col sm:flex-row" : ""}`}>
       <div>
         <h2 className="text-xl font-semibold text-ink">{title}</h2>
         {description ? (
@@ -310,7 +322,7 @@ export function PageHeader({
         ) : null}
       </div>
       {actions ? (
-        <div className="flex items-center gap-2">{actions}</div>
+        <div className={`flex items-center gap-2 ${stackOnNarrow ? "flex-wrap" : ""}`}>{actions}</div>
       ) : null}
     </div>
   );

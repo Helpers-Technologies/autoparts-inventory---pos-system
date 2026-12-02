@@ -143,6 +143,17 @@ export const PERMISSION_GROUPS: {
       { key: "export", label: "تصدير وطباعة" },
     ],
   },
+  {
+    key: "einvoicing",
+    label: "الفاتورة الإلكترونية",
+    description: "الربط الضريبي الرسمي (مصر ETA والسعودية ZATCA)",
+    actions: [
+      { key: "view", label: "عرض السجلات" },
+      { key: "configure", label: "إعداد الربط" },
+      { key: "submit", label: "إرسال الفواتير" },
+      { key: "cancel", label: "إلغاء الفواتير" },
+    ],
+  },
 ];
 
 export function createPermissions(enabled = false): UserPermissions {
@@ -168,6 +179,7 @@ export function createPermissions(enabled = false): UserPermissions {
     alerts: { view: enabled },
     cashbox: { view: enabled, add: enabled, spend: enabled, editOpeningBalance: enabled },
     reports: { view: enabled, analytics: enabled, export: enabled },
+    einvoicing: { view: enabled, configure: enabled, submit: enabled, cancel: enabled },
   };
 }
 

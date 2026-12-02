@@ -1,3 +1,5 @@
+import { moneySubtract } from "@partflow/decimal-money";
+import bostaStates from "../../electron/bosta-states.json";
 import type {
   Customer,
   CustomerAddress,
@@ -102,6 +104,16 @@ export function translateBostaError(error?: string): string {
     order_not_found: "أمر التوصيل غير موجود",
     delivery_not_completed: "لا يمكن توريد التحصيل قبل اكتمال التسليم",
     cod_already_settled: "تم توريد هذا التحصيل من قبل",
+    driver_payout_not_authorized: "يلزم صلاحية الصرف من الخزنة لتوريد الأوردر وصرف أجر السائق معًا",
+    driver_not_found: "حدد سائقًا مسجلًا قبل صرف أجر التوصيل",
+    driver_payout_record_missing: "بيانات صرف السائق لا تطابق الخزنة؛ راجع حركة الصرف قبل المتابعة",
+    delivery_balance_not_fully_settled: "مبلغ الأوردر لا يغطي متبقي الفاتورة؛ راجع قيمة التحصيل قبل التوريد",
+    invalid_delivery_money: "مبالغ التوصيل أو التحصيل غير صحيحة",
+    invoice_cancelled: "لا يمكن توريد أوردر لفاتورة ملغاة",
+    financial_commit_in_progress: "جارٍ حفظ عملية مالية؛ انتظر اكتمالها ثم حاول مرة أخرى",
+    storage_write_failed: "لم يتم حفظ التوريد والصرف؛ حاول مرة أخرى",
+    desktop_settlement_unavailable: "أعد تشغيل البرنامج بالكامل لتفعيل تحديث التوريد والصرف",
+    collection_load_failed: "تعذر تحميل الفاتورة والخزنة؛ أعد المحاولة",
     invoice_already_paid: "الفاتورة مسددة بالفعل ولا يوجد مبلغ مطلوب توريده",
     tracking_number_missing: "لا يوجد رقم تتبع لهذا الأمر",
     invalid_tracking_reference: "رقم الشحنة غير صحيح. اكتب رقم التتبع كما يظهر في بوليصة بوسطه",
@@ -112,6 +124,8 @@ export function translateBostaError(error?: string): string {
     price_unavailable: "تعذر جلب سعر الشحن من Bosta حاليًا",
     invalid_payload: "بيانات الشحنة غير مكتملة أو غير صحيحة",
     bosta_request_failed: "رفضت Bosta تنفيذ الطلب. راجع بيانات الشحنة ثم أعد المحاولة",
+    bosta_pending_confirmation: "طلب الإرسال بانتظار تأكيد بوسطه. استخدم التحقق من الشحنة لاستعادة رقم التتبع.",
+    order_not_sendable: "الشحنة مرتبطة بأمر ملغى أو مرتجع.",
   };
   if (labels[raw]) return labels[raw];
 
@@ -186,34 +200,16 @@ export function snapshotCustomerAddress(
   };
 }
 
-export const BOSTA_STATUS: Record<number, { status: DeliveryOrderStatus; label: string }> = {
-  10: { status: "pickup_requested", label: "تم طلب الاستلام" },
-  20: { status: "assigned", label: "تم تعيين مندوب" },
-  21: { status: "picked_up", label: "تم استلام الشحنة من الفرع" },
-  22: { status: "out_for_delivery", label: "المندوب في طريقه للعميل" },
-  23: { status: "picked_up", label: "تم الاستلام من العميل" },
-  24: { status: "in_transit", label: "وصلت الشحنة إلى المخزن" },
-  25: { status: "picked_up", label: "تم تجهيز الشحنة" },
-  30: { status: "in_transit", label: "الشحنة في الطريق بين مراكز التوزيع" },
-  40: { status: "out_for_delivery", label: "المندوب متجه للعميل" },
-  41: { status: "out_for_delivery", label: "خرجت الشحنة للتسليم" },
-  45: { status: "delivered", label: "تم التسليم بنجاح" },
-  46: { status: "returned", label: "تم إرجاع الشحنة للفرع" },
-  47: { status: "exception", label: "تعذر التسليم مؤقتًا" },
-  48: { status: "cancelled", label: "تم إنهاء الشحنة" },
-  49: { status: "cancelled", label: "تم إلغاء الشحنة" },
-  60: { status: "returned", label: "عادت الشحنة للمخزون" },
-  100: { status: "exception", label: "الشحنة مفقودة" },
-  101: { status: "exception", label: "الشحنة تالفة" },
-  102: { status: "exception", label: "الشحنة قيد التحقيق" },
-  103: { status: "exception", label: "الشحنة تحتاج إجراء من الفرع" },
-  104: { status: "cancelled", label: "تمت أرشفة الشحنة" },
-  105: { status: "exception", label: "الشحنة معلقة" },
-};
+export const BOSTA_STATUS = bostaStates as Record<number, { status: DeliveryOrderStatus; label: string }>;
 
 export function bostaStatus(code: number | undefined): { status: DeliveryOrderStatus; label: string } {
   if (typeof code !== "number") return { status: "in_transit", label: "تم تحديث حالة الشحنة" };
   return BOSTA_STATUS[code] ?? { status: "in_transit", label: `حالة Bosta رقم ${code}` };
+}
+
+export function outstandingDeliveryCod(order: import("../types").DeliveryOrder, invoiceRemaining?: number) {
+  if (order.codSettledAt || order.status === "cancelled" || order.status === "returned") return 0;
+  return Math.max(0, Math.min(moneySubtract(order.codAmount, order.codSettledAmount ?? 0), invoiceRemaining ?? order.codAmount));
 }
 
 export const DELIVERY_STATUS_LABELS: Record<DeliveryOrderStatus, string> = {

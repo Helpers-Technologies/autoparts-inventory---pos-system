@@ -35,7 +35,7 @@ export class FirstRunScreen {
    * specialization → financial defaults → backup/invoice folders (resolved by
    * the HW_E2E directory bypass) → skip the optional employee step.
    */
-  async createOwner(username: string, password: string): Promise<void> {
+  async createOwner(username: string, password: string, prepareMigration = false): Promise<void> {
     // Step 1 — admin account. The username field pre-fills with "admin".
     const uField = this.usernameInput();
     await uField.clear();
@@ -53,7 +53,8 @@ export class FirstRunScreen {
     // Step 3 — Chinese/Korean specialization defaults are fine as-is.
     await this.nextButton().click();
 
-    // Step 4 — financial defaults are fine as-is.
+    // Step 4 — leave financial defaults or initialize an empty migration destination.
+    if (prepareMigration) await this.p.getByRole("checkbox", { name: /تهيئة لنقل البيانات/ }).check();
     await this.nextButton().click();
 
     // Step 5 — pick the two required folders (HW_E2E returns a temp dir).

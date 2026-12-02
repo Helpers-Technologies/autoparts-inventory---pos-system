@@ -14,7 +14,10 @@
     /* Bundler mode */
     "moduleResolution": "bundler",
     "paths": {
-      "@partflow/customer-phone": ["./electron/customer-phone.d.cts"]
+      "@partflow/customer-phone": ["./electron/customer-phone.d.cts"],
+      "@partflow/decimal-money": ["./electron/decimal-money.d.cts"],
+      "@partflow/inventory-units": ["./electron/inventory-units.d.cts"],
+      "@partflow/delivery-settlement": ["./electron/delivery-settlement.d.cts"]
     },
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,

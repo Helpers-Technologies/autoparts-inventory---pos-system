@@ -79,7 +79,7 @@ export const FEATURES: FeatureDef[] = [
   { key: "drivers", label: "السائقين", description: "إدارة السائقين وربطهم بالفواتير", defaultEnabled: true },
   { key: "cashbox", label: "الخزينة", description: "حركة النقدية والرصيد", defaultEnabled: true },
   { key: "dues", label: "المستحقات", description: "متابعة مستحقات العملاء والموردين", defaultEnabled: true },
-  { key: "dataImport", label: "استيراد البيانات", description: "استيراد المنتجات والعملاء من ملفات CSV", defaultEnabled: false },
+  { key: "dataImport", label: "استيراد البيانات", description: "استيراد Excel وCSV ونقل الأرصدة الافتتاحية من نظام آخر", defaultEnabled: false },
   { key: "reports", label: "التقارير", description: "تقارير المبيعات والمشتريات والأرباح", defaultEnabled: true },
   { key: "excelExport", label: "تصدير Excel", description: "تصدير الجداول والتقارير وكشوف الحساب إلى ملفات Excel", defaultEnabled: false },
   { key: "employeesReport", label: "تقرير الموظفين", description: "متابعة المحصَّل والعمولات الشهرية للموظفين", defaultEnabled: false },

@@ -25,7 +25,7 @@ describe("FIN-02 invalid money has no financial or inventory effects", () => {
       () => result.current.addPurchaseReturn({ originalInvoiceId: "missing", originalInvoiceNumber: "missing", supplierId: "missing", supplierName: "missing", lines: [], total: amount, date: "2026-10-03" }),
       () => result.current.addPurchaseInvoice({ invoiceNumber: "FIN02", supplierId: "missing", supplierName: "missing", lines: [], total: 0, amountPaid: amount, date: "2026-10-03" }),
     ];
-    for (const action of actions) { expect(() => act(action)).toThrow(/invalid_money/); expect(snapshot()).toBe(before); }
+    for (const action of actions) { expect(() => act(() => { action(); })).toThrow(/invalid_money/); expect(snapshot()).toBe(before); }
   });
   it("rejects missing mandatory payment amounts", () => {
     const { result } = renderHook(useApp, { wrapper });

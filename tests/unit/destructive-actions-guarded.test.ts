@@ -52,6 +52,7 @@ const DESTRUCTIVE = new Set([
   "deleteStocktake",
   "deleteCommissionTier",
   "applyStocktake",
+  "applyStocktakeAwait",
   "restoreDeletedInvoice",
   "settleSupplierDues",
   "settleSupplierDues",
@@ -167,7 +168,7 @@ function auditFile(file: string) {
   return { gated, ungated };
 }
 
-const files = tsxFiles(SRC);
+const files = ["pages", "features", "components"].flatMap(dir => tsxFiles(path.join(SRC, dir)));
 const results = files.map(auditFile);
 const allGated = results.flatMap((r) => r.gated);
 const allUngated = results.flatMap((r) => r.ungated);
@@ -199,7 +200,7 @@ describe("destructive actions are reachable only through a confirmation — TC-G
     for (const action of [
       "deleteSalesInvoice",
       "deletePurchaseInvoice",
-      "applyStocktake",
+      "applyStocktakeAwait",
       "restoreDeletedInvoice",
       "settleSupplierDues",
       "deleteProduct",

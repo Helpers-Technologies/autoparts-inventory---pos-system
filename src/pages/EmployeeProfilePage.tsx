@@ -1,3 +1,4 @@
+import { employeeMonthlyCommission } from "../store/_pure";
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
@@ -76,7 +77,7 @@ export function EmployeeProfilePage() {
   const navigate = useNavigate();
   const { currentUser, updateCurrentUserProfile } = useAuth();
   const { users, updateUser } = useUsers();
-  const { salesInvoices, shifts } = useInvoicing();
+  const { salesInvoices, salesReturns = [], cashEntries = [], shifts } = useInvoicing();
   const { settings } = useSettings();
   const { isAllowed } = useFeatures();
   const toast = useToast();
@@ -260,10 +261,8 @@ export function EmployeeProfilePage() {
     const monthInvoices = employeeInvoices.filter((inv) => monthValue(inv.date) === selectedMonth);
     const totalSalesMonth = monthInvoices.reduce((sum, inv) => sum + inv.total, 0);
 
-    const monthCollected = monthInvoices.reduce(
-      (sum, inv) => sum + Math.min(inv.total, inv.amountReceived + (inv.overpayment ?? 0)),
-      0
-    );
+    const collectedStats = employeeMonthlyCommission(employee,selectedMonth,salesInvoices,salesReturns,cashEntries);
+    const monthCollected = collectedStats.collected;
 
     const currentConfig = employee.monthlyConfigs?.[selectedMonth] || {};
     const target = currentConfig.target ?? employee.monthlySalesTarget ?? 0;
@@ -274,7 +273,7 @@ export function EmployeeProfilePage() {
     const baseSalary = employee.monthlySalary ?? 0;
 
     const targetAchievedPct = target > 0 ? Math.min(100, Math.round((totalSalesMonth / target) * 100)) : 0;
-    const commissionEarned = Math.round(((totalSalesMonth * commissionPct) / 100) * 100) / 100;
+    const commissionEarned = collectedStats.commission;
     const netPayable = Math.max(0, baseSalary + bonus + commissionEarned - penalty - advance);
 
     const monthShifts = employeeShifts.filter((s) => monthValue(s.openedAt) === selectedMonth);
@@ -294,7 +293,7 @@ export function EmployeeProfilePage() {
       netPayable,
       monthShiftsCount: monthShifts.length,
     };
-  }, [employee, employeeInvoices, employeeShifts, selectedMonth]);
+  }, [employee, employeeInvoices, employeeShifts, selectedMonth, salesInvoices, salesReturns, cashEntries]);
 
   async function handleProfileSave() {
     const nextErrors: Record<string, string> = {};
@@ -495,7 +494,7 @@ export function EmployeeProfilePage() {
               {formatCurrency(monthlyStats.commissionEarned, settings.currency)}
             </div>
             <div className="text-xs text-ink-faint">
-              النسبة المعتمدة: <strong>{monthlyStats.commissionPct}%</strong> من إجمالي البيع
+              النسبة المعتمدة: <strong>{monthlyStats.commissionPct}%</strong> من صافي المتحصلات بعد رد المبالغ
             </div>
           </div>
 

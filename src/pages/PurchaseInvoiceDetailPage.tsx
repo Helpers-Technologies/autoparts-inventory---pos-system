@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { financialErrorMessage } from "../lib/moneySafety";
+import { useRef, useState } from "react";
+import { useVisiblePaymentAcknowledgment } from "../lib/useVisiblePaymentAcknowledgment";
 import { createPortal } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowRight, Eye, FileDown, HandCoins, MessageCircle, Pencil, Printer, Trash2 } from "lucide-react";
@@ -42,6 +44,10 @@ export function PurchaseInvoiceDetailPage() {
   const canDeletePurchase = hasPermission(currentUser, "purchaseInvoices", "delete");
   const canAddReturn = hasPermission(currentUser, "returns", "add");
   const [payOpen, setPayOpen] = useState(false);
+  const [payBusy, setPayBusy] = useState(false);
+  const payInFlight = useRef(false);
+  const [visiblePaymentId, setVisiblePaymentId] = useState<string>();
+  useVisiblePaymentAcknowledgment(visiblePaymentId, payOpen);
   const [payAmount, setPayAmount] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
   const [payNotes, setPayNotes] = useState("");
@@ -283,20 +289,31 @@ export function PurchaseInvoiceDetailPage() {
 
       <Dialog
         open={payOpen}
-        onClose={() => setPayOpen(false)}
+        onClose={() => { if (!payBusy) setPayOpen(false); }}
         title="تسجيل دفعة للمورد"
         subtitle={`المتبقي: ${formatCurrency(inv.remaining, settings.currency)}`}
         footer={
           <>
-            <Button variant="outline" onClick={() => setPayOpen(false)}>إلغاء</Button>
+            <Button variant="outline" disabled={payBusy} onClick={() => setPayOpen(false)}>إلغاء</Button>
             <Button
-              onClick={() => {
+              disabled={payBusy}
+              onClick={async () => {
+                if (payInFlight.current) return;
                 if (payAmount <= 0 || payAmount > inv.remaining) {
                   toast.error("المبلغ غير صحيح");
                   return;
                 }
-                recordPurchasePayment(inv.id, payAmount, paymentMethod, payNotes);
-                toast.success("تم تسجيل الدفعة");
+                setPayBusy(true);
+                payInFlight.current = true;
+                let receipt: import('../types').DurablePaymentReceipt | undefined;
+                try {
+                  receipt = await recordPurchasePayment(inv.id, payAmount, paymentMethod, payNotes);
+                } catch (error) {
+                  toast.error("تعذر تأكيد الدفعة. أعد المحاولة بنفس البيانات بأمان.", financialErrorMessage(error) ?? "حاول مرة أخرى");
+                  return;
+                } finally { setPayBusy(false); payInFlight.current = false; }
+                toast.success(receipt?.replayed ? "هذه الدفعة مسجلة بالفعل وتمت استعادتها دون تسجيلها مرة أخرى." : "تم تسجيل الدفعة");
+                setVisiblePaymentId(receipt?.operationId);
                 setPayOpen(false);
                 setPayAmount(0);
                 setPaymentMethod("cash");
