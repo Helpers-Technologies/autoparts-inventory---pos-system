@@ -80,6 +80,71 @@ export type LinkedMobileDevice = {
   activeSessions: number;
 };
 
+export interface LanTerminalSummary {
+  id: string;
+  label: string;
+  branchId: string;
+  createdAt: string;
+  createdByUserId: string;
+  lastSeenAt: string | null;
+  lastUserId: string | null;
+  lastUserName: string | null;
+  revokedAt: string | null;
+  status: "online" | "paired" | "revoked";
+}
+
+export interface LanHostStatus {
+  running: boolean;
+  port: number | null;
+  bindAddress: string | null;
+  fingerprint: string;
+  localAddresses: string[];
+  onlineCount: number;
+  terminals: LanTerminalSummary[];
+}
+
+export interface LanClientStatus {
+  status: "connecting" | "connected" | "reconnecting" | "offline" | "revoked";
+  lastError: string | null;
+  lastRevision: number;
+  host: string;
+  port: number;
+  terminalId: string;
+  label: string;
+  branchId: string;
+  shopName: string;
+  fingerprint: string;
+}
+
+export interface LanStatusSnapshot {
+  ok?: boolean;
+  error?: string;
+  mode: "standalone" | "host" | "client";
+  host: LanHostStatus;
+  client: LanClientStatus | null;
+}
+
+export interface LanPairingResult {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  pairingToken?: string;
+  host?: string;
+  port?: number;
+  fingerprint?: string;
+  branchId?: string;
+  label?: string;
+  expiresAt?: string;
+}
+
+export interface LanRemoteRevisionEvent {
+  type: "revision";
+  financialRevision: number;
+  channel: string;
+  sourceTerminalId: string;
+  at: string;
+}
+
 declare global {
   interface Window {
     desktopAPI?: {
@@ -770,6 +835,19 @@ declare global {
         onDownloadProgress: (cb: (data: { percent: number; bytesPerSecond: number; transferred: number; total: number }) => void) => () => void;
         onDownloaded: (cb: (data: { release: DesktopUpdateRelease; blocked: boolean }) => void) => () => void;
         onBlocked: (cb: (data: { release: DesktopUpdateRelease }) => void) => () => void;
+      };
+      lan?: {
+        getStatus: () => Promise<LanStatusSnapshot>;
+        startHost: (options?: { port?: number; bindAddress?: string; persist?: boolean }) => Promise<LanStatusSnapshot>;
+        stopHost: () => Promise<LanStatusSnapshot>;
+        createPairing: (payload?: { label?: string; branchId?: string; advertiseHost?: string }) => Promise<LanPairingResult>;
+        listTerminals: () => Promise<{ ok: boolean; terminals?: LanTerminalSummary[]; error?: string }>;
+        revokeTerminal: (terminalId: string) => Promise<{ ok: boolean; terminal?: LanTerminalSummary; error?: string }>;
+        pairTerminal: (payload: { pairingToken: string; label?: string }) => Promise<LanStatusSnapshot>;
+        disconnectClient: () => Promise<LanStatusSnapshot>;
+        reconnectClient: () => Promise<LanStatusSnapshot>;
+        onStatusChanged: (cb: (status: LanStatusSnapshot) => void) => () => void;
+        onRemoteRevision: (cb: (event: LanRemoteRevisionEvent) => void) => () => void;
       };
     };
   }

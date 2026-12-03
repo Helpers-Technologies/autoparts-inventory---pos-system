@@ -14,8 +14,11 @@ import {
   ShieldCheck,
   Smartphone,
   UserRound,
+  Wifi,
   X,
 } from "lucide-react";
+import { translateLanError } from "../features/lan/lanErrors";
+import type { LanStatusSnapshot } from "../types/desktop";
 import { useAuth } from "../store/AuthContext";
 import { Button } from "../components/ui/Button";
 import { Field, Input } from "../components/ui/Input";
@@ -62,7 +65,52 @@ export function LoginPage() {
   const [resetMfaDuringRecovery, setResetMfaDuringRecovery] = useState(true);
   const [recoveryError, setRecoveryError] = useState("");
   const [recoverySubmitting, setRecoverySubmitting] = useState(false);
+  const [lanStatus, setLanStatus] = useState<LanStatusSnapshot | null>(null);
+  const [lanPairOpen, setLanPairOpen] = useState(false);
+  const [lanTokenInput, setLanTokenInput] = useState("");
+  const [lanLabelInput, setLanLabelInput] = useState("");
+  const [lanPairing, setLanPairing] = useState(false);
   const submitInFlight = useRef(false);
+
+  useEffect(() => {
+    const lan = window.desktopAPI?.lan;
+    if (!lan) return;
+    let active = true;
+    void lan.getStatus().then((snap) => {
+      if (active && snap) setLanStatus(snap);
+    }).catch(() => {});
+    const unsub = lan.onStatusChanged?.((snap) => {
+      if (active && snap) setLanStatus(snap);
+    });
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, []);
+
+  async function handleQuickLanPair() {
+    const lan = window.desktopAPI?.lan;
+    if (!lan || !lanTokenInput.trim()) return;
+    setLanPairing(true);
+    try {
+      const res = await lan.pairTerminal({
+        pairingToken: lanTokenInput.trim(),
+        label: lanLabelInput.trim() || undefined,
+      });
+      if (!res.ok) {
+        toast.error("فشل ربط الجهاز", translateLanError(res.error));
+        return;
+      }
+      setLanStatus(res);
+      setLanPairOpen(false);
+      setLanTokenInput("");
+      toast.success("تم ربط الجهاز بالسيرفر الرئيسي", "يمكنك الآن تسجيل الدخول بحسابك على السيرفر.");
+    } catch (err) {
+      toast.error("فشل ربط الجهاز", translateLanError(err instanceof Error ? err.message : undefined));
+    } finally {
+      setLanPairing(false);
+    }
+  }
 
   useEffect(() => {
     if (lockRemaining <= 0) return;
@@ -134,6 +182,13 @@ export function LoginPage() {
       const seconds = result.remainSeconds ?? 60;
       setLockRemaining(seconds);
       toast.error("تم قفل الحساب مؤقتاً", `محاولات فاشلة كثيرة. حاول مرة أخرى بعد ${seconds} ثانية.`);
+    } else if (
+      result.error === "terminal_branch_mismatch" ||
+      result.error === "terminal_revoked" ||
+      result.error === "lan_host_unreachable" ||
+      result.error === "lan_tls_fingerprint_mismatch"
+    ) {
+      toast.error("تعذر تسجيل الدخول عبر الشبكة المحلية", translateLanError(result.error));
     } else {
       const attemptsText =
         result.attemptsRemaining !== undefined
@@ -579,6 +634,62 @@ export function LoginPage() {
                   >
                     لا تملك أكوادًا احتياطية؟ استعادة المالك بكود دعم
                   </button>
+                  {window.desktopAPI?.lan ? (
+                    lanStatus?.mode === "client" && lanStatus.client ? (
+                      <div className="mt-2 rounded-xl border border-cyan-400/25 bg-cyan-400/10 px-3 py-2 text-[11px] text-cyan-200 flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5">
+                          <Wifi className="w-3.5 h-3.5 shrink-0" />
+                          متصل بالرئيسي: {lanStatus.client.shopName || lanStatus.client.host}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await window.desktopAPI?.lan?.disconnectClient();
+                            toast.info("تم فصل الارتباط", "عاد الجهاز للوضع المستقل.");
+                          }}
+                          className="text-rose-300 hover:underline shrink-0"
+                        >
+                          فصل
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setLanPairOpen((v) => !v)}
+                        className="w-full text-[11px] text-slate-400 transition-colors hover:text-cyan-300 flex items-center justify-center gap-1.5"
+                      >
+                        <Wifi className="w-3.5 h-3.5" />
+                        الربط كجهاز فرعي على الشبكة المحلية (LAN)
+                      </button>
+                    )
+                  ) : null}
+                  {lanPairOpen ? (
+                    <div className="mt-2 rounded-xl border border-white/10 bg-white/[0.04] p-3 text-right space-y-2">
+                      <div className="text-xs font-bold text-cyan-300">ربط هذا الجهاز بالسيرفر الرئيسي</div>
+                      <Input
+                        value={lanTokenInput}
+                        onChange={(e) => setLanTokenInput(e.target.value)}
+                        placeholder="الصق كود الربط (PFLAN....)"
+                        dir="ltr"
+                        className="!bg-slate-950/70 !border-white/15 !text-white text-xs"
+                      />
+                      <Input
+                        value={lanLabelInput}
+                        onChange={(e) => setLanLabelInput(e.target.value)}
+                        placeholder="اسم هذا الجهاز (مثال: كاشير 2)"
+                        className="!bg-slate-950/70 !border-white/15 !text-white text-xs"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="w-full"
+                        onClick={() => void handleQuickLanPair()}
+                        disabled={lanPairing || !lanTokenInput.trim()}
+                      >
+                        {lanPairing ? "جاري الربط..." : "ربط الآن"}
+                      </Button>
+                    </div>
+                  ) : null}
                 </div>
               )}
 

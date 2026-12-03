@@ -96,6 +96,8 @@ async function verifyPackagedEntrypoints(asarPath, expectedVersion) {
     "dist/index.html",
     "electron/sahl-mysql.cjs",
     "electron/sahl-staging.cjs",
+    "electron/lan-cert.cjs",
+    "electron/lan-network.cjs",
     "electron/einvoicing/ipc.cjs",
     "electron/einvoicing/service.cjs",
     "electron/einvoicing/eta-eg-provider.cjs",

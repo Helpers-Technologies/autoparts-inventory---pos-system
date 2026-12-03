@@ -323,6 +323,11 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
     }
   }
   if (Object.keys(allowed).length === 0) throw new Error("no_authorized_storage_changes");
+  if (user._terminalBranchId) {
+    for (const [name, { diff }] of datasets) {
+      validateChangedBranches(user, name, diff, read);
+    }
+  }
   if (user.role === "owner") return allowed;
   const changed = name => {
     const diff = datasets.get(name)?.diff;

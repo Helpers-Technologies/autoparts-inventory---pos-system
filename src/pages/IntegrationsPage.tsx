@@ -38,6 +38,7 @@ import { cn } from "../lib/utils";
 import { useFeatures } from "../lib/useFeatures";
 import { useApp } from "../store/AppContext";
 import { PaidFeatureNotice } from "../components/PaidFeatureNotice";
+import { LanNetworkCard } from "../features/lan/LanNetworkCard";
 import type { LinkedMobileDevice } from "../types/desktop";
 
 const DEFAULT_BOSTA_WEBHOOK_URL =
@@ -1081,6 +1082,9 @@ export function IntegrationsPage() {
       />
 
       <div className="space-y-4">
+        {/* الشبكة المحلية وتعدد الأجهزة (LAN Multi-Terminal) */}
+        <LanNetworkCard isOwnerOverride={currentUser?.role === "owner"} />
+
         {/* الفاتورة الإلكترونية الضريبية (مصر ETA + السعودية ZATCA) */}
         <Card>
           <CardHeader

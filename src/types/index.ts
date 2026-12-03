@@ -35,7 +35,11 @@ export type LoginResult = {
     | "code_reused"
     | "challenge_expired"
     | "invalid_challenge"
-    | "not_authenticated";
+    | "not_authenticated"
+    | "terminal_branch_mismatch"
+    | "terminal_revoked"
+    | "lan_host_unreachable"
+    | "lan_tls_fingerprint_mismatch";
   remainSeconds?: number;
   attemptsRemaining?: number;
   requiresSecondFactor?: boolean;

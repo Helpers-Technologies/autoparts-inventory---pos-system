@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from "react";
-import { ArrowLeft, Copy, Globe } from "lucide-react";
+import { ArrowLeft, Copy, Globe, Wifi } from "lucide-react";
 import { useAuth } from "../store/AuthContext";
 import { Button } from "../components/ui/Button";
 import { Input, Textarea } from "../components/ui/Input";
 import { useToast } from "../components/ui/Toast";
+import { translateLanError } from "../features/lan/lanErrors";
 import type { ActivationState } from "../types";
 // Porsche GT3 — Unsplash (free for commercial use, no attribution required); bundled locally so the app stays offline.
 import gt3Image from "../assets/porsche-gt3.jpg";
@@ -35,6 +36,32 @@ export function ActivationPage() {
   const toast = useToast();
   const [serial, setSerial] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [lanOpen, setLanOpen] = useState(false);
+  const [lanToken, setLanToken] = useState("");
+  const [lanLabel, setLanLabel] = useState("");
+  const [lanPairing, setLanPairing] = useState(false);
+
+  async function onPairLanTerminal() {
+    const lan = window.desktopAPI?.lan;
+    if (!lan || !lanToken.trim()) return;
+    setLanPairing(true);
+    try {
+      const res = await lan.pairTerminal({
+        pairingToken: lanToken.trim(),
+        label: lanLabel.trim() || undefined,
+      });
+      if (!res.ok) {
+        toast.error("فشل ربط الجهاز", translateLanError(res.error));
+        return;
+      }
+      toast.success("تم ربط الجهاز بالسيرفر الرئيسي", "جاري فتح شاشة تسجيل الدخول...");
+      window.setTimeout(() => window.location.reload(), 400);
+    } catch (err) {
+      toast.error("فشل ربط الجهاز", translateLanError(err instanceof Error ? err.message : undefined));
+    } finally {
+      setLanPairing(false);
+    }
+  }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -188,6 +215,45 @@ export function ActivationPage() {
                 </svg>
                 ماعندكش سيريال؟ تواصل مع المطوّر على واتساب
               </a>
+
+              {window.desktopAPI?.lan ? (
+                <div className="mt-3 pt-3 border-t border-white/[0.08]">
+                  <button
+                    type="button"
+                    onClick={() => setLanOpen((v) => !v)}
+                    className="w-full flex items-center justify-center gap-1.5 text-xs font-semibold text-cyan-300 hover:text-cyan-200 transition-colors"
+                  >
+                    <Wifi className="h-3.5 w-3.5" />
+                    هل هذا جهاز فرعي؟ اربطه بالسيرفر الرئيسي (LAN)
+                  </button>
+                  {lanOpen ? (
+                    <div className="mt-3 space-y-2 rounded-xl border border-white/10 bg-white/[0.04] p-3 text-right">
+                      <Input
+                        value={lanToken}
+                        onChange={(e) => setLanToken(e.target.value)}
+                        placeholder="الصق كود الربط (PFLAN....)"
+                        dir="ltr"
+                        className="!bg-slate-950/70 !border-white/15 !text-white text-xs"
+                      />
+                      <Input
+                        value={lanLabel}
+                        onChange={(e) => setLanLabel(e.target.value)}
+                        placeholder="اسم الجهاز (مثال: كاشير 2)"
+                        className="!bg-slate-950/70 !border-white/15 !text-white text-xs"
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="w-full"
+                        onClick={() => void onPairLanTerminal()}
+                        disabled={lanPairing || !lanToken.trim()}
+                      >
+                        {lanPairing ? "جاري الربط..." : "ربط بالسيرفر الرئيسي"}
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
             </form>
           </section>
         </div>

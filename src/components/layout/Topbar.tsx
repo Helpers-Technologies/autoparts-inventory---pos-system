@@ -1,5 +1,6 @@
 import { useLocation, useNavigate } from "react-router-dom";
-import { Search, Bell, ChevronDown, User, Lock, PanelRightClose, PanelRightOpen, Sun, Moon, Monitor } from "lucide-react";
+import { Search, Bell, ChevronDown, User, Lock, PanelRightClose, PanelRightOpen, Sun, Moon, Monitor, Server, Wifi, WifiOff } from "lucide-react";
+import type { LanStatusSnapshot } from "../../types/desktop";
 import { useAuth } from "../../store/AuthContext";
 import { useSettings } from "../../store/SettingsContext";
 import { useCatalog } from "../../store/CatalogContext";
@@ -61,6 +62,23 @@ export function Topbar({
   const advancedAlertsEnabled = isEnabled("advancedAlerts");
   const { theme, setTheme } = useTheme();
   const [open, setOpen] = useState(false);
+  const [lanStatus, setLanStatus] = useState<LanStatusSnapshot | null>(null);
+
+  useEffect(() => {
+    const lan = window.desktopAPI?.lan;
+    if (!lan) return;
+    let active = true;
+    void lan.getStatus().then((snap) => {
+      if (active && snap) setLanStatus(snap);
+    }).catch(() => {});
+    const unsub = lan.onStatusChanged?.((snap) => {
+      if (active && snap) setLanStatus(snap);
+    });
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, []);
 
   function cycleTheme() {
     const order: Theme[] = ["light", "dark", "system"];
@@ -128,6 +146,53 @@ export function Topbar({
         </kbd>
       </button>
       <div className="flex items-center gap-2 ms-auto">
+        {lanStatus && lanStatus.mode !== "standalone" ? (
+          <button
+            type="button"
+            onClick={() => navigate("/integrations")}
+            data-testid="topbar-lan-pill"
+            title={
+              lanStatus.mode === "host"
+                ? `سيرفر شبكة محلية نشط على المنفذ ${lanStatus.host.port ?? ""}`
+                : lanStatus.client?.status === "connected"
+                  ? `متصل بالسيرفر الرئيسي ${lanStatus.client.host}:${lanStatus.client.port}`
+                  : lanStatus.client?.status === "revoked"
+                    ? "تم إلغاء ربط هذا الجهاز من السيرفر الرئيسي"
+                    : "انقطع الاتصال بالسيرفر الرئيسي — لا يمكن اعتماد فواتير حتى عودة الاتصال"
+            }
+            className={`hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg border text-xs font-medium transition-colors ${
+              lanStatus.mode === "host"
+                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15"
+                : lanStatus.client?.status === "connected"
+                  ? "border-brand-500/30 bg-brand-500/10 text-brand-700 dark:text-brand-300 hover:bg-brand-500/15"
+                  : lanStatus.client?.status === "revoked"
+                    ? "border-red-500/40 bg-red-500/10 text-red-700 dark:text-red-300 hover:bg-red-500/15"
+                    : "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 hover:bg-amber-500/15"
+            }`}
+          >
+            {lanStatus.mode === "host" ? (
+              <>
+                <Server className="w-3.5 h-3.5 shrink-0" />
+                <span>سيرفر محلي • {lanStatus.host.onlineCount} متصل</span>
+              </>
+            ) : lanStatus.client?.status === "connected" ? (
+              <>
+                <Wifi className="w-3.5 h-3.5 shrink-0" />
+                <span>نقطة بيع • متصل</span>
+              </>
+            ) : lanStatus.client?.status === "revoked" ? (
+              <>
+                <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                <span>تم إلغاء الربط</span>
+              </>
+            ) : (
+              <>
+                <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                <span>غير متصل بالرئيسي</span>
+              </>
+            )}
+          </button>
+        ) : null}
         {isEnabled("darkMode") ? (
           <button
             type="button"
