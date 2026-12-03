@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const require = createRequire(import.meta.url);
 const { default: afterPack } = require("../../../scripts/electron-builder-after-pack.cjs");
-const version = "10.5.8-rc.20";
+const version = "10.5.8-rc.21";
 const { publicKey: expectedLicenseKey } = generateKeyPairSync("ed25519");
 const { publicKey: unrelatedLicenseKey } = generateKeyPairSync("ed25519");
 
