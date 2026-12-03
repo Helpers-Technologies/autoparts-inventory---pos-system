@@ -46,7 +46,7 @@ describe("remaining financial audit reproductions", () => {
     const invoice = result.current.salesInvoices.find((item) => item.id === invoiceId)!;
     await act(async () => {
       const receipt = result.current.recordSalesReceipt(invoiceId, 100);
-      expect(() => result.current.updateSalesInvoice(invoiceId, { ...invoice, paymentType: "account", paymentDueDate: "2026-11-01" })).toThrow("مسددة كاش بالكامل");
+      expect(() => result.current.updateSalesInvoice(invoiceId, { ...invoice, paymentType: "account", paymentDueDate: "2026-11-01" })).toThrow("linked_invoice_edit_locked:payment");
       await receipt;
     });
     expect(result.current.salesInvoices.find((item) => item.id === invoiceId)?.amountReceived).toBe(200);
