@@ -310,7 +310,7 @@ function transformSahlMysqlRowsToSheets(raw, options = {}) {
   const productHeaders = [
     "code", "externalId", "partNumber", "barcode", "name",
     "category", "unit", "piecesPerUnit", "purchasePrice", "openingUnitCost",
-    "wholesalePrice", "retailPrice", "minStock",
+    "wholesalePrice", "retailPrice", "minStock", "sahlPrice3", "sahlPrice4",
   ];
   const productRows = [];
   for (const item of raw.items ?? []) {
@@ -341,7 +341,7 @@ function transformSahlMysqlRowsToSheets(raw, options = {}) {
     const purchasePrice = lastCost > 0 ? lastCost : avgCost;
     const openingUnitCost = avgCost > 0 ? avgCost : purchasePrice;
     const retailPrice = Math.max(0, num(item.price1));
-    const wholesalePrice = Math.max(0, num(item.price2) || retailPrice);
+    const wholesalePrice = cleanText(item.price2) ? Math.max(0, num(item.price2)) : retailPrice;
     const minStock = Math.max(0, Math.trunc(num(item.reorder_qty)));
 
     productRows.push([
@@ -358,6 +358,8 @@ function transformSahlMysqlRowsToSheets(raw, options = {}) {
       formatMoney(wholesalePrice),
       formatMoney(retailPrice),
       String(minStock),
+      cleanText(item.price3),
+      cleanText(item.price4),
     ]);
   }
 

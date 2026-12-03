@@ -102,6 +102,7 @@ const {
   parseSignedPayload: verifySignedPayload,
   evaluateLicense: evaluateLicenseCore,
   licenseAllowsFeature,
+  licensedModuleEnabled,
   LICENSE_TOKEN_KEY,
   LICENSE_LAST_SEEN_KEY,
   LICENSE_SERVER_STATUS_KEY,
@@ -1822,6 +1823,11 @@ function getMfaPolicy() {
 function isFeatureLicensed(featureKey) {
   if (HW_E2E) return true;
   return licenseAllowsFeature(getLicenseStatus(), featureKey);
+}
+
+function isAccountingModuleEnabled(featureKey, legacyDefault) {
+  const settings = readJsonKey(`${STORE_PREFIX}settings`, {});
+  return licensedModuleEnabled(getLicenseStatus(), featureKey, settings?.features?.[featureKey], legacyDefault);
 }
 
 function isMfaFeatureLicensed() {
@@ -4842,6 +4848,9 @@ function getPrintSettings() {
 }
 
 function isPaidPrintFeatureEnabled(key, settings) {
+  if (key === "quotations") {
+    return licensedModuleEnabled(getLicenseStatus(), key, settings?.features?.[key], false);
+  }
   const status = getLicenseStatus();
   const licenseFeatures = status?.license?.features;
   if (!Array.isArray(licenseFeatures) || !licenseFeatures.includes(key))
@@ -5664,6 +5673,7 @@ function registerIpc() {
       read: storageGet,
       normalize: normalizeRendererStorageValue,
       isFiscallyLocked: (invoiceId) => typeof einvoicingController !== "undefined" && Boolean(einvoicingController?.isFiscallyLocked(invoiceId, "salesInvoice")),
+      mayUseSahlPriceTiers: () => isAccountingModuleEnabled("multiSalePrices"),
     });
     require("./financial-payments.cjs").assertPaymentHistory(openDatabase(), allowed, readEffectiveCollection, STORE_PREFIX);
     return allowed;
@@ -7337,6 +7347,7 @@ function registerIpc() {
 
   ipcMain.handle("stock:transfer", (event, command) => {
     if (!sessionCanMutateModule(event, "inventory", "transfers")) return { ok: false, error: "not_authorized" };
+    if (!isAccountingModuleEnabled("inventory", true)) return { ok: false, error: "feature_not_licensed" };
     try {
       const db = openDatabase();
       const user = getSessionUser(event);
@@ -7393,6 +7404,7 @@ function registerIpc() {
 
   ipcMain.handle("stock:apply-take", (event, command) => {
     if (!sessionCanMutateModule(event, "inventory", "stocktakes")) return { ok: false, error: "not_authorized" };
+    if (!isAccountingModuleEnabled("stocktakes", false)) return { ok: false, error: "feature_not_licensed" };
     try {
       const db = openDatabase();
       const user = getSessionUser(event);
@@ -7501,6 +7513,9 @@ function registerIpc() {
     if (!["cash", "card", "instapay", "vodafone"].includes(input.paymentMethod || "cash")) return { ok: false, error: "payment_method_unavailable" };
     const requestedLines = Array.isArray(input.lines) ? input.lines : [];
     if (!requestedLines.length || requestedLines.length > 500) return { ok: false, error: "invalid_lines" };
+    if (requestedLines.some(line => line?.sahlPriceTier !== undefined) && !isAccountingModuleEnabled("multiSalePrices")) {
+      return { ok: false, error: "feature_not_licensed" };
+    }
 
     try {
       assertMoney(command);
@@ -7516,6 +7531,7 @@ function registerIpc() {
       const customer = walkIn ? WALK_IN_CUSTOMER : queryProjection.catalogDetail(db, "customers", String(input.customerId || ""));
       if (!customer || customer.archived) return { ok: false, error: "customer_not_found" };
       const quotationId = String(command?.quotationId || "");
+      if (quotationId && !isAccountingModuleEnabled("quotations", false)) return { ok: false, error: "feature_not_licensed" };
       const quotations = quotationId ? readJsonKey(`${STORE_PREFIX}quotations`, []) : [];
       const quotation = quotationId ? quotations.find(row => row.id === quotationId) : null;
       if (quotationId && (!quotation || quotation.status === "converted")) return { ok: false, error: "quotation_unavailable" };
@@ -7530,6 +7546,7 @@ function registerIpc() {
         if (!product || product.archived || !Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(price) || price < 0) {
           throw new Error("invalid_sale_line");
         }
+        require("./sahl-sale-price.cjs").assertSahlPriceTier(raw, product);
         return {
           ...raw,
           id: String(raw?.id || `line_${crypto.randomUUID()}`),
@@ -7787,7 +7804,7 @@ function registerIpc() {
     } catch (error) {
       if (HW_E2E) console.error("[sales:create] rejected:", error?.message || error);
       const known = new Set([
-        "invalid_sale_line", "invalid_total", "invalid_sales_vat", "insufficient_stock", "insufficient_branch_stock",
+        "invalid_sale_line", "invalid_total", "invalid_sales_vat", "invalid_sahl_price_tier", "insufficient_stock", "insufficient_branch_stock",
         "branch_stock_missing", "branch_not_found", "shift_access_denied", "shift_not_open",
         "product_not_found", "customer_not_found", "walk_in_requires_paid_pickup",
         "discount_code_unavailable", "discount_code_value_changed", "discount_code_limit_reached",

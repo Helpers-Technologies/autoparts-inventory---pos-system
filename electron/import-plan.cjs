@@ -7,7 +7,8 @@ const { normalizeCustomerPhone } = require("./customer-phone.cjs");
 
 const FIELDS = Object.freeze({
   products: ["code", "externalId", "partNumber", "barcode", "name", "oemNumbers", "partBrand", "category", "unit", "piecesPerUnit",
-    "purchasePrice", "openingUnitCost", "wholesalePrice", "retailPrice", "minStock", "initialQuantity", "rackLocation", "warrantyMonths", "qualityGrade", "condition"],
+    "purchasePrice", "openingUnitCost", "wholesalePrice", "retailPrice", "minStock", "initialQuantity", "rackLocation", "warrantyMonths", "qualityGrade", "condition",
+    "sahlPrice3", "sahlPrice4"],
   customers: ["code", "externalId", "name", "phone", "address", "notes"],
   suppliers: ["code", "externalId", "name", "phone", "address", "notes"],
   stock: ["code", "externalId", "branch", "quantity", "looseQuantity"],
@@ -113,6 +114,8 @@ function buildImportPlan({ sheets, mappings, mode, date, currency, branchMapping
           purchasePrice: number(item.purchasePrice), wholesalePrice: number(item.wholesalePrice), retailPrice: number(item.retailPrice),
           quantity: 0, looseQuantity: 0, minStock: number(item.minStock), hasExpiry: false };
         record.avgCost = item.openingUnitCost ? number(item.openingUnitCost, { required: true }) : record.purchasePrice;
+        if (item.sahlPrice3) record.sahlPrice3 = number(item.sahlPrice3);
+        if (item.sahlPrice4) record.sahlPrice4 = number(item.sahlPrice4);
       } else {
         record = { ...base, phone: item.phone || undefined, address: item.address || undefined, notes: item.notes || undefined };
       }

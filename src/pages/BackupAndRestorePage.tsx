@@ -287,7 +287,13 @@ export function BackupAndRestorePage() {
 
   return (
     <div dir="rtl" className="mx-auto max-w-[84rem] space-y-4">
-      <PageHeader title="النسخ الاحتياطي والاسترداد" description="إدارة نسخ المتجر ونقل بياناته" />
+      <PageHeader title="النسخ الاحتياطي والاسترداد" description="إدارة نسخ المتجر ونقل بياناته"
+        actions={destination !== "migration" && (
+          <Button type="button" disabled={restoreBusy} onClick={() => setDestination("migration")}>
+            <FolderInput className="h-4 w-4" aria-hidden="true" /> الانتقال من سهل
+          </Button>
+        )}
+      />
       <nav aria-label="مهام إدارة البيانات" className="flex flex-wrap gap-1 rounded-xl border border-line bg-surface-muted p-1">
         {destinations.map(({ id, label, icon: Icon }) => (
           <button key={id} type="button" aria-pressed={destination === id} disabled={restoreBusy}

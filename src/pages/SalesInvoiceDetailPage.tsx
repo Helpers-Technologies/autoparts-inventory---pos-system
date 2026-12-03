@@ -30,7 +30,7 @@ import { buildWhatsappUrl, renderInvoiceWhatsappTemplate } from "../lib/whatsapp
 import { useFeatures } from "../lib/useFeatures";
 import { useShipping } from "../store/ShippingContext";
 import { translateBostaError } from "../lib/shipping";
-import { resolveSalesLinePriceType, salesInvoicePriceTypeLabel, salesPriceTypeLabel } from "../lib/salesPrice";
+import { resolveSalesLinePriceType, salesInvoicePriceTypeLabel, salesLinePriceTypeLabel } from "../lib/salesPrice";
 
 export function SalesInvoiceDetailPage() {
   const { id } = useParams();
@@ -409,14 +409,9 @@ export function SalesInvoiceDetailPage() {
                   <TD className="font-medium text-ink">{l.productName}</TD>
                   {multiSalePricesEnabled && (
                     <TD>
-                      {(() => {
-                        const linePriceType = resolveSalesLinePriceType(l, inv.priceType);
-                        return (
-                          <Badge tone={linePriceType === "retail" ? "blue" : "slate"}>
-                            {salesPriceTypeLabel(linePriceType)}
-                          </Badge>
-                        );
-                      })()}
+                      <Badge tone={l.sahlPriceTier || resolveSalesLinePriceType(l, inv.priceType) === "retail" ? "blue" : "slate"}>
+                        {salesLinePriceTypeLabel(l, inv.priceType)}
+                      </Badge>
                     </TD>
                   )}
                   <TD>{l.unit}</TD>

@@ -38,7 +38,7 @@ import { useFeatures } from "../lib/useFeatures";
 import { hasPermission } from "../lib/permissions";
 import { parseNumericInput } from "../lib/numberInput";
 import { findProductScanCandidates } from "../lib/partSearch";
-import { aggregateSalesPriceType, salesLinePrice } from "../lib/salesPrice";
+import { aggregateSalesPriceType, sahlProductPrices, salesLinePrice, selectSalesLinePrice } from "../lib/salesPrice";
 import { evaluateDiscountCode } from "../lib/discountCodes";
 import { SearchableProductSelect } from "../components/ui/SearchableProductSelect";
 import { SearchableSelect } from "../components/ui/SearchableSelect";
@@ -59,6 +59,7 @@ interface LineDraft {
   quantity: number;
   price: number;
   priceType: SalesPriceType;
+  sahlPriceTier?: InvoiceLine["sahlPriceTier"];
   expiryDate?: string;
 }
 
@@ -498,12 +499,12 @@ export function SalesInvoiceNewPage() {
       ? DEFAULT_PRICE_TYPE
       : invoicePriceType;
     const wasExisting = lines.some(
-      (l) => l.productId === product.id && l.priceType === defaultPriceType,
+      (l) => l.productId === product.id && l.priceType === defaultPriceType && !l.sahlPriceTier,
     );
     // Functional update keeps rapid consecutive scans of the same item accurate.
     setLines((arr) => {
       const existing = arr.find(
-        (l) => l.productId === product.id && l.priceType === defaultPriceType,
+        (l) => l.productId === product.id && l.priceType === defaultPriceType && !l.sahlPriceTier,
       );
       if (existing) {
         return arr.map((l) =>
@@ -535,7 +536,8 @@ export function SalesInvoiceNewPage() {
         next.priceType = multiSalePricesEnabled
           ? (next.priceType ?? DEFAULT_PRICE_TYPE)
           : invoicePriceType;
-        if (patch.productId !== undefined || patch.priceType !== undefined) {
+        if (patch.productId !== undefined) {
+          next.sahlPriceTier = undefined;
           const p = products.find((x) => x.id === next.productId);
           if (p) next.price = productPrice(p, next.priceType);
         }
@@ -676,6 +678,7 @@ export function SalesInvoiceNewPage() {
         quantity: l.quantity,
         price: l.price,
         priceType: ept,
+        sahlPriceTier: multiSalePricesEnabled ? l.sahlPriceTier : undefined,
         expiryDate: l.expiryDate,
         subtotal: moneyMultiply(l.quantity,l.price),
         isRetailUnit: isRetailUnit || undefined,
@@ -1079,15 +1082,16 @@ export function SalesInvoiceNewPage() {
                       {multiSalePricesEnabled && (
                         <TD>
                           <Select
-                            value={l.priceType}
-                            onChange={(e) =>
-                              updateLine(l.id, {
-                                priceType: e.target.value as SalesPriceType,
-                              })
-                            }
+                            aria-label={p ? `نوع سعر ${p.name}` : "نوع السعر"}
+                            value={l.sahlPriceTier ?? l.priceType}
+                            onChange={(e) => {
+                              const selection = p && selectSalesLinePrice(p, e.target.value);
+                              if (selection) updateLine(l.id, selection);
+                            }}
                           >
                             <option value="wholesale">جملة</option>
                             <option value="retail">تجزئة</option>
+                            {sahlProductPrices(p).map(({ tier, label }) => <option key={tier} value={tier}>{label}</option>)}
                           </Select>
                         </TD>
                       )}

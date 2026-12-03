@@ -1,4 +1,29 @@
-import type { InvoiceLine, Product, SalesInvoice, SalesPriceType } from "../types";
+import type { InvoiceLine, Product, SahlPriceTier, SalesInvoice, SalesPriceType } from "../types";
+
+const sahlPriceLabels: Record<SahlPriceTier, string> = {
+  sahlPrice3: "سعر سهل الثالث",
+  sahlPrice4: "سعر سهل الرابع",
+};
+const sahlPriceTiers: SahlPriceTier[] = ["sahlPrice3", "sahlPrice4"];
+
+export function sahlProductPrices(product?: Product) {
+  return sahlPriceTiers.flatMap(tier => {
+    const price = product?.[tier];
+    return price === undefined ? [] : [{ tier, label: sahlPriceLabels[tier], price }];
+  });
+}
+
+export function selectSalesLinePrice(product: Product, selection: string): {
+  priceType: SalesPriceType; price: number; sahlPriceTier?: SahlPriceTier;
+} | undefined {
+  if (selection === "wholesale" || selection === "retail") {
+    return { priceType: selection, price: salesLinePrice(product, selection), sahlPriceTier: undefined };
+  }
+  if (selection === "sahlPrice3" || selection === "sahlPrice4") {
+    const price = product[selection];
+    if (price !== undefined) return { priceType: "wholesale", price, sahlPriceTier: selection };
+  }
+}
 
 export function salesPriceTypeLabel(priceType: SalesPriceType) {
   return priceType === "retail" ? "تجزئة" : "جملة";
@@ -14,11 +39,13 @@ export function resolveSalesLinePriceType(
 export function salesInvoicePriceTypeLabel(
   invoice: Pick<SalesInvoice, "priceType" | "lines">
 ) {
-  const types = new Set(
-    invoice.lines.map((line) => resolveSalesLinePriceType(line, invoice.priceType))
-  );
+  const types = new Set(invoice.lines.map(line => salesLinePriceTypeLabel(line, invoice.priceType)));
   if (types.size > 1) return "متعدد";
-  return salesPriceTypeLabel(types.values().next().value ?? invoice.priceType);
+  return types.values().next().value ?? salesPriceTypeLabel(invoice.priceType);
+}
+
+export function salesLinePriceTypeLabel(line: InvoiceLine, fallback: SalesPriceType) {
+  return line.sahlPriceTier ? sahlPriceLabels[line.sahlPriceTier] : salesPriceTypeLabel(resolveSalesLinePriceType(line, fallback));
 }
 
 export function aggregateSalesPriceType(lines: Pick<InvoiceLine, "priceType" | "isRetailUnit">[]) {

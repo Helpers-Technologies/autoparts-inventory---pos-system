@@ -213,7 +213,7 @@ function isOnlyLegacyProductNormalization(before, after, fields) {
 
 /** Validate logical changes, rather than granting an edit permission to all chunk rows. */
 const FISCALLY_LOCKED_ALLOWED_FIELDS = new Set(["amountReceived", "remaining", "overpayment", "status", "paymentLog", "updatedAt", "einvoice"]);
-function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) => value, isFiscallyLocked } = {}) {
+function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) => value, isFiscallyLocked, mayUseSahlPriceTiers } = {}) {
   if (!user || !plain(entries)) throw new Error("not_authorized");
   const inputRows = Object.entries(entries);
   if (inputRows.length === 0 || inputRows.length > 5000) throw new Error("invalid_storage_batch");
@@ -236,6 +236,7 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
     const before = readCollection(name, read), after = readCollection(name, projected);
     if (name === 'salesInvoices') {
       const originals=new Map(before.map(row=>[row.id,row]));
+      let products;
       for(const row of after){
         const old=originals.get(row.id);
         // Existing historical snapshots are not rewritten or newly validated
@@ -243,6 +244,13 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
         if(old&&equal(old.lines,row.lines))continue;
         for(const line of row.lines){
           const previous=old?.lines?.find(item=>item.id===line.id);
+          if (line.sahlPriceTier !== undefined && (line.sahlPriceTier !== previous?.sahlPriceTier ||
+              line.productId !== previous?.productId || line.priceType !== previous?.priceType ||
+              Boolean(line.isRetailUnit) !== Boolean(previous?.isRetailUnit))) {
+            if (!mayUseSahlPriceTiers?.()) throw new Error("feature_not_licensed");
+            products ??= new Map(readCollection("products", projected).map(product => [product.id, product]));
+            require("./sahl-sale-price.cjs").assertSahlPriceTier(line, products.get(line.productId));
+          }
           if(line.costPrice===undefined&&previous?.costPrice!==undefined)throw new Error('missing_sale_cost_snapshot');
           if(line.costPrice!==undefined)require('./inventory-units.cjs').validateSaleCost(line.costPrice);
         }

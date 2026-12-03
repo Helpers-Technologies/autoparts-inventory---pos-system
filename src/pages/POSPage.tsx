@@ -100,7 +100,9 @@ import { findProductScanCandidates } from "../lib/partSearch";
 import { useFeatures } from "../lib/useFeatures";
 import {
   aggregateSalesPriceType,
+  sahlProductPrices,
   salesInvoicePriceTypeLabel,
+  selectSalesLinePrice,
 } from "../lib/salesPrice";
 import { printAppRoute, savePdfAppRoute } from "../lib/print";
 import { usePrintPreviewMode } from "../lib/usePrintPreviewMode";
@@ -174,6 +176,7 @@ interface LineDraft {
   quantity: number;
   price: number;
   priceType: SalesPriceType;
+  sahlPriceTier?: InvoiceLine["sahlPriceTier"];
   expiryDate?: string;
 }
 
@@ -854,7 +857,7 @@ export function POSPage() {
     }
     const defaultPriceType = DEFAULT_PRICE_TYPE;
     const existing = lines.find(
-      (l) => l.productId === product.id && l.priceType === defaultPriceType,
+      (l) => l.productId === product.id && l.priceType === defaultPriceType && !l.sahlPriceTier,
     );
 
     // Check stock warning
@@ -967,11 +970,13 @@ export function POSPage() {
     setLines((arr) => arr.filter((l) => l.id !== id));
   };
 
-  const changePriceType = (id: string, type: SalesPriceType) => {
+  const changePriceType = (id: string, value: string) => {
     const line = lines.find((item) => item.id === id);
     const product = products.find((item) => item.id === line?.productId);
-    if (!line || !product || line.priceType === type) return;
-    const quantity = quantityAsBaseUnits(product, line.quantity, type);
+    if (!line || !product || (line.sahlPriceTier ?? line.priceType) === value) return;
+    const selection = selectSalesLinePrice(product, value);
+    if (!selection) return;
+    const quantity = quantityAsBaseUnits(product, line.quantity, selection.priceType);
     if (product.piecesPerUnit && !Number.isSafeInteger(quantity)) {
       toast.error("كمية غير صالحة", financialErrorMessage("invalid_piece_quantity"));
       return;
@@ -984,7 +989,7 @@ export function POSPage() {
     }
     setLines((arr) =>
       arr.map((item) => item.id === id
-        ? { ...item, priceType: type, price: getProductPrice(product, type) } : item),
+        ? { ...item, ...selection } : item),
     );
   };
 
@@ -1134,6 +1139,7 @@ export function POSPage() {
         quantity: l.quantity,
         price: l.price,
         priceType: ept,
+        sahlPriceTier: multiSalePricesEnabled ? l.sahlPriceTier : undefined,
         expiryDate: l.expiryDate,
         subtotal: moneyMultiply(l.quantity,l.price),
         isRetailUnit: isRetailUnit || undefined,
@@ -1836,13 +1842,16 @@ export function POSPage() {
                           <td className="py-2 px-1 text-center">
                             <Select
                               aria-label={`نوع سعر ${product.name}`}
-                              value={line.priceType}
-                              onChange={(event) => changePriceType(line.id, event.target.value === "retail" ? "retail" : "wholesale")}
+                              value={line.sahlPriceTier ?? line.priceType}
+                              onChange={(event) => changePriceType(line.id, event.target.value)}
                               className="h-8 w-full max-w-[140px] px-2 text-xs"
                             >
                               <option value="wholesale">جملة ({formatCurrency(product.wholesalePrice)})</option>
                               {(product.retailPrice > 0 || line.priceType === "retail") && (
                                 <option value="retail">تجزئة ({formatCurrency(product.retailPrice)})</option>
+                              )}
+                              {sahlProductPrices(product).map(({ tier, label, price }) =>
+                                <option key={tier} value={tier}>{label} ({formatCurrency(price)})</option>
                               )}
                             </Select>
                           </td>

@@ -212,7 +212,7 @@ export default function App() {
       <Route
         path="/branches"
         element={
-          <ProtectedShell permission="inventory">
+          <ProtectedShell permission="inventory" feature="inventory">
             <BranchesPage />
           </ProtectedShell>
         }

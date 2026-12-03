@@ -784,7 +784,7 @@ test("direct SAHL migration confirms warehouse merging and saves the full reconc
       const page = shop.page;
       const initialCustomers = shop.inspect().customers.map(row => row.code);
       await route(page, "/backup-and-restore");
-      await button(page, "نقل من نظام آخر").click();
+      await button(page, "الانتقال من سهل").click();
       await button(page, "اسحب مباشرة من سهل").click();
       await page.getByLabel("تاريخ بداية الأرصدة في PartFlow").fill("2026-01-12");
       await page.getByText("إعدادات الدعم الفني", { exact: true }).click();
@@ -818,7 +818,10 @@ test("direct SAHL migration confirms warehouse merging and saves the full reconc
       const state = shop.inspect();
       expect(state.customers.map(row => row.code)).toEqual([...initialCustomers, "C2"]);
       expect(state.openingBalances).toMatchObject([{ branchId: "main", amount: 35 }]);
-      expect(state.products).toMatchObject([{ code: "ITEM-21", quantity: 13, looseQuantity: 5, avgCost: 0 }]);
+      expect(state.products).toMatchObject([{
+        code: "ITEM-21", quantity: 13, looseQuantity: 5, avgCost: 0,
+        retailPrice: 108.25, wholesalePrice: 85.5, sahlPrice3: 77.35, sahlPrice4: 73.75,
+      }]);
       expect(state.branchStocks).toMatchObject([{ branchId: "main", quantity: 13, looseQuantity: 5 }]);
       expect(state.stockMovements).toMatchObject([{ branchId: "main", quantity: 13, looseDelta: 5 }]);
       expect(state.importReceipts[0].summary.branchStock?.[0].sources).toEqual([
@@ -831,6 +834,37 @@ test("direct SAHL migration confirms warehouse merging and saves the full reconc
       expect(mysql.queries[0]).toBe("SET SESSION TRANSACTION READ ONLY");
       expect(mysql.queries).toContain("START TRANSACTION READ ONLY");
       expect(mysql.queries.at(-1)).toBe("COMMIT");
+
+      await Promise.all([
+        page.waitForEvent("load"),
+        button(page, "تحديث بيانات البرنامج").click(),
+      ]);
+      await expect(authenticatedShellMarker(page)).toBeVisible();
+      await route(page, "/pos");
+      await page.getByPlaceholder("مثال: 500").fill("0");
+      await button(page, "بدء الوردية الآن").click();
+      await page.getByPlaceholder("ابحث عن منتج بالاسم أو الرمز...").fill("ITEM-21");
+      await page.getByTestId("pos-product-tile").filter({ hasText: "Synthetic stock" }).click();
+      const price = page.getByRole("combobox", { name: "نوع سعر Synthetic stock" });
+      await expect(price.getByRole("option")).toHaveCount(4);
+      await price.selectOption("sahlPrice3");
+      await expect(page.getByRole("spinbutton", { name: "المدفوع" })).toHaveValue("77.35");
+      await price.selectOption("sahlPrice4");
+      await expect(page.getByRole("spinbutton", { name: "المدفوع" })).toHaveValue("73.75");
+      shop.fault({ channel: "sales:create", capture: true });
+      await page.keyboard.press("F10");
+      await expect(button(page, "عملية بيع جديدة")).toBeVisible();
+      const afterSale = shop.inspect();
+      expect(afterSale.salesInvoices).toMatchObject([{
+        total: 73.75, amountReceived: 73.75, lines: [{ sahlPriceTier: "sahlPrice4", priceType: "wholesale", price: 73.75 }],
+      }]);
+      expect(afterSale.products).toMatchObject([{ code: "ITEM-21", quantity: 12, looseQuantity: 5 }]);
+      const invalid = await page.evaluate(command => window.desktopAPI!.sales!.create({
+        ...command, operationId: "sahl-tier-invalid-unit", invoiceId: "sahl-tier-invalid-unit",
+        invoice: { ...command.invoice, lines: [{ ...command.invoice.lines[0], isRetailUnit: true }] },
+      }), shop.captured());
+      expect(invalid).toMatchObject({ ok: false, error: "invalid_sahl_price_tier" });
+      expect(shop.inspect()).toEqual(afterSale);
     } finally { await shop.close(); }
   } finally { await mysql.close(); }
 });

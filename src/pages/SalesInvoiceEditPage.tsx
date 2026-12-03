@@ -33,6 +33,8 @@ import { parseNumericInput } from "../lib/numberInput";
 import {
   aggregateSalesPriceType,
   resolveSalesLinePriceType,
+  sahlProductPrices,
+  selectSalesLinePrice,
 } from "../lib/salesPrice";
 import { useFeatures } from "../lib/useFeatures";
 import { SearchableProductSelect } from "../components/ui/SearchableProductSelect";
@@ -44,6 +46,7 @@ interface LineDraft {
   quantity: number;
   price: number;
   priceType: SalesPriceType;
+  sahlPriceTier?: InvoiceLine["sahlPriceTier"];
   expiryDate?: string;
 }
 
@@ -130,6 +133,7 @@ export function SalesInvoiceEditPage() {
         priceType: multiSalePricesEnabled
           ? resolveSalesLinePriceType(l, invoicePriceType)
           : invoicePriceType,
+        sahlPriceTier: l.sahlPriceTier,
         expiryDate: l.expiryDate,
       })) ?? [],
   );
@@ -289,7 +293,8 @@ export function SalesInvoiceEditPage() {
         next.priceType = multiSalePricesEnabled
           ? (next.priceType ?? DEFAULT_PRICE_TYPE)
           : globalPriceType;
-        if (patch.productId !== undefined || patch.priceType !== undefined) {
+        if (patch.productId !== undefined) {
+          next.sahlPriceTier = undefined;
           const p = products.find((x) => x.id === next.productId);
           if (p) next.price = productPrice(p, next.priceType);
         }
@@ -363,6 +368,7 @@ export function SalesInvoiceEditPage() {
         quantity: l.quantity,
         price: l.price,
         priceType: ept,
+        sahlPriceTier: l.sahlPriceTier,
         costPrice,
         expiryDate: l.expiryDate,
         subtotal: moneyMultiply(l.quantity,l.price),
@@ -680,15 +686,16 @@ export function SalesInvoiceEditPage() {
                       {multiSalePricesEnabled && (
                         <TD>
                           <Select
-                            value={l.priceType}
-                            onChange={(e) =>
-                              updateLine(l.id, {
-                                priceType: e.target.value as SalesPriceType,
-                              })
-                            }
+                            aria-label={p ? `نوع سعر ${p.name}` : "نوع السعر"}
+                            value={l.sahlPriceTier ?? l.priceType}
+                            onChange={(e) => {
+                              const selection = p && selectSalesLinePrice(p, e.target.value);
+                              if (selection) updateLine(l.id, selection);
+                            }}
                           >
                             <option value="wholesale">جملة</option>
                             <option value="retail">تجزئة</option>
+                            {sahlProductPrices(p).map(({ tier, label }) => <option key={tier} value={tier}>{label}</option>)}
                           </Select>
                         </TD>
                       )}

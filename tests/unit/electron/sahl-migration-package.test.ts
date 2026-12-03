@@ -195,6 +195,25 @@ describe("SAHL full migration package (MySQL + Smart Excel + Interactive Staging
     expect(result.sheets.find((sheet: { suggestedKind: string }) => sheet.suggestedKind === "dues").rows[1].cells[4]).toBe("35");
   });
 
+  it("preserves all four direct SAHL price levels and distinguishes a zero tier from a missing one", () => {
+    const source = transformSahlMysqlRowsToSheets({
+      items: [
+        { id: 1, title: "فلتر", code1: "T1", price1: "108.25", price2: "85.50", price3: "77.35", price4: "0" },
+        { id: 2, title: "سير", code1: "T2", price1: "115", price2: "90", price4: "73.75" },
+      ],
+    });
+    const plan = buildImportPlan({
+      sheets: source.sheets, mappings: source.suggestedMappings, mode: "migration", date: "2026-12-02",
+      currency: "EGP", batchId: "sahl-price-tiers",
+    }, existing, timestamp);
+    expect(plan.errors).toEqual([]);
+    expect(plan.changes.products).toMatchObject([
+      { code: "T1", retailPrice: 108.25, wholesalePrice: 85.5, sahlPrice3: 77.35, sahlPrice4: 0 },
+      { code: "T2", retailPrice: 115, wholesalePrice: 90, sahlPrice4: 73.75 },
+    ]);
+    expect(plan.changes.products[1]).not.toHaveProperty("sahlPrice3");
+  });
+
   it("merges opening quantities and loose units only for explicitly combined SAHL warehouses", () => {
     const source = transformSahlMysqlRowsToSheets({
       stores: [{ id: 1, title: "Main source" }, { id: 2, title: "Overflow" }],

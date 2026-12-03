@@ -3,6 +3,7 @@ export type ID = string;
 export type PaymentStatus = "paid" | "partial" | "unpaid";
 export type SalesPaymentType = "cash" | "account";
 export type SalesPriceType = "wholesale" | "retail";
+export type SahlPriceTier = "sahlPrice3" | "sahlPrice4";
 export type DiscountCodeType = "percentage" | "fixed";
 
 export interface DiscountCode {
@@ -347,6 +348,8 @@ export interface Product {
   avgCost?: number;
   wholesalePrice: number;
   retailPrice: number;
+  sahlPrice3?: number;
+  sahlPrice4?: number;
   piecesPerUnit?: number;
   quantity: number;
   looseQuantity?: number;
@@ -384,6 +387,7 @@ export interface InvoiceLine {
   quantity: number;
   price: number;
   priceType?: SalesPriceType;
+  sahlPriceTier?: SahlPriceTier;
   /** Purchase cost per unit at time of sale — used for gross profit calculation. */
   costPrice?: number;
   expiryDate?: string;

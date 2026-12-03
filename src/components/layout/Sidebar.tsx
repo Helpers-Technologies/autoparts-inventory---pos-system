@@ -215,6 +215,7 @@ const GROUPS: NavGroup[] = [
         label: "الفروع والتحويلات",
         icon: Building2,
         permission: "inventory",
+        feature: "inventory",
       },
       {
         to: "/stocktakes",

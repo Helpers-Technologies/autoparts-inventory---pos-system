@@ -35,6 +35,7 @@ import { useVehicleCatalog } from "../store/VehicleCatalogContext";
 import { useFeatures } from "../lib/useFeatures";
 import { formatCurrency, formatDate, formatPartConditionLabel, formatQualityGradeLabel, formatWarrantyLabel } from "../lib/format";
 import { formatStockMovementReference } from "../lib/stockMovement";
+import { sahlProductPrices } from "../lib/salesPrice";
 import { daysUntil } from "../lib/utils";
 import { hasPermission } from "../lib/permissions";
 import type { WarrantyClaimStatus } from "../types";
@@ -314,6 +315,9 @@ export function ProductDetailPage() {
                 value={formatCurrency(product.retailPrice, settings.currency)}
               />
             ) : null}
+            {multiSalePricesEnabled && sahlProductPrices(product).map(({ tier, label, price }) =>
+              <PriceRow key={tier} label={label} value={formatCurrency(price, settings.currency)} />
+            )}
             {product.piecesPerUnit ? (
               <PriceRow label="التعبئة" value={`${product.piecesPerUnit} ${product.retailUnit ?? "قطعة"} / ${product.unit}`} />
             ) : null}

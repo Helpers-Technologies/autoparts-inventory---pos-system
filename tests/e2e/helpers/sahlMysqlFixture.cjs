@@ -5,7 +5,8 @@ const { createServer, Types } = require("mysql2");
 async function launchSahlMysqlFixture() {
   const tables = {
     stores: [{ id: 1, title: "Main source" }, { id: 2, title: "Overflow" }],
-    items: [{ id: 21, code1: "ITEM-21", title: "Synthetic stock", avg_cost: 0 }],
+    items: [{ id: 21, code1: "ITEM-21", title: "Synthetic stock", avg_cost: 0,
+      price1: "108.25", price2: "85.50", price3: "77.35", price4: "73.75" }],
     items_units: [{ item_id: 21, uqty1: 10, uqty2: 1 }],
     stores_items: [{ store_id: 1, item_id: 21, qty: 7.8 }, { store_id: 2, item_id: 21, qty: 5.7 }],
     accounts: [

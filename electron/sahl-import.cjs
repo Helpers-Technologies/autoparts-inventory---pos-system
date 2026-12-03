@@ -292,6 +292,8 @@ function prepareSahlReports(sheets, options = {}) {
       const colAvgCost = findHeaderColumn(headers, ["متوسط سعر الشراء", "متوسط التكلفة", "التكلفة", "التكلفه"]);
       const colLastCost = findHeaderColumn(headers, ["اخر سعر شراء", "سعر الشراء"]);
       const colWholesale = findHeaderColumn(headers, ["سعر الجملة", "سعر البيع 2", "سعر 2", "سعر جملة", "اقل سعر"]);
+      const colPrice3 = findHeaderColumn(headers, ["سعر البيع 3", "سعر 3", "price3"]);
+      const colPrice4 = findHeaderColumn(headers, ["سعر البيع 4", "سعر 4", "price4"]);
       const colCategory = findHeaderColumn(headers, ["التصنيف", "المجموعة", "الفئة", "تصنيف 1"]);
       const colMin = findHeaderColumn(headers, ["حد الطلب", "أدنى رصيد", "الحد الأدنى", "اقل كمية للصنف"]);
 
@@ -331,6 +333,8 @@ function prepareSahlReports(sheets, options = {}) {
               wholesale,
               retail,
               colMin >= 0 ? String(row.cells[colMin] ?? "").trim() || "0" : "0",
+              String(row.cells[colPrice3] ?? "").trim(),
+              String(row.cells[colPrice4] ?? "").trim(),
             ],
           });
 
@@ -358,7 +362,7 @@ function prepareSahlReports(sheets, options = {}) {
                 numericColumns: [],
                 cells: [
                   "code", "externalId", "partNumber", "barcode", "name", "category", "unit",
-                  "purchasePrice", "openingUnitCost", "wholesalePrice", "retailPrice", "minStock",
+                  "purchasePrice", "openingUnitCost", "wholesalePrice", "retailPrice", "minStock", "sahlPrice3", "sahlPrice4",
                 ],
               },
               ...prodRows,
