@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const require = createRequire(import.meta.url);
 const { default: afterPack } = require("../../../scripts/electron-builder-after-pack.cjs");
-const version = "10.5.8-rc.19";
+const version = "10.5.8-rc.20";
 const { publicKey: expectedLicenseKey } = generateKeyPairSync("ed25519");
 const { publicKey: unrelatedLicenseKey } = generateKeyPairSync("ed25519");
 
@@ -25,6 +25,10 @@ const requiredModules = [
   "electron/einvoicing/zatca-sa-provider.cjs",
   "node_modules/mysql2/package.json",
   "node_modules/mysql2/promise.js",
+  "node_modules/argon2/argon2.cjs",
+  "node_modules/@phc/format/index.js",
+  "node_modules/node-gyp-build/index.js",
+  "node_modules/node-gyp-build/node-gyp-build.js",
 ];
 
 beforeEach(() => {
@@ -76,6 +80,10 @@ it.each([
   "electron/sahl-staging.cjs",
   "electron/einvoicing/ipc.cjs",
   "node_modules/mysql2/promise.js",
+  "node_modules/argon2/argon2.cjs",
+  "node_modules/@phc/format/index.js",
+  "node_modules/node-gyp-build/index.js",
+  "node_modules/node-gyp-build/node-gyp-build.js",
 ])("rejects a Windows package missing %s", async missing => {
   await expect(packagedApp(missing)).rejects.toThrow(missing);
 });

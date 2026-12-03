@@ -102,6 +102,10 @@ async function verifyPackagedEntrypoints(asarPath, expectedVersion) {
     "electron/einvoicing/zatca-sa-provider.cjs",
     "node_modules/mysql2/package.json",
     "node_modules/mysql2/promise.js",
+    "node_modules/argon2/argon2.cjs",
+    "node_modules/@phc/format/index.js",
+    "node_modules/node-gyp-build/index.js",
+    "node_modules/node-gyp-build/node-gyp-build.js",
   ];
   for (const name of files) {
     const archiveEntry = path.normalize(name);
