@@ -88,6 +88,10 @@ npm run test:e2e -- tests/e2e/flows/financial-audit-remediation.spec.ts --worker
 
 سيناريو Electron هو `SAHL support provisions a local reader`.
 
+## PR-10 — المرشح الجامع لمثبّت Windows `10.5.8-rc.21` (الموجة 1 + الموجة 2 + إصلاحات `rc.20`)
+
+الفرع `chore/partflow-rc21-unified-candidate` مبني على `feat/sahl-read-account-setup` مع دمج التزامات توافق ترخيص `rc.16` وفحص `argon2`/`@phc/format` من `fix/partflow-release-license-compat`. اجتاز البناء وفحص الأنواع و`1,669` اختبارًا في `162` ملفًا و`11` سيناريو Playwright E2E و`4` اختبارات على حمولة `app.asar` المعبّأة (شاملة الترقية من `rc.16` واستعادة النسخة المشفّرة) وأنتج المثبّت الموقّع `PartFlow-10.5.8-rc.21-Setup.exe` (`SHA-256: 09fed55e56151413e8428d4afb9f675ef60a4b4cc17737f05fdb93b74d53c514`). [تقرير المرشح الجامع](PR-10-windows-rc21-unified-candidate.md)
+
 ## الموجة الثالثة — مقترحات الشبكة والأقساط والوحدات والطباعة
 
 الفرع `docs/sahl-strategic-architecture`. يقدّم قرارات مقترحة وتقديرات واختبارات قبول للشبكة المحلية، والأقساط والشيكات، والوحدات والطباعة. [القرارات وحالة الجاهزية](RELEASE-SUMMARY-VS-SAHL.md)
