@@ -1,6 +1,6 @@
 import { employeeCommission } from "../store/_pure";
 import { inventoryValue } from "@partflow/inventory-units";
-import { merchandiseReportTotals, merchandiseRevenue } from "../lib/merchandiseReporting";
+import { merchandiseLineRevenue, merchandiseReportTotals, merchandiseRevenue, merchandiseReturnRevenue, merchandiseReturnLineRevenue } from "../lib/merchandiseReporting";
 import { branchInventoryProducts } from "../lib/branchInventoryProducts";
 import { useAutoPartsPro } from "../store/AutoPartsProContext";
 import { useMemo, useState } from "react";
@@ -191,16 +191,16 @@ export function ReportsPage() {
   const estimatedProfit = useMemo(() => {
     let p = 0;
     salesInRange.forEach((inv) => {
+      p += merchandiseRevenue(inv);
       inv.lines.forEach((l) => {
         const costProd = productById.get(l.productId);
         const cost = l.costPrice ?? costProd?.avgCost ?? costProd?.purchasePrice ?? 0;
-        p += (l.price - cost) * l.quantity;
+        p -= cost * l.quantity;
       });
-      p -= inv.discount ?? 0;
     });
     salesReturnsInRange.forEach((r) => {
       r.lines.forEach((rl) => {
-        p -= (rl.price - returnLineCost(r.originalInvoiceId, rl)) * rl.quantity;
+        p -= merchandiseReturnLineRevenue(rl) - returnLineCost(r.originalInvoiceId, rl) * rl.quantity;
       });
     });
     return p;
@@ -214,11 +214,11 @@ export function ReportsPage() {
     salesInvoices.filter((s) => !s.cancelled).forEach((s) => {
       const entry = entryOf(s.date.slice(0, 7));
       entry.sales += merchandiseRevenue(s);
-      let invProfit = -(s.discount ?? 0);
+      let invProfit = merchandiseRevenue(s);
       s.lines.forEach((l) => {
         const costProd = productById.get(l.productId);
         const cost = l.costPrice ?? costProd?.avgCost ?? costProd?.purchasePrice ?? 0;
-        invProfit += (l.price - cost) * l.quantity;
+        invProfit -= cost * l.quantity;
       });
       entry.profit += invProfit;
       map.set(entry.month, entry);
@@ -226,9 +226,9 @@ export function ReportsPage() {
     salesReturns.forEach((r) => {
       if (invoiceById.get(r.originalInvoiceId)?.cancelled) return;
       const entry = entryOf(r.date.slice(0, 7));
-      entry.sales -= r.total;
+      entry.sales -= merchandiseReturnRevenue(r);
       r.lines.forEach((rl) => {
-        entry.profit -= (rl.price - returnLineCost(r.originalInvoiceId, rl)) * rl.quantity;
+        entry.profit -= merchandiseReturnLineRevenue(rl) - returnLineCost(r.originalInvoiceId, rl) * rl.quantity;
       });
       map.set(entry.month, entry);
     });
@@ -416,9 +416,10 @@ export function ReportsPage() {
         const product = productById.get(l.productId);
         const e = map.get(l.productId) ?? { name: l.productName, partNumber: l.partNumber || product?.partNumber || product?.code, partBrand: l.partBrand || product?.partBrand, qty: 0, revenue: 0, grossProfit: 0 };
         const cost = l.costPrice ?? product?.avgCost ?? product?.purchasePrice ?? 0;
+        const revenue = merchandiseLineRevenue(inv, l);
         e.qty += l.quantity;
-        e.revenue += l.subtotal;
-        e.grossProfit += (l.price - cost) * l.quantity;
+        e.revenue += revenue;
+        e.grossProfit += revenue - cost * l.quantity;
         map.set(l.productId, e);
       });
     });
@@ -433,7 +434,7 @@ export function ReportsPage() {
       inv.lines.forEach((l) => {
         const prod = productById.get(l.productId);
         if (!prod) return;
-        map.set(prod.category, (map.get(prod.category) ?? 0) + l.subtotal);
+        map.set(prod.category, (map.get(prod.category) ?? 0) + merchandiseLineRevenue(inv, l));
       });
     });
     return Array.from(map.entries()).map(([name, value]) => ({ name, value }));

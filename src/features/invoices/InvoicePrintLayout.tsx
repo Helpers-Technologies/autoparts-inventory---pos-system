@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useSettings } from "../../store/SettingsContext";
 import { formatCurrency, formatDate, resolvePaymentLabel } from "../../lib/format";
-import type { CustomerAddressSnapshot, DeliveryMethod, InvoiceLine, PaymentLogEntry, ReturnLine, Settings } from "../../types";
+import type { CustomerAddressSnapshot, DeliveryMethod, InvoiceLine, PaymentLogEntry, ReturnLine, SalesVat, Settings } from "../../types";
 import { useFeatures } from "../../lib/useFeatures";
 import { EInvoiceQrBlock } from "../einvoicing/EInvoiceQrBlock";
 
@@ -36,6 +36,7 @@ interface Props {
   deliveryAddress?: CustomerAddressSnapshot;
   shippingProviderName?: string;
   shippingFee?: number;
+  vat?: SalesVat;
   collectOnDelivery?: boolean;
   paymentType?: "cash" | "account";
   settingsOverride?: Settings;
@@ -271,20 +272,18 @@ export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...pr
           {/* ── TOTALS ── */}
           <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}>
             <div style={{ width: 420, border: "1px solid #cbd5e1", borderRadius: 8, overflow: "hidden" }}>
-              {props.discount ? (
-                <>
-                  <TotalRow label="إجمالي البنود" value={formatCurrency(props.total - (props.shippingFee ?? 0) + props.discount, settings.currency)} />
-                  <TotalRow label={props.discountCode ? `خصم (${props.discountCode})` : "خصم"} value={`- ${formatCurrency(props.discount, settings.currency)}`} discount />
-                  {props.shippingFee ? <TotalRow label="رسوم التوصيل" value={`+ ${formatCurrency(props.shippingFee, settings.currency)}`} /> : null}
-                  <TotalRow label="إجمالي الفاتورة" value={formatCurrency(props.total, settings.currency)} bold />
-                </>
-              ) : (
-                <>
-                  <TotalRow label="إجمالي البنود" value={formatCurrency(props.total - (props.shippingFee ?? 0), settings.currency)} />
-                  {props.shippingFee ? <TotalRow label="رسوم التوصيل" value={`+ ${formatCurrency(props.shippingFee, settings.currency)}`} /> : null}
-                  <TotalRow label="إجمالي الفاتورة" value={formatCurrency(props.total, settings.currency)} bold />
-                </>
-              )}
+              <TotalRow label="إجمالي البنود" value={formatCurrency(
+                props.total - (props.shippingFee ?? 0) + (props.discount ?? 0) -
+                  (props.vat?.mode === "exclusive" ? props.vat.amount : 0),
+                settings.currency,
+              )} />
+              {props.discount ? <TotalRow label={props.discountCode ? `خصم (${props.discountCode})` : "خصم"} value={`- ${formatCurrency(props.discount, settings.currency)}`} discount /> : null}
+              {props.shippingFee ? <TotalRow label="رسوم التوصيل" value={`+ ${formatCurrency(props.shippingFee, settings.currency)}`} /> : null}
+              {props.vat && <TotalRow
+                label={props.vat.mode === "inclusive" ? `ضريبة القيمة المضافة المشمولة (${props.vat.rate}٪)` : `ضريبة القيمة المضافة (${props.vat.rate}٪)`}
+                value={formatCurrency(props.vat.amount, settings.currency)}
+              />}
+              <TotalRow label="إجمالي الفاتورة" value={formatCurrency(props.total, settings.currency)} bold />
               {returnsTotal > 0 && (
                 <>
                   <TotalRow

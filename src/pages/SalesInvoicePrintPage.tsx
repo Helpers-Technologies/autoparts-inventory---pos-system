@@ -67,6 +67,7 @@ export function SalesInvoicePrintPage() {
       deliveryAddress={inv.deliveryAddress}
       shippingProviderName={inv.shippingProviderName}
       shippingFee={inv.shippingFee}
+      vat={inv.vat}
       collectOnDelivery={inv.collectOnDelivery}
     />
   );

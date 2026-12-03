@@ -15,6 +15,7 @@ export default defineConfig({
       "@partflow/invoice-edit-protection": fileURLToPath(new URL("./electron/invoice-edit-protection.cjs", import.meta.url)),
       "@partflow/pos-walk-in": fileURLToPath(new URL("./electron/pos-walk-in.cjs", import.meta.url)),
       "@partflow/sales-return-settlement": fileURLToPath(new URL("./electron/sales-return-settlement.cjs", import.meta.url)),
+      "@partflow/sales-totals": fileURLToPath(new URL("./electron/sales-totals.cjs", import.meta.url)),
       "@partflow/delivery-settlement": fileURLToPath(new URL("./electron/delivery-settlement.cjs", import.meta.url)),
     },
   },

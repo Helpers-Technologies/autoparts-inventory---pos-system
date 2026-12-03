@@ -6,6 +6,7 @@ import { useBlocker, useNavigate } from "react-router-dom";
 import { ArrowRight, CarFront, Plus, Save, TicketPercent, Trash2 } from "lucide-react";
 import { PageHeader } from "../components/layout/AppLayout";
 import { InvoiceRecoveryButton } from "../features/invoicing/InvoiceRecoveryButton";
+import { SalesVatField } from "../features/invoicing/SalesVatField";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Field, Input, Select, Textarea } from "../components/ui/Input";
@@ -22,6 +23,7 @@ import type {
   Product,
   SalesPaymentType,
   SalesPriceType,
+  SalesVatInput,
 } from "../types";
 import { formatCurrency, PAYMENT_METHOD_OPTIONS } from "../lib/format";
 import { Badge } from "../components/ui/Badge";
@@ -73,6 +75,7 @@ interface DraftState {
   priceType?: SalesPriceType;
   paymentDueDate: string;
   discount: number;
+  vat?: SalesVatInput;
   amountReceived: number;
   notes: string;
   lines: LineDraft[];
@@ -218,6 +221,7 @@ export function SalesInvoiceNewPage() {
   const [discount, setDiscount] = useState<number>(
     () => loadDraft()?.discount ?? 0,
   );
+  const [vat, setVat] = useState<SalesVatInput | undefined>(() => loadDraft()?.vat);
   const [discountCodeInput, setDiscountCodeInput] = useState("");
   const [appliedDiscountCodeId, setAppliedDiscountCodeId] = useState("");
   const [amountReceived, setAmountReceived] = useState<number>(
@@ -273,6 +277,7 @@ export function SalesInvoiceNewPage() {
         priceType: invoicePriceType,
         paymentDueDate,
         discount,
+        vat,
         amountReceived,
         notes,
         lines,
@@ -291,6 +296,7 @@ export function SalesInvoiceNewPage() {
     invoicePriceType,
     paymentDueDate,
     discount,
+    vat,
     amountReceived,
     notes,
     lines,
@@ -313,6 +319,7 @@ export function SalesInvoiceNewPage() {
     setInvoicePriceType(DEFAULT_PRICE_TYPE);
     setPaymentDueDate("");
     setDiscount(0);
+    setVat(undefined);
     setDiscountCodeInput("");
     setAppliedDiscountCodeId("");
     setAmountReceived(0);
@@ -321,7 +328,7 @@ export function SalesInvoiceNewPage() {
     setLines([]);
   }
 
-  const totals = salesTotalsView(lines,discount||0,delivery.shippingFee||0);
+  const totals = salesTotalsView(lines, discount || 0, delivery.shippingFee || 0, vat);
   const {gross,itemsNet,invoiceNet}=totals;
   const currentPriceType = lines.length ? aggregateSalesPriceType(lines) : invoicePriceType;
   const appliedDiscountCode = (settings.discountCodes ?? []).find(
@@ -737,6 +744,7 @@ export function SalesInvoiceNewPage() {
         shippingProviderId: delivery.providerId,
         shippingProviderName: delivery.providerName,
         shippingFee: delivery.shippingFee || undefined,
+        vat: totals.vat,
         deliveryOrderId,
         collectOnDelivery: delivery.collectOnDelivery || undefined,
         lines: invLines,
@@ -1310,6 +1318,7 @@ export function SalesInvoiceNewPage() {
                   valueClass="text-brand-600"
                 />
               )}
+              <SalesVatField value={vat} calculated={totals.vat} currency={settings.currency} onChange={setVat} />
               <SummaryRow
                 label="مستحق"
                 value={formatCurrency(invoiceNet, settings.currency)}

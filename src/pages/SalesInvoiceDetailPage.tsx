@@ -131,7 +131,8 @@ export function SalesInvoiceDetailPage() {
   const canCreateReturn = canAddReturn && returnsEnabled && !inv.cancelled && hasReturnableSalesQuantity(inv.lines, linkedReturns.flatMap(item => item.lines));
   const priceTypeLabel = salesInvoicePriceTypeLabel(inv);
   const paymentDisplay = salesPaymentDisplay(inv);
-  const grossBeforeDiscount = inv.total - (inv.shippingFee ?? 0) + (inv.discount ?? 0);
+  const grossBeforeDiscount = inv.total - (inv.shippingFee ?? 0) + (inv.discount ?? 0) -
+    (inv.vat?.mode === "exclusive" ? inv.vat.amount : 0);
   const dueDatePassed = (() => {
     if (!inv.paymentDueDate || inv.remaining <= 0) return false;
     const today = new Date();
@@ -281,7 +282,11 @@ export function SalesInvoiceDetailPage() {
               <AmountRow label={inv.discountCode ? `خصم (${inv.discountCode})` : "خصم"} value={`- ${formatCurrency(inv.discount!, settings.currency)}`} valueClass="text-emerald-700 dark:text-emerald-400" />
             )}
             {(inv.shippingFee ?? 0) > 0 && <AmountRow label="رسوم التوصيل" value={`+ ${formatCurrency(inv.shippingFee!, settings.currency)}`} valueClass="text-brand-600" />}
-            {((inv.discount ?? 0) > 0 || (inv.shippingFee ?? 0) > 0) && <AmountRow label="إجمالي الفاتورة" value={formatCurrency(inv.total, settings.currency)} bold />}
+            {inv.vat && <AmountRow
+              label={inv.vat.mode === "inclusive" ? `ضريبة القيمة المضافة المشمولة (${inv.vat.rate}٪)` : `ضريبة القيمة المضافة (${inv.vat.rate}٪)`}
+              value={formatCurrency(inv.vat.amount, settings.currency)}
+            />}
+            {((inv.discount ?? 0) > 0 || (inv.shippingFee ?? 0) > 0 || inv.vat) && <AmountRow label="إجمالي الفاتورة" value={formatCurrency(inv.total, settings.currency)} bold />}
             {creditReturnTotal > 0 && (
               <AmountRow label="مرتجعات مسوّاة على حساب العميل" value={`- ${formatCurrency(creditReturnTotal, settings.currency)}`} valueClass="text-rose-600 dark:text-rose-400" />
             )}
@@ -751,6 +756,7 @@ export function SalesInvoiceDetailPage() {
               deliveryAddress={inv.deliveryAddress}
               shippingProviderName={inv.shippingProviderName}
               shippingFee={inv.shippingFee}
+              vat={inv.vat}
               collectOnDelivery={inv.collectOnDelivery}
             />
           </div>

@@ -225,11 +225,12 @@ export function recomputeSalesInvoiceAfterEdit(args: {
   linesTotal: number;
   discount: number;
   shippingFee?: number;
+  totalWithVat?: number;
   carriedPaid: number;
   prevCash: number;
   returnsTotal: number;
 }): SalesInvoiceEditFinancials {
-  const total = Math.max(
+  const total = args.totalWithVat ?? Math.max(
     0,
     moneySum([args.linesTotal, -args.discount, args.shippingFee ?? 0]),
   );

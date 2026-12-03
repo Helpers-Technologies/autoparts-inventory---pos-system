@@ -1,7 +1,12 @@
 import { moneyProportion, moneyMultiply, moneySubtract, moneySum } from "@partflow/decimal-money";
+import { salesReturnVatAmounts } from "@partflow/sales-totals";
 import type { InvoiceLine, ReturnLine, SalesInvoice } from "../types";
 
-export function salesReturnUnitPrice(invoice: Pick<SalesInvoice, "lines" | "discount">, line: InvoiceLine): number {
+type ReturnSource = Pick<SalesInvoice, "lines" | "discount" | "vat">;
+
+export function salesReturnUnitPrice(invoice: ReturnSource, line: InvoiceLine): number {
+  const vatLine = invoice.vat?.lines.find(item => item.lineId === line.id);
+  if (vatLine) return moneyProportion(moneySum([vatLine.taxableBase, vatLine.amount]), 1, line.quantity);
   const gross = moneySum(invoice.lines.map((item) => item.subtotal));
   // Allocate the invoice discount proportionally across merchandise. Shipping
   // is not returned by a merchandise return. No currency rounding is applied.
@@ -9,12 +14,13 @@ export function salesReturnUnitPrice(invoice: Pick<SalesInvoice, "lines" | "disc
 }
 
 export function salesReturnSubtotal(
-  invoice: Pick<SalesInvoice, "lines" | "discount">,
+  invoice: ReturnSource,
   line: InvoiceLine,
   quantity: number,
   previous: ReturnLine[],
 ): number {
   if (quantity === 0) return 0;
+  if (invoice.vat) return salesReturnVatAllocation(invoice, line, quantity, previous).subtotal;
   const gross = moneySum(invoice.lines.map(item => item.subtotal));
   if (gross === 0) return 0;
   const net = Math.max(0, moneySubtract(gross, invoice.discount ?? 0));
@@ -33,6 +39,13 @@ export function salesReturnSubtotal(
   const share = (value: number) => moneyProportion(net, value, gross, "return-allocation");
   const allocated = moneySubtract(share(moneySum([offset, sourceValue])), share(offset));
   return moneySubtract(allocated, moneySum(earlier.map(item => item.subtotal)));
+}
+
+export function salesReturnVatAllocation(invoice: ReturnSource, line: InvoiceLine, quantity: number, previous: ReturnLine[]) {
+  const source = invoice.vat?.lines.find(item => item.lineId === line.id);
+  if (!source) throw new Error("invalid_sales_vat");
+  const returnedQuantity = moneySum(previous.filter(item => item.sourceLineId === line.id).map(item => item.quantity));
+  return salesReturnVatAmounts(source, line, quantity, returnedQuantity);
 }
 
 export function sameFinancialValue(a: number, b: number): boolean {

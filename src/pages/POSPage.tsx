@@ -62,6 +62,7 @@ import { CustomerFormDialog } from "../features/customers/CustomerFormDialog";
 import { CustomerVehicleFormDialog } from "../features/vehicles/CustomerVehicleFormDialog";
 import { Button } from "../components/ui/Button";
 import { InvoiceRecoveryButton } from "../features/invoicing/InvoiceRecoveryButton";
+import { SalesVatField } from "../features/invoicing/SalesVatField";
 import { Input, Select } from "../components/ui/Input";
 import { Badge } from "../components/ui/Badge";
 import { localISODate, todayISO, uid } from "../lib/utils";
@@ -83,6 +84,7 @@ import type {
   Customer,
   SalesInvoice,
   SalesPaymentType,
+  SalesVatInput,
   SalesPriceType,
 } from "../types";
 import {
@@ -141,6 +143,7 @@ interface HeldInvoice {
   customerId: string;
   lines: LineDraft[];
   discount: number;
+  vat?: SalesVatInput;
   notes: string;
   paymentType: SalesPaymentType;
   paymentMethod: PaymentMethod;
@@ -465,6 +468,7 @@ export function POSPage() {
   suggestedDueDate.setDate(suggestedDueDate.getDate() + Math.max(0, Math.trunc(settings.paymentTermDays ?? seedSettings.paymentTermDays)));
   const paymentDueDate = dueDateDraft ?? localISODate(suggestedDueDate);
   const [discount, setDiscount] = useState<number>(0);
+  const [vat, setVat] = useState<SalesVatInput>();
   const [discountCodeInput, setDiscountCodeInput] = useState("");
   const [discountCodeOpen, setDiscountCodeOpen] = useState(false);
   const [appliedDiscountCodeId, setAppliedDiscountCodeId] = useState("");
@@ -689,7 +693,7 @@ export function POSPage() {
   });
 
   // Totals calculations
-  const totals = salesTotalsView(lines,discount||0,delivery.shippingFee||0);
+  const totals = salesTotalsView(lines, discount || 0, delivery.shippingFee || 0, vat);
   const {gross,itemsNet,invoiceNet}=totals;
   const currentPriceType = aggregateSalesPriceType(lines);
   const appliedDiscountCode = (settings.discountCodes ?? []).find(
@@ -1196,6 +1200,7 @@ export function POSPage() {
         shippingProviderId: delivery.providerId,
         shippingProviderName: delivery.providerName,
         shippingFee: delivery.shippingFee || undefined,
+        vat: totals.vat,
         deliveryOrderId,
         collectOnDelivery: delivery.collectOnDelivery || undefined,
         driverId: delivery.driverId,
@@ -1275,6 +1280,7 @@ export function POSPage() {
       customerId,
       lines: [...lines],
       discount,
+      vat,
       notes,
       paymentType,
       paymentMethod,
@@ -1329,6 +1335,7 @@ export function POSPage() {
     changeCustomer(held.customerId);
     setLines(held.lines);
     setDiscount(held.discount);
+    setVat(held.vat);
     setDiscountCodeOpen(false);
     setDiscountCodeInput("");
     setAppliedDiscountCodeId("");
@@ -1380,6 +1387,7 @@ export function POSPage() {
     setSelectedVehicleId("");
     setLines([]);
     setDiscount(0);
+    setVat(undefined);
     setDiscountCodeOpen(false);
     setDiscountCodeInput("");
     setAppliedDiscountCodeId("");
@@ -2129,6 +2137,7 @@ export function POSPage() {
               </div>
             </div>
           </section>
+          <SalesVatField value={vat} calculated={totals.vat} currency={settings.currency} onChange={setVat} />
           <div data-testid="pos-checkout-actions" className="shrink-0 grid grid-cols-[auto_minmax(0,1fr)] gap-1.5 border-t border-line bg-surface p-2.5">
             <Button
               type="button"
@@ -2463,6 +2472,7 @@ export function POSPage() {
                   deliveryAddress={completedInvoice.deliveryAddress}
                   shippingProviderName={completedInvoice.shippingProviderName}
                   shippingFee={completedInvoice.shippingFee}
+                  vat={completedInvoice.vat}
                   collectOnDelivery={completedInvoice.collectOnDelivery}
                 />
               </div>

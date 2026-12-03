@@ -433,6 +433,78 @@ test("POS pins checkout and saves expected collection separately from the actual
   } finally { await shop.close(); }
 });
 
+test("optional invoice VAT is recorded in POS, ordinary sales and partial returns", async () => {
+  test.setTimeout(240_000);
+  const shop = await auditShop("sahl-optional-invoice-vat");
+  const { page } = shop;
+  try {
+    await route(page, "/pos");
+    await page.getByPlaceholder("مثال: 500").fill("0");
+    await button(page, "بدء الوردية الآن").click();
+    await page.getByPlaceholder("ابحث عن منتج بالاسم أو الرمز...").fill("AUD B200");
+    await page.getByTestId("pos-product-tile").filter({ hasText: "AUD B200" }).click();
+    const vatMode = page.getByRole("combobox", { name: "طريقة ضريبة القيمة المضافة" });
+    const vatRate = page.getByRole("spinbutton", { name: "نسبة الضريبة (%)" });
+    await expect(vatMode).toHaveValue("");
+    await vatMode.selectOption("exclusive");
+    await vatRate.fill("14");
+    await expect(page.getByText("قيمة ضريبة القيمة المضافة", { exact: true }).locator("..")).toContainText("3.50");
+    shop.fault({ channel: "sales:create", capture: true });
+    await page.keyboard.press("F10");
+    await expect(button(page, "عملية بيع جديدة")).toBeVisible();
+    const afterPos = shop.inspect();
+    expect(afterPos.salesInvoices).toMatchObject([{
+      customerName: "عميل نقدي", total: 28.5, amountReceived: 28.5,
+      vat: { mode: "exclusive", rate: 14, taxableBase: 25, amount: 3.5 },
+    }]);
+    expect(afterPos.cashEntries).toMatchObject([{ amount: 28.5 }]);
+    expect(stock(afterPos, "main", "B200")).toBe(4);
+    const rejection = await page.evaluate(command => window.desktopAPI!.sales!.create({
+      ...command, operationId: "vat-understated", invoiceId: "vat-understated",
+      invoice: { ...command.invoice, total: 25 },
+    }), shop.captured());
+    expect(rejection).toMatchObject({ ok: false, error: "invalid_total" });
+    expect(shop.inspect()).toEqual(afterPos);
+    await button(page, "عملية بيع جديدة").click();
+    await expect(vatMode).toHaveValue("");
+
+    await route(page, "/sales/new");
+    await button(page, "اختر العميل").click();
+    await button(page, "AUD Customer").click();
+    await button(page, "إضافة بند").first().click();
+    await button(page, /اختر منتجاً أو ابحث/).first().click();
+    await button(page, /AUD B200/).last().click();
+    await page.locator('tbody input[type="number"]').first().fill("2");
+    await vatMode.selectOption("inclusive");
+    await vatRate.fill("25");
+    await expect(page.getByText("قيمة ضريبة القيمة المضافة", { exact: true }).locator("..")).toContainText("10.00");
+    await button(page, "حفظ الفاتورة").first().click();
+    await expect(page.getByText("ضريبة القيمة المضافة المشمولة (25٪)", { exact: true }).first()).toBeVisible();
+    const afterSale = shop.inspect();
+    const sale = afterSale.salesInvoices.find(invoice => invoice.customerName === "AUD Customer")!;
+    expect(sale).toMatchObject({
+      total: 50, amountReceived: 50, remaining: 0,
+      vat: { mode: "inclusive", rate: 25, taxableBase: 40, amount: 10 },
+    });
+    expect(stock(afterSale, "main", "B200")).toBe(2);
+    await button(page, "إنشاء مرتجع").click();
+    const returned = page.getByRole("dialog");
+    await returned.getByRole("spinbutton").fill("1");
+    await returned.getByRole("button", { name: "اعتماد المرتجع", exact: true }).click();
+    await expect(returned).toBeHidden();
+    const afterReturn = shop.inspect();
+    expect(afterReturn.salesReturns).toMatchObject([{ total: 25, vatAmount: 5, vatRate: 25, lines: [{ subtotal: 25, vatAmount: 5 }] }]);
+    expect(stock(afterReturn, "main", "B200")).toBe(3);
+    expect(drawer(afterReturn)).toBe(money(1053.5));
+    await route(page, "/reports/financial");
+    await expect(page.getByText("صافي المبيعات (بعد المرتجعات)", { exact: true }).locator("..")).toContainText("45.00 EGP");
+    await expect(page.getByText("الربح التقديري", { exact: true }).first().locator("..")).toContainText("25.00 EGP");
+    expect(shop.inspect()).toEqual(afterReturn);
+  } finally {
+    await shop.close();
+  }
+});
+
 test("POS delivery loads the selected customer's saved address on first open", async () => {
   const shop = await auditShop("pos-delivery-customer");
   try {

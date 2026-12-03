@@ -5090,6 +5090,8 @@ function buildInvoicePrintHtml(route) {
     : [];
   const discount = Number(invoice.discount) || 0;
   const shippingFee = isSales ? Number(invoice.shippingFee) || 0 : 0;
+  const vat = isSales ? invoice.vat : undefined;
+  const itemsGross = invoice.total - shippingFee + discount - (vat?.mode === "exclusive" ? vat.amount : 0);
   const paymentLabel = isSales
     ? invoice.paymentType === "cash"
       ? "نقدي"
@@ -5467,16 +5469,11 @@ function buildInvoicePrintHtml(route) {
       <!-- الإجماليات -->
       <div class="totals-wrap">
         <div class="totals-box">
-          ${
-            discount > 0
-              ? `
-          <div class="total-row"><span>إجمالي البنود</span><span class="mono">${escapeHtml(formatCurrency(invoice.total - shippingFee + discount, settings.currency))}</span></div>
-          <div class="total-row discount-row"><span>خصم</span><span class="mono">- ${escapeHtml(formatCurrency(discount, settings.currency))}</span></div>
+          <div class="total-row"><span>إجمالي البنود</span><span class="mono">${escapeHtml(formatCurrency(itemsGross, settings.currency))}</span></div>
+          ${discount > 0 ? `<div class="total-row discount-row"><span>خصم</span><span class="mono">- ${escapeHtml(formatCurrency(discount, settings.currency))}</span></div>` : ""}
           ${shippingFee > 0 ? `<div class="total-row"><span>رسوم التوصيل</span><span class="mono">+ ${escapeHtml(formatCurrency(shippingFee, settings.currency))}</span></div>` : ""}
+          ${vat ? `<div class="total-row"><span>${vat.mode === "inclusive" ? "ضريبة القيمة المضافة المشمولة" : "ضريبة القيمة المضافة"} (${escapeHtml(String(vat.rate))}٪)</span><span class="mono">${escapeHtml(formatCurrency(vat.amount, settings.currency))}</span></div>` : ""}
           <div class="total-row bold-row"><span>إجمالي الفاتورة</span><span class="mono bold">${escapeHtml(formatCurrency(invoice.total, settings.currency))}</span></div>
-          `
-              : `<div class="total-row"><span>إجمالي البنود</span><span class="mono">${escapeHtml(formatCurrency(invoice.total - shippingFee, settings.currency))}</span></div>${shippingFee > 0 ? `<div class="total-row"><span>رسوم التوصيل</span><span class="mono">+ ${escapeHtml(formatCurrency(shippingFee, settings.currency))}</span></div>` : ""}<div class="total-row bold-row"><span>إجمالي الفاتورة</span><span class="mono bold">${escapeHtml(formatCurrency(invoice.total, settings.currency))}</span></div>`
-          }
           ${
             returnsTotal > 0
               ? `
@@ -7551,7 +7548,9 @@ function registerIpc() {
       });
       const discount = Number(input.discount) || 0;
       const shippingFee = Number(input.shippingFee) || 0;
-      const calculatedTotal = moneySum([...lines.map((line) => line.subtotal), -discount, shippingFee]);
+      const taxTotals = input.vat === undefined ? undefined
+        : require("./sales-totals.cjs").calculateSalesTotals(lines, discount, shippingFee, input.vat);
+      const calculatedTotal = taxTotals?.invoiceNet ?? moneySum([...lines.map((line) => line.subtotal), -discount, shippingFee]);
       if (!Number.isFinite(calculatedTotal) || !Number.isFinite(input.total) || !Number.isFinite(input.amountReceived) || input.amountReceived < 0 || Number(input.overpayment ?? 0) < 0 || discount < 0 || shippingFee < 0 || calculatedTotal < 0 || calculatedTotal !== input.total) {
         return { ok: false, error: "invalid_total" };
       }
@@ -7671,6 +7670,7 @@ function registerIpc() {
           customerName: customer.name,
           lines,
           total: calculatedTotal,
+          vat: taxTotals?.vat,
           amountReceived: paid,
           expectedCollectionMethod,
           paymentDueDate,
@@ -7787,7 +7787,7 @@ function registerIpc() {
     } catch (error) {
       if (HW_E2E) console.error("[sales:create] rejected:", error?.message || error);
       const known = new Set([
-        "invalid_sale_line", "invalid_total", "insufficient_stock", "insufficient_branch_stock",
+        "invalid_sale_line", "invalid_total", "invalid_sales_vat", "insufficient_stock", "insufficient_branch_stock",
         "branch_stock_missing", "branch_not_found", "shift_access_denied", "shift_not_open",
         "product_not_found", "customer_not_found", "walk_in_requires_paid_pickup",
         "discount_code_unavailable", "discount_code_value_changed", "discount_code_limit_reached",

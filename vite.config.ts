@@ -17,6 +17,7 @@ export default defineConfig({
       '@partflow/invoice-edit-protection': fileURLToPath(new URL('./electron/invoice-edit-protection.cjs', import.meta.url)),
       '@partflow/pos-walk-in': fileURLToPath(new URL('./electron/pos-walk-in.cjs', import.meta.url)),
       '@partflow/sales-return-settlement': fileURLToPath(new URL('./electron/sales-return-settlement.cjs', import.meta.url)),
+      '@partflow/sales-totals': fileURLToPath(new URL('./electron/sales-totals.cjs', import.meta.url)),
       '@partflow/delivery-settlement': fileURLToPath(new URL('./electron/delivery-settlement.cjs', import.meta.url)),
     },
   },
@@ -25,7 +26,7 @@ export default defineConfig({
   // production build does; otherwise named imports abort before React mounts.
   optimizeDeps: {
     entries: ['./index.html'],
-    include: ['@partflow/customer-phone', '@partflow/decimal-money', '@partflow/inventory-units', '@partflow/delivery-settlement', '@partflow/sales-return-settlement', '@partflow/invoice-edit-protection', '@partflow/pos-walk-in'],
+    include: ['@partflow/customer-phone', '@partflow/decimal-money', '@partflow/inventory-units', '@partflow/delivery-settlement', '@partflow/sales-return-settlement', '@partflow/invoice-edit-protection', '@partflow/pos-walk-in', '@partflow/sales-totals'],
   },
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),

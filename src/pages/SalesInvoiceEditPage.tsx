@@ -1,5 +1,6 @@
 import { invoiceEditLock } from "@partflow/invoice-edit-protection";
 import { LockedInvoiceNotes } from "../features/invoices/LockedInvoiceNotes";
+import { SalesVatField } from "../features/invoicing/SalesVatField";
 import {salesTotalsView} from "../lib/salesTotals";
 import {financialErrorMessage} from '../lib/moneySafety';
 import {moneyMultiply} from "@partflow/decimal-money";
@@ -25,6 +26,7 @@ import type {
   Product,
   SalesPaymentType,
   SalesPriceType,
+  SalesVatInput,
 } from "../types";
 import { formatCurrency } from "../lib/format";
 import { parseNumericInput } from "../lib/numberInput";
@@ -112,6 +114,7 @@ export function SalesInvoiceEditPage() {
   // FIX-08: Remember original due date so switching cash→account restores it
   const savedDueDateRef = useRef(inv?.paymentDueDate ?? "");
   const [discount, setDiscount] = useState<number>(inv?.discount ?? 0);
+  const [vat, setVat] = useState<SalesVatInput | undefined>(inv?.vat);
   // الفصل الكامل بين التعديل والتحصيل: المبلغ المدفوع لا يُعدَّل من هذه الشاشة،
   // بل يفضل ثابتاً ويُحصَّل أي فرق عبر "تسجيل دفعة". لذا قيمة عرض فقط (ليست state).
   const amountReceived = inv?.amountReceived ?? 0;
@@ -163,6 +166,7 @@ export function SalesInvoiceEditPage() {
     paymentType,
     paymentDueDate,
     discount,
+    vat,
     notes,
     lines,
     globalPriceType,
@@ -179,7 +183,7 @@ export function SalesInvoiceEditPage() {
   const blocker = useBlocker(useCallback(() => dirtyRef.current, []));
 
   const shippingFee=inv?.shippingFee??0;
-  const totals=salesTotalsView(lines,discount||0,shippingFee);
+  const totals = salesTotalsView(lines, discount || 0, shippingFee, vat);
   const {gross,invoiceNet}=totals;
 
   const originalLinesById = useMemo(
@@ -384,6 +388,7 @@ export function SalesInvoiceEditPage() {
           : undefined,
         lines: invLines,
         total: invoiceNet,
+        vat: totals.vat,
         discount: discount > 0 ? discount : undefined,
         amountReceived: carriedPaid,
         paymentType,
@@ -851,7 +856,8 @@ export function SalesInvoiceEditPage() {
                 </span>
               </div>
             )}
-            {discount > 0 && (
+            <SalesVatField value={vat} calculated={totals.vat} currency={settings.currency} onChange={setVat} />
+            {(discount > 0 || totals.vat) && (
               <div className="flex justify-between text-ink font-semibold">
                 <span>صافي الفاتورة</span>
                 <span className="font-mono">

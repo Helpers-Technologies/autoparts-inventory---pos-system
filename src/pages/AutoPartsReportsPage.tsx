@@ -1,7 +1,7 @@
 import { buildXlsx, type XlsxCell } from "../lib/xlsx";
 import { inventoryValue as valueOfStock } from "@partflow/inventory-units";
 import { branchInventoryProducts } from "../lib/branchInventoryProducts";
-import { merchandiseReportTotals, merchandiseRevenue } from "../lib/merchandiseReporting";
+import { merchandiseLineRevenue, merchandiseReportTotals, merchandiseRevenue, merchandiseReturnRevenue, merchandiseReturnLineRevenue } from "../lib/merchandiseReporting";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, ArrowLeft, BadgeDollarSign, Building2, CarFront, MapPin, PackageSearch, ShieldCheck, TrendingUp, Undo2, Download, Printer } from "lucide-react";
@@ -84,8 +84,7 @@ export function AutoPartsReportsPage() {
     const linesGross = invoice.lines.reduce((sum, line) => sum + line.subtotal, 0);
     for (const line of invoice.lines) {
       const row = salesByProduct.get(line.productId) ?? { quantity: 0, revenue: 0, profit: 0, lastDate: "" };
-      const discountShare = linesGross > 0 ? (invoice.discount ?? 0) * (line.subtotal / linesGross) : 0;
-      const netLineRevenue = line.subtotal - discountShare;
+      const netLineRevenue = merchandiseLineRevenue(invoice, line, linesGross);
       row.quantity += line.quantity;
       row.revenue += netLineRevenue;
       const rowProd = productById.get(line.productId);
@@ -104,8 +103,9 @@ export function AutoPartsReportsPage() {
     const returnProd = productById.get(line.productId);
     const cost = originalLine?.costPrice ?? returnProd?.avgCost ?? returnProd?.purchasePrice ?? 0;
     row.quantity -= line.quantity;
-    row.revenue -= line.subtotal;
-    row.profit -= line.subtotal - cost * line.quantity;
+    const netReturned = merchandiseReturnLineRevenue(line);
+    row.revenue -= netReturned;
+    row.profit -= netReturned - cost * line.quantity;
     salesByProduct.set(line.productId, row);
   }
   const lastSaleByProduct = new Map<string, string>();
@@ -164,8 +164,7 @@ export function AutoPartsReportsPage() {
       row.sales.push(invoice);
       const linesGross = invoice.lines.reduce((sum, line) => sum + line.subtotal, 0);
       for (const line of invoice.lines) {
-        const discountShare = linesGross > 0 ? (invoice.discount ?? 0) * (line.subtotal / linesGross) : 0;
-        const netLineRevenue = line.subtotal - discountShare;
+        const netLineRevenue = merchandiseLineRevenue(invoice, line, linesGross);
         const cost = line.costPrice ?? productById.get(line.productId)?.avgCost ?? productById.get(line.productId)?.purchasePrice ?? 0;
         row.profit += netLineRevenue - cost * line.quantity;
       }
@@ -180,7 +179,7 @@ export function AutoPartsReportsPage() {
         const originalLine = invoice?.lines.find((entry) => entry.id === line.sourceLineId)
           ?? invoice?.lines.find((entry) => entry.productId === line.productId);
         const cost = originalLine?.costPrice ?? productById.get(line.productId)?.avgCost ?? productById.get(line.productId)?.purchasePrice ?? 0;
-        row.profit -= line.subtotal - cost * line.quantity;
+        row.profit -= merchandiseReturnLineRevenue(line) - cost * line.quantity;
       }
       map.set(key, row);
     }
@@ -202,7 +201,7 @@ export function AutoPartsReportsPage() {
       const invoice = invoiceById.get(item.originalInvoiceId);
       if (!invoice?.vehicleLabel) continue;
       const row = map.get(invoice.vehicleLabel) ?? { invoices: 0, revenue: 0 };
-      row.revenue -= item.total;
+      row.revenue -= merchandiseReturnRevenue(item);
       map.set(invoice.vehicleLabel, row);
     }
     return [...map.entries()].map(([vehicle, row]) => ({ vehicle, ...row })).sort((a, b) => b.revenue - a.revenue).slice(0, 10);
@@ -229,7 +228,7 @@ export function AutoPartsReportsPage() {
       const invoice = invoiceById.get(item.originalInvoiceId);
       const name = invoice?.priceTierName || "السعر الافتراضي";
       const row = map.get(name) ?? { invoices: 0, revenue: 0 };
-      row.revenue -= item.total;
+      row.revenue -= merchandiseReturnRevenue(item);
       map.set(name, row);
     }
     return [...map.entries()].map(([name, row]) => ({ name, ...row })).sort((a, b) => b.revenue - a.revenue);

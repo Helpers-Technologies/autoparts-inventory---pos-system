@@ -410,6 +410,19 @@ export interface PurchaseInvoice {
   createdAt: string;
 }
 
+export interface SalesVatInput {
+  mode: "inclusive" | "exclusive";
+  rate: number;
+}
+
+export interface SalesVat extends SalesVatInput {
+  taxableBase: number;
+  amount: number;
+  shippingBase: number;
+  shippingTax: number;
+  lines: { lineId: ID; taxableBase: number; amount: number }[];
+}
+
 export interface SalesInvoice {
   id: ID;
   invoiceNumber: string;
@@ -428,6 +441,7 @@ export interface SalesInvoice {
   collectOnDelivery?: boolean;
   lines: InvoiceLine[];
   total: number;
+  vat?: SalesVat;
   discount?: number;
   discountCodeId?: ID;
   discountCode?: string;
@@ -675,6 +689,7 @@ export interface ReturnLine {
   price: number;
   priceType?: SalesPriceType;
   subtotal: number;
+  vatAmount?: number;
   isRetailUnit?: boolean;
 }
 
@@ -688,6 +703,8 @@ export interface SalesReturn {
   customerName: string;
   lines: ReturnLine[];
   total: number;
+  vatAmount?: number;
+  vatRate?: number;
   refundCash: boolean;
   settlementMode?: "debt-first" | "original-payment";
   creditCreated?: number;

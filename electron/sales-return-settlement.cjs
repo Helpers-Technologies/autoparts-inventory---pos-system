@@ -1,6 +1,7 @@
 "use strict";
 
 const { moneyAdd, moneySubtract, moneySum, moneyProportion } = require("./decimal-money.cjs");
+const { salesReturnVatAmounts } = require("./sales-totals.cjs");
 
 function canApplyDebtFirst(invoice) {
   return invoice.paymentType === "account" && !invoice.collectOnDelivery && invoice.remaining > 0;
@@ -78,6 +79,29 @@ function validateSalesReturnSettlement({ original, settled, returned, previousRe
   if (!refundCollected && !canApplyDebtFirst(original)) invalid();
 
   const prior = previousReturns.filter(row => row.originalInvoiceId === original.id);
+  if (JSON.stringify(settled.vat) !== JSON.stringify(original.vat)) invalid();
+  if (original.vat) {
+    const lineById = new Map(original.lines.map(line => [line.id, line]));
+    const vatById = new Map(original.vat.lines.map(line => [line.lineId, line]));
+    const priorQty = new Map();
+    for (const line of prior.flatMap(row => row.lines)) {
+      priorQty.set(line.sourceLineId, moneyAdd(priorQty.get(line.sourceLineId) ?? 0, line.quantity));
+    }
+    for (const line of returned.lines) {
+      const source = lineById.get(line.sourceLineId);
+      const vat = vatById.get(line.sourceLineId);
+      const earlier = priorQty.get(line.sourceLineId) ?? 0;
+      const cumulative = moneyAdd(earlier, line.quantity);
+      if (!source || !vat || source.productId !== line.productId || Boolean(source.isRetailUnit) !== Boolean(line.isRetailUnit) ||
+          line.quantity <= 0 || cumulative > source.quantity) invalid();
+      const amounts = salesReturnVatAmounts(vat, source, line.quantity, earlier);
+      if (line.subtotal !== amounts.subtotal || line.vatAmount !== amounts.vatAmount) invalid();
+      priorQty.set(line.sourceLineId, cumulative);
+    }
+    if (returned.vatRate !== original.vat.rate || returned.vatAmount !== moneySum(returned.lines.map(line => line.vatAmount))) invalid();
+  } else if (returned.vatRate !== undefined || returned.vatAmount !== undefined || returned.lines.some(line => line.vatAmount !== undefined)) {
+    invalid();
+  }
   const previousTotal = moneySum(prior.map(row => row.total));
   if (returned.total > moneySubtract(original.total, previousTotal)) invalid();
   const expected = salesReturnAmounts(original, returned.total, refundCollected, previousTotal);

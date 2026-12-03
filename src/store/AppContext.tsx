@@ -1,15 +1,16 @@
 import { invoiceEditLock, isOnlyInvoiceNotesPatch } from "@partflow/invoice-edit-protection";
+import { calculateSalesTotals } from "@partflow/sales-totals";
 import { assertWalkInSale, WALK_IN_CUSTOMER } from "@partflow/pos-walk-in";
 import { canApplyDebtFirst } from "@partflow/sales-return-settlement";
 import { saleLineCost, editedSaleLineCost, stockAdjustment, inventoryValue, purchaseReturnValuation, lineBaseUnits, changeStockBaseUnits, changeBranchLines, adjustmentBranches } from "@partflow/inventory-units";
 import { decimalMoneySum, decimalMoneyNumber, moneyAdd, moneySubtract, moneySum, moneyMultiply, splitSalesTender } from "@partflow/decimal-money";
-import { validateReturnLines, salesReturnSubtotal, salesReturnUnitPrice, sameFinancialValue } from "../lib/returnValidation";
+import { validateReturnLines, salesReturnSubtotal, salesReturnUnitPrice, salesReturnVatAllocation, sameFinancialValue } from "../lib/returnValidation";
 import { returnBranchStocks } from "../lib/returnBranchStock";
 import { getSalesRefundPayments } from "../lib/salesRefund";
 import { assertCustomerPhoneAvailable, normalizeCustomerPhone } from "@partflow/customer-phone";
 import { assertPaymentMethodAvailable } from "../lib/format";
 import { reconcileShiftPayments } from "../lib/shiftReconciliation";
-import { assertMoney } from "../lib/moneySafety";
+import { assertMoney, financialErrorMessage } from "../lib/moneySafety";
 import { assertSalesPaymentTermsEditable } from "../lib/salesPaymentTerms";
 import { calculateDeliverySettlement } from "@partflow/delivery-settlement";
 import {
@@ -2525,7 +2526,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             discount_code_limit_reached: "تم استنفاد عدد استخدامات كود الخصم",
             discount_code_customer_limit_reached: "استخدم العميل كود الخصم بالحد الأقصى",
           };
-          throw new Error(financialInvoiceCreateError(result.error) || discountErrors[result.error || ""] || result.error || "تعذر حفظ فاتورة المبيعات كاملة");
+          throw new Error(financialInvoiceCreateError(result.error) || discountErrors[result.error || ""] || financialErrorMessage(result.error) || "تعذر حفظ فاتورة المبيعات كاملة");
         }
         const ipcResponseAt = performance.now();
         const patches = new Map((result.productPatches ?? []).map((product) => [product.id, product]));
@@ -2582,6 +2583,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return result.invoice;
       }
 
+      if (inv.vat !== undefined) {
+        const totals = calculateSalesTotals(inv.lines, inv.discount, inv.shippingFee, inv.vat);
+        if (totals.invoiceNet !== inv.total) throw new Error("invalid_total");
+        inv = { ...inv, vat: totals.vat };
+      }
       const normalizedPayment = normalizeInitialSalesPayment({
         amountReceived: inv.amountReceived,
         overpayment: inv.overpayment,
@@ -2931,6 +2937,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // stock values (FIX-01: race condition).
     // Validate every derived obligation before touching stock, cash or ledger.
     const linesTotal = moneySum(patch.lines.map(line => line.subtotal));
+    const shippingFee = patch.shippingFee ?? inv.shippingFee ?? 0;
+    const vatInput = Object.hasOwn(patch, "vat") ? patch.vat : inv.vat;
+    const taxTotals = vatInput === undefined ? undefined
+      : calculateSalesTotals(patch.lines, patch.discount, shippingFee, vatInput);
     // Returns already applied to this invoice reduce what is owed; fold them into
     // the recompute so the edit doesn't silently re-add the returned amount.
     const returnsTotal = moneySum(salesReturns.filter(r => r.originalInvoiceId === id).map(r => r.total));
@@ -2938,7 +2948,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const fin = recomputeSalesInvoiceAfterEdit({
       linesTotal,
       discount: patch.discount ?? 0,
-      shippingFee: patch.shippingFee ?? inv.shippingFee ?? 0,
+      shippingFee,
+      totalWithVat: taxTotals?.invoiceNet,
       carriedPaid: patch.amountReceived,
       prevCash,
       returnsTotal,
@@ -2997,6 +3008,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             paymentLog: s.paymentLog,
             amountReceived: fin.amountReceived,
             total: fin.total,
+            vat: taxTotals?.vat,
             remaining: fin.remaining,
             status: fin.status,
             overpayment: fin.overpayment > 0 ? fin.overpayment : undefined,
@@ -3367,11 +3379,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!original) throw new Error("الفاتورة الأصلية غير موجودة");
     const previousReturns = salesReturns.filter((item) => item.originalInvoiceId === original.id);
     const previousReturnsTotal = moneySum(previousReturns.map((item) => item.total));
-    const lines = validateReturnLines(original.lines, r.lines, previousReturns.flatMap((item) => item.lines),
+    const priorLines = previousReturns.flatMap((item) => item.lines);
+    const lines = validateReturnLines(original.lines, r.lines, priorLines,
       line => salesReturnUnitPrice(original, line),
       (line, quantity, prior) => salesReturnSubtotal(original, line, quantity, prior));
     if (r.customerId !== original.customerId || !sameFinancialValue(r.total, moneySum(lines.map((line) => line.subtotal)))) throw new Error("بيانات المرتجع لا تطابق الفاتورة الأصلية");
     for (const line of lines) {
+      if (original.vat) {
+        const source = original.lines.find(item => item.id === line.sourceLineId)!;
+        line.vatAmount = salesReturnVatAllocation(original, source, line.quantity, priorLines).vatAmount;
+        priorLines.push(line);
+      } else {
+        delete line.vatAmount;
+      }
       const product = products.find((item) => item.id === line.productId);
       if (product?.returnable === false) throw new Error("هذا المنتج غير قابل للإرجاع");
       if (product) line.costPrice ??= saleLineCost(product, line);
@@ -3400,6 +3420,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const full: SalesReturn = {
       ...r,
+      vatAmount: original.vat ? moneySum(lines.map(line => line.vatAmount ?? 0)) : undefined,
+      vatRate: original.vat?.rate,
       settlementMode: refundCollected ? "original-payment" : "debt-first",
       creditCreated: refundCollected ? undefined : Math.max(0, moneySubtract(settlement.invoice.overpayment ?? 0, original.overpayment ?? 0)),
       refundCash: refundPayments.some((payment) => payment.paymentMethod === "cash"),

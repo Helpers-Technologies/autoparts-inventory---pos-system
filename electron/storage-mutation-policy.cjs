@@ -252,6 +252,18 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
     for (const row of after) validateRow(name, row);
     if (name === "purchaseInvoices" && after.some(row => !before.some(old => old.id === row.id))) throw new Error("purchase_requires_authoritative_command");
     const diff = changes(before, after, name === "branchStocks" ? row => JSON.stringify([row.branchId, row.productId]) : undefined);
+    if (name === "salesInvoices") {
+      const { calculateSalesTotals } = require("./sales-totals.cjs");
+      const validateVat = (row) => {
+        const expected = calculateSalesTotals(row.lines, row.discount, row.shippingFee, row.vat);
+        if (row.total !== expected.invoiceNet || !equal(row.vat, expected.vat)) throw new Error("invalid_sales_vat");
+      };
+      for (const row of diff.added) if (row.vat !== undefined) validateVat(row);
+      for (const { before: old, after: row } of diff.edited) {
+        if (old.vat === undefined && row.vat === undefined) continue;
+        if (["vat", "lines", "total", "shippingFee", "discount"].some(field => !equal(old[field], row[field]))) validateVat(row);
+      }
+    }
     if (diff.removed.length && ["customers", "suppliers", "branches"].includes(name)) {
       const removed = new Set(diff.removed.map(row => row.id));
       if (readCollection("openingBalances", read).some(row =>

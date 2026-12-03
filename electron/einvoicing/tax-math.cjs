@@ -86,9 +86,12 @@ function divRoundHalfUp(num, den, places = 2) {
  */
 function calculateInvoiceTaxBreakdown(invoice, options = {}) {
   assertMoney(invoice, "einvoice");
-  const vatRate = Number.isFinite(options.vatRate) ? options.vatRate : 15;
+  const returnVatRate = invoice.originalInvoiceId ? invoice.vatRate : undefined;
+  const invoiceVatRate = invoice.vat?.rate ?? returnVatRate;
+  const vatRate = invoiceVatRate ?? (Number.isFinite(options.vatRate) ? options.vatRate : 15);
   if (vatRate < 0 || vatRate > 100) throw new Error("invalid_tax_rate");
-  const taxInclusive = options.taxInclusive !== false;
+  const taxInclusive = invoice.vat ? invoice.vat.mode === "inclusive"
+    : returnVatRate !== undefined || options.taxInclusive !== false;
   const decimals = Number.isInteger(options.decimals) && options.decimals >= 0 && options.decimals <= 5 ? options.decimals : 2;
   const unitDecimals = Number.isInteger(options.unitDecimals) && options.unitDecimals >= 2 && options.unitDecimals <= 5 ? options.unitDecimals : 4;
 
@@ -137,6 +140,7 @@ function calculateInvoiceTaxBreakdown(invoice, options = {}) {
         ? remainingDiscount
         : divRoundHalfUp(discountScaled * grossScaled, grossLinesTotalScaled, 0);
       if (allocatedDiscountScaled > grossScaled) allocatedDiscountScaled = grossScaled;
+      if (allocatedDiscountScaled > remainingDiscount) allocatedDiscountScaled = remainingDiscount;
       remainingDiscount -= allocatedDiscountScaled;
     }
 
@@ -150,7 +154,19 @@ function calculateInvoiceTaxBreakdown(invoice, options = {}) {
     let lineNetBeforeDiscountScaled;
     let netUnitPriceScaled;
 
-    if (taxInclusive) {
+    if (returnVatRate !== undefined) {
+      lineGrossAfterDiscountScaled = roundDecimal(line.subtotal, decimals);
+      lineTaxScaled = roundDecimal(line.vatAmount, decimals);
+      lineNetAfterDiscountScaled = lineGrossAfterDiscountScaled - lineTaxScaled;
+      lineNetBeforeDiscountScaled = lineNetAfterDiscountScaled;
+      lineDiscountNetScaled = 0n;
+      const [quantityCoeff, quantityScale] = toBigDecimal(qty);
+      netUnitPriceScaled = divRoundHalfUp(
+        lineNetAfterDiscountScaled * 10n ** BigInt(quantityScale),
+        quantityCoeff * 10n ** BigInt(decimals),
+        unitDecimals,
+      );
+    } else if (taxInclusive) {
       // Gross after discount already includes VAT:
       // net = gross * 100 / (100 + vatRate), tax = gross - net (guarantees net + tax === gross)
       lineGrossAfterDiscountScaled = grossScaled - allocatedDiscountScaled;

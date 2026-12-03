@@ -24,6 +24,7 @@ export function financialErrorMessage(error: unknown): string | undefined {
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : undefined;
   if (message?.startsWith("linked_invoice_edit_locked:")) return "تغيّرت حالة الفاتورة. أعد فتحها لمراجعة الملاحظات المتاحة للتعديل.";
   if (message === "invalid_sale_due_date") return "اختر موعد سداد من تاريخ البيع أو بعده";
+  if (message === "invalid_sales_vat") return "اختر طريقة ضريبة القيمة المضافة وأدخل نسبة من 0 إلى 100.";
   if (message === "walk_in_requires_paid_pickup") return "اختر عميلاً مسجلاً للبيع الآجل أو التوصيل، أو حصّل الإجمالي للاستلام من المحل.";
   if (message === "shift_not_open") return "افتح وردية كاشير قبل إتمام البيع.";
   if (message?.includes("invalid_money:precision_loss")) return "لا يمكن حفظ هذه العملية بدقة مع القيم الحالية. لم يتم تسجيل أي مبلغ أو تغيير الفاتورة.";

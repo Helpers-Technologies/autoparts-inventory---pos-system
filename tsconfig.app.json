@@ -20,6 +20,7 @@
       "@partflow/invoice-edit-protection": ["./electron/invoice-edit-protection.d.cts"],
       "@partflow/pos-walk-in": ["./electron/pos-walk-in.d.cts"],
       "@partflow/sales-return-settlement": ["./electron/sales-return-settlement.d.cts"],
+      "@partflow/sales-totals": ["./electron/sales-totals.d.cts"],
       "@partflow/delivery-settlement": ["./electron/delivery-settlement.d.cts"]
     },
     "allowImportingTsExtensions": true,
