@@ -56,10 +56,30 @@ async function hashFile(filePath) {
 
 async function verifyPackagedEntrypoints(asarPath, expectedVersion) {
   const { extractFile, statFile } = await import("@electron/asar");
-  const files = ["package.json", "electron/main.cjs", "electron/preload.cjs", "dist/index.html"];
+  const files = [
+    "package.json",
+    "electron/main.cjs",
+    "electron/preload.cjs",
+    "electron/license-public-key.cjs",
+    "dist/index.html",
+    "electron/sahl-mysql.cjs",
+    "electron/sahl-staging.cjs",
+    "electron/einvoicing/ipc.cjs",
+    "electron/einvoicing/service.cjs",
+    "electron/einvoicing/eta-eg-provider.cjs",
+    "electron/einvoicing/zatca-sa-provider.cjs",
+    "node_modules/mysql2/package.json",
+    "node_modules/mysql2/promise.js",
+  ];
   for (const name of files) {
-    const raw = extractFile(asarPath, name);
-    const expectedHash = statFile(asarPath, name).integrity?.hash;
+    const archiveEntry = path.normalize(name);
+    let raw, expectedHash;
+    try {
+      raw = extractFile(asarPath, archiveEntry);
+      expectedHash = statFile(asarPath, archiveEntry).integrity?.hash;
+    } catch (cause) {
+      throw new Error(`Cannot read required ASAR file ${name}`, { cause });
+    }
     const actualHash = crypto.createHash("sha256").update(raw).digest("hex");
     if (!expectedHash || actualHash !== expectedHash) throw new Error(`Invalid ASAR content for ${name}`);
     if (name === "package.json") {
