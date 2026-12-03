@@ -7023,7 +7023,7 @@ function registerIpc() {
       const automatic = command?.connection === "automatic";
       const remember = !automatic && command?.rememberConnection === true;
       const profileOptions = sahlProfileOptions();
-      const target = readOptionsIniHints();
+      const target = automatic || remember ? readOptionsIniHints() : undefined;
       const config = automatic
         ? loadSahlReadProfile({ ...profileOptions, target })
         : remember ? normalizeSahlReadProfile(command, target) : command;
@@ -7151,11 +7151,14 @@ function registerIpc() {
       if (command.mode === "migration" && (Number(settings.openingBalance ?? 0) !== 0 ||
           importCollections.slice(4).some(name => state[name].length))) return { ok: false, error: "import_destination_has_activity" };
       const previewId = crypto.randomUUID(), now = new Date().toISOString();
-      const plan = buildImportPlan({ ...command, sheets: input.sheets, currency: settings.currency, batchId: previewId }, state, now);
+      const mergeSahlOpeningStock = input.source === "sahl-mysql" && command.mergeSahlOpeningStock === true;
+      const plan = buildImportPlan({
+        ...command, mergeSahlOpeningStock, sheets: input.sheets, currency: settings.currency, batchId: previewId,
+      }, state, now);
       const branchLabels = [...new Set(command.mappings.filter(mapping => Number.isInteger(mapping.columns.branch)).flatMap(mapping =>
         input.sheets.find(sheet => sheet.id === mapping.sheetId).rows.slice(1)
           .map(row => String(row.cells[mapping.columns.branch] ?? "").trim()).filter(Boolean)))];
-      const fingerprint = sha256(JSON.stringify([command.mode, command.date, command.mappings, command.branchMapping, input.sheets]));
+      const fingerprint = sha256(JSON.stringify([command.mode, command.date, command.mappings, command.branchMapping, mergeSahlOpeningStock, input.sheets]));
       input.preview = { previewId, fingerprint, mode: command.mode, plan, stateHash: importFingerprint(state, settings) };
       return { ok: true, previewId, fingerprint, summary: plan.summary, errors: plan.errors, branchLabels, branches: state.branches.filter(row => row.active !== false).map(({ id, name }) => ({ id, name })) };
     } catch (error) { return { ok: false, error: error.message || "import_preview_failed" }; }

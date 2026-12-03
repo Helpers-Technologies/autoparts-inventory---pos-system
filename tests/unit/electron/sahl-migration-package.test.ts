@@ -183,6 +183,84 @@ describe("SAHL full migration package (MySQL + Smart Excel + Interactive Staging
     expect(cleanPlan.summary.stock[0]).toMatchObject({ code: "FLT-10", quantity: 12, looseQuantity: 5, baseUnits: 125 });
   });
 
+  it("excludes the copied accounts header from the direct import and opening dues", () => {
+    const result = transformSahlMysqlRowsToSheets({
+      accounts: [
+        { id: 1, code: " كود الحساب ", title: "اسم الحساب", kind: "customer", balance_out: 999 },
+        { id: 2, code: "C2", title: "عميل", kind: "customer", balance_out: 35 },
+      ],
+    });
+    expect(result.diagnostics).toMatchObject({ skippedHeaderAccounts: 1, counts: { customers: 1, dues: 1 } });
+    expect(result.sheets.find((sheet: { suggestedKind: string }) => sheet.suggestedKind === "customers").rows[1].cells[0]).toBe("C2");
+    expect(result.sheets.find((sheet: { suggestedKind: string }) => sheet.suggestedKind === "dues").rows[1].cells[4]).toBe("35");
+  });
+
+  it("merges opening quantities and loose units only for explicitly combined SAHL warehouses", () => {
+    const source = transformSahlMysqlRowsToSheets({
+      stores: [{ id: 1, title: "Main source" }, { id: 2, title: "Overflow" }],
+      items: [{ id: 21, code1: "ITEM-21", title: "Missing cost" }],
+      items_units: [{ item_id: 21, uqty1: 10, uqty2: 1 }],
+      stores_items: [{ store_id: 1, item_id: 21, qty: 7.8 }, { store_id: 2, item_id: 21, qty: 5.7 }],
+    });
+    const options = {
+      sheets: source.sheets, mappings: source.suggestedMappings, mode: "migration", date: "2026-12-02",
+      currency: "EGP", batchId: "merged-sahl-stock", branchMapping: { "Main source": "main", Overflow: "main" },
+    };
+    const unconfirmed = buildImportPlan(options, existing, timestamp);
+    expect(unconfirmed.errors).toEqual([{ sheet: "مخزون فروع سهل", row: 3, code: "stock_merge_confirmation_required" }]);
+
+    const plan = buildImportPlan({ ...options, mergeSahlOpeningStock: true }, existing, timestamp);
+    expect(plan.errors).toEqual([]);
+    expect(plan.changes.branchStocks).toHaveLength(1);
+    expect(plan.changes.stockMovements).toHaveLength(1);
+    expect(plan.summary.stock).toEqual([{ code: "ITEM-21", quantity: 13, looseQuantity: 5, baseUnits: 135 }]);
+    expect(plan.summary.branchStock).toEqual([{
+      branchId: "main", code: "ITEM-21", quantity: 13, looseQuantity: 5, baseUnits: 135, openingUnitCost: 0,
+      sources: [{ label: "Main source", baseUnits: 78 }, { label: "Overflow", baseUnits: 57 }],
+    }]);
+    expect(plan.summary.zeroCostStock).toEqual([{ branchId: "main", code: "ITEM-21", baseUnits: 135 }]);
+  });
+
+  it("keeps the unresolved opening stock rows when applying either automatic deletion fix", () => {
+    const source = transformSahlMysqlRowsToSheets({
+      stores: [{ id: 1, title: "Main source" }, { id: 2, title: "Overflow" }],
+      items: [{ id: 21, code1: "ITEM-21", title: "Stock" }],
+      stores_items: [{ store_id: 1, item_id: 21, qty: 7 }, { store_id: 2, item_id: 21, qty: 5 }],
+    });
+    const plan = buildImportPlan({
+      sheets: source.sheets, mappings: source.suggestedMappings, mode: "migration", date: "2026-12-02",
+      currency: "EGP", batchId: "unresolved-sahl-stock", branchMapping: { "Main source": "main", Overflow: "main" },
+    }, existing, timestamp);
+    for (const action of ["remove_duplicate_rows", "remove_error_rows"]) {
+      const result = applyStagingEdits(source.sheets, [{ type: "quickFix", action }], plan.errors, source.suggestedMappings);
+      expect(result.deletedCount).toBe(0);
+    }
+    const stock = source.sheets.find((sheet: { suggestedKind: string }) => sheet.suggestedKind === "stock");
+    expect(stock.rows.slice(1).map((row: { cells: string[] }) => row.cells[3])).toEqual(["7", "5"]);
+  });
+
+  it("retains decimal quantities exactly and blocks a repeated row from the same source warehouse", () => {
+    const plan = (rows: { store_id: number; item_id: number; qty: number }[]) => {
+      const source = transformSahlMysqlRowsToSheets({
+        stores: [{ id: 1, title: "Main source" }, { id: 2, title: "Main source" }],
+        items: [{ id: 21, code1: "ITEM-21", title: "Bulk stock", avg_cost: 40 }],
+        stores_items: rows,
+      });
+      return buildImportPlan({
+        sheets: source.sheets, mappings: source.suggestedMappings, mode: "migration", date: "2026-12-02",
+        currency: "EGP", batchId: "test-sahl-stock", mergeSahlOpeningStock: true,
+        branchMapping: { "Main source": "main", "Main source (2)": "main" },
+      }, existing, timestamp);
+    };
+    const main = { store_id: 1, item_id: 21, qty: 0.1 };
+    const merged = plan([main, { ...main, store_id: 2, qty: 0.2 }]);
+    expect(merged.errors).toEqual([]);
+    expect(merged.summary.branches[0].stockValue).toBe("12");
+    expect(merged.summary.branchStock[0]).toMatchObject({ quantity: 0.3, baseUnits: 0.3 });
+    const duplicate = plan([main, main]);
+    expect(duplicate.errors).toEqual([{ sheet: "مخزون فروع سهل", row: 3, code: "duplicate_opening_balance" }]);
+  });
+
   it("auto-recognizes SAHL Items, Coded Stock, Cash, and optional Dues from Excel exports while skipping total rows", async () => {
     const source = await readFiles(
       {

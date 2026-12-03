@@ -138,6 +138,11 @@ export function SahlStagingReviewTable({
 
   const quickFixOptions = useMemo(() => {
     const codes = new Set(errors.map(e => e.code));
+    const stockSheetNames = new Set(sheets.filter(sheet =>
+      sheet.suggestedKind === "stock" || mappings.some(mapping => mapping.sheetId === sheet.id && mapping.kind === "stock"),
+    ).map(sheet => sheet.name));
+    const removable = errors.filter(issue => !stockSheetNames.has(issue.sheet) ||
+      !["duplicate_opening_balance", "stock_merge_confirmation_required"].includes(issue.code));
     const list: { action: StagingQuickFixAction; label: string }[] = [];
     if (codes.has("identifier_requires_text")) {
       list.push({ action: "convert_numeric_ids_to_text", label: "تحويل الأكواد والأرقام لنص" });
@@ -145,14 +150,14 @@ export function SahlStagingReviewTable({
     if (codes.has("missing_code")) {
       list.push({ action: "generate_missing_codes", label: "توليد أكواد ناقصة تلقائياً" });
     }
-    if (errors.some(e => e.code === "invalid_number" && mappings.some(m => m.kind === "stock" && sheets.find(s => s.id === m.sheetId)?.name === e.sheet))) {
+    if (errors.some(e => e.code === "invalid_number" && stockSheetNames.has(e.sheet))) {
       list.push({ action: "zero_negative_stock", label: "تصفير الأرصدة السالبة" });
     }
-    if (codes.has("duplicate_identity") || codes.has("duplicate_opening_balance")) {
+    if (removable.some(issue => ["duplicate_identity", "duplicate_opening_balance"].includes(issue.code))) {
       list.push({ action: "remove_duplicate_rows", label: "حذف الصفوف المكررة" });
     }
-    if (errors.length > 0) {
-      list.push({ action: "remove_error_rows", label: `استبعاد كل الصفوف المتعارضة (${errors.length})` });
+    if (removable.length > 0) {
+      list.push({ action: "remove_error_rows", label: `استبعاد الصفوف القابلة للحذف (${removable.length})` });
     }
     return list;
   }, [errors, mappings, sheets]);

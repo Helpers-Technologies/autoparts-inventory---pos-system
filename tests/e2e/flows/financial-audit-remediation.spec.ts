@@ -32,7 +32,7 @@ type DiskState = {
 
 type Fault = { channel: string; drop?: boolean; capture?: boolean; match?: string; failKey?: string; failureStage?: string; requireMutationProof?: boolean; argument?: string; delayMs?: number; error?: string };
 
-async function auditShop(scenario = "base") {
+async function auditShop(scenario = "base", sahlMysqlPort?: number) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "partflow-financial-e2e-")));
   const env: NodeJS.ProcessEnv = {
     ...process.env, NODE_ENV: "test", HW_E2E: "1", PARTFLOW_AUDIT_PROFILE: root,
@@ -46,6 +46,8 @@ async function auditShop(scenario = "base") {
     env.PARTFLOW_AUDIT_BOSTA = "1";
     fs.writeFileSync(carrierFile, JSON.stringify({ created: [], events: [], acks: [] }));
   } else delete env.PARTFLOW_AUDIT_BOSTA;
+  if (sahlMysqlPort) env.PARTFLOW_AUDIT_SAHL_PORT = String(sahlMysqlPort);
+  else delete env.PARTFLOW_AUDIT_SAHL_PORT;
   for (const name of ["ELECTRON_RENDERER_URL", "ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "PARTFLOW_FIN02_FAIL_STAGE",
     "PARTFLOW_HARDENING_FAIL_SALE_STAGE", "PARTFLOW_FIN02_KILL_STAGE", "PARTFLOW_PAYMENT_KILL_STAGE"]) delete env[name];
   const disk = (mode: "seed" | "inspect") => execFileSync(electronPath, [fixture, mode, root, scenario], {
@@ -657,6 +659,69 @@ test("backup workspace downloads Excel for an existing dataset", async () => {
     expect(sheets[0].rows.some((row: { cells: string[] }) => row.cells.includes("AUD A100"))).toBe(true);
     await expect(shop.page.getByRole("status").filter({ hasText: "تم تجهيز ملف Excel للتنزيل" })).toBeVisible();
   } finally { await shop.close(); }
+});
+
+test("direct SAHL migration confirms warehouse merging and saves the full reconciled balance", async () => {
+  test.setTimeout(240_000);
+  const { launchSahlMysqlFixture } = require("../helpers/sahlMysqlFixture.cjs") as {
+    launchSahlMysqlFixture(): Promise<{ port: number; queries: string[]; close(): Promise<void> }>;
+  };
+  const mysql = await launchSahlMysqlFixture();
+  try {
+    const shop = await auditShop("external-migration", mysql.port);
+    try {
+      const page = shop.page;
+      const initialCustomers = shop.inspect().customers.map(row => row.code);
+      await route(page, "/backup-and-restore");
+      await button(page, "نقل من نظام آخر").click();
+      await button(page, "اسحب مباشرة من سهل").click();
+      await page.getByLabel("تاريخ بداية الأرصدة في PartFlow").fill("2026-01-12");
+      await page.getByText("إعدادات الدعم الفني", { exact: true }).click();
+      await expect(page.getByLabel("المنفذ", { exact: true })).toHaveValue(String(mysql.port));
+      await button(page, "اسحب بالبيانات اليدوية").click();
+
+      await page.getByLabel("Main source", { exact: true }).selectOption("main");
+      await page.getByLabel("Overflow", { exact: true }).selectOption("main");
+      const merge = page.getByRole("checkbox", { name: /جمع رصيد الصنف/ });
+      await expect(merge).not.toBeChecked();
+      await button(page, "معاينة الدفعة").click();
+      await expect(page.getByText(/وافق على جمع الكميات/).first()).toBeVisible();
+      await expect(button(page, "متابعة للاعتماد")).toBeDisabled();
+      expect(shop.inspect().branchStocks).toHaveLength(0);
+      await merge.check();
+      await expect(button(page, "متابعة للاعتماد")).toBeEnabled();
+      await expect(page.getByText(/في أرصدة افتتاحية بتكلفة صفر/)).toBeVisible();
+      await expect(page.getByText(/صفوف ترويسة الحسابات المستبعدة/)).toBeVisible();
+      await page.getByText(/أرصدة مجمّعة من مخازن سهل/).click();
+      await expect(page.getByText(/١٣٥ وحدة أساسية/)).toBeVisible();
+
+      await button(page, "متابعة للاعتماد").click();
+      shop.fault({ channel: "data-import:commit", failureStage: "after_write" });
+      await button(page, "اعتماد الدفعة").click();
+      await expect(page.getByRole("alert")).toContainText("injected_import_write");
+      expect(shop.inspect().branchStocks).toHaveLength(0);
+      expect(shop.inspect().openingBalances).toHaveLength(0);
+      await button(page, "اعتماد الدفعة").click();
+      await expect(page.getByText("تم حفظ الدفعة", { exact: true })).toBeVisible();
+
+      const state = shop.inspect();
+      expect(state.customers.map(row => row.code)).toEqual([...initialCustomers, "C2"]);
+      expect(state.openingBalances).toMatchObject([{ branchId: "main", amount: 35 }]);
+      expect(state.products).toMatchObject([{ code: "ITEM-21", quantity: 13, looseQuantity: 5, avgCost: 0 }]);
+      expect(state.branchStocks).toMatchObject([{ branchId: "main", quantity: 13, looseQuantity: 5 }]);
+      expect(state.stockMovements).toMatchObject([{ branchId: "main", quantity: 13, looseDelta: 5 }]);
+      expect(state.importReceipts[0].summary.branchStock?.[0].sources).toEqual([
+        { label: "Main source", baseUnits: 78 }, { label: "Overflow", baseUnits: 57 },
+      ]);
+      const match = await shop.downloadFile(() => button(page, "تنزيل المطابقة").click(),
+        bytes => bytes.toString("utf8").includes("Main source,78"));
+      expect(match.toString("utf8")).toContain("Overflow,57");
+      expect(match.toString("utf8")).toContain("ITEM-21,135");
+      expect(mysql.queries[0]).toBe("SET SESSION TRANSACTION READ ONLY");
+      expect(mysql.queries).toContain("START TRANSACTION READ ONLY");
+      expect(mysql.queries.at(-1)).toBe("COMMIT");
+    } finally { await shop.close(); }
+  } finally { await mysql.close(); }
 });
 
 for (const format of ["xlsx", "csv"] as const) {

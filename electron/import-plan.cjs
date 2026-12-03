@@ -1,7 +1,7 @@
 "use strict";
 
 const { randomUUID } = require("node:crypto");
-const { inventoryValue, stockAdjustment, stockBaseUnits } = require("./inventory-units.cjs");
+const { changeStockBaseUnits, inventoryValue, stockAdjustment, stockBaseUnits } = require("./inventory-units.cjs");
 const { createDecimalMoneyAccumulator, moneySum, moneyAdd } = require("./decimal-money.cjs");
 const { normalizeCustomerPhone } = require("./customer-phone.cjs");
 
@@ -34,7 +34,7 @@ function requireValue(value, name) {
   return value;
 }
 
-function buildImportPlan({ sheets, mappings, mode, date, currency, branchMapping, batchId }, existing, timestamp) {
+function buildImportPlan({ sheets, mappings, mode, date, currency, branchMapping, batchId, mergeSahlOpeningStock }, existing, timestamp) {
   if (!["daily", "migration"].includes(mode) || !Array.isArray(mappings) || !mappings.length || mappings.length > sheets.length ||
       typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || new Date(date).toISOString().slice(0, 10) !== date) {
     throw new Error("import_invalid_plan");
@@ -54,7 +54,7 @@ function buildImportPlan({ sheets, mappings, mode, date, currency, branchMapping
         new Set(selected.map(([, index]) => index)).size !== selected.length) throw new Error("import_invalid_mapping");
     usedSheets.add(sheet.id);
     for (const row of sheet.rows.slice(1)) work.get(binding.kind).push({
-      sheet: sheet.name, number: row.number,
+      sheet: sheet.name, sheetId: sheet.id, number: row.number,
       fields: Object.fromEntries(selected.map(([field, index]) => [field, String(row.cells[index] ?? "").trim()])),
       invalidIdentifier: selected.some(([field, index]) => ["code", "externalId", "partNumber", "barcode", "phone", "oemNumbers"].includes(field) &&
         row.numericColumns?.includes(index)),
@@ -65,7 +65,7 @@ function buildImportPlan({ sheets, mappings, mode, date, currency, branchMapping
     for (const row of work.get(kind)) {
       try {
         if (row.invalidIdentifier) throw new Error("identifier_requires_text");
-        callback(row.fields);
+        callback(row.fields, row);
       } catch (error) { issue(row, error.message); }
     }
   };
@@ -143,7 +143,7 @@ function buildImportPlan({ sheets, mappings, mode, date, currency, branchMapping
     if (seen.has(id)) throw new Error("duplicate_opening_balance");
     seen.add(id);
   }
-  const stockKeys = new Set(), dueKeys = new Set(), cashKeys = new Set();
+  const stockAllocations = new Map(), dueKeys = new Set(), cashKeys = new Set();
   const additions = new Set(changes.products.map(product => product.id));
   for (const product of changes.products) {
     const quantity = dailyStock.get(product.id);
@@ -156,14 +156,29 @@ function buildImportPlan({ sheets, mappings, mode, date, currency, branchMapping
       quantity, looseDelta: 0, piecesPerUnit: product.piecesPerUnit, openingUnitCost: product.avgCost, date,
     });
   }
-  processRows("stock", item => {
+  processRows("stock", (item, row) => {
     const product = matchRecord("products", item);
     if (!product || !additions.has(product.id)) throw new Error("unknown_opening_product");
     const branchId = branch(item.branch);
+    const stockKey = JSON.stringify([branchId, product.id]);
+    const previous = stockAllocations.get(stockKey);
+    const fromSahlMysql = row.sheetId === "sahl-mysql:stock";
+    if (previous) {
+      if (!fromSahlMysql || !previous.fromSahlMysql || previous.sources.has(item.branch)) {
+        throw new Error("duplicate_opening_balance");
+      }
+      if (mergeSahlOpeningStock !== true) throw new Error("stock_merge_confirmation_required");
+    }
     const allocation = stockAdjustment({ ...product, quantity: 0, looseQuantity: 0 }, number(item.quantity, { required: true }), number(item.looseQuantity, { integer: true })).product;
-    const next = stockAdjustment(product, allocation.quantity, allocation.looseQuantity ?? 0).product;
-    reserve(stockKeys, JSON.stringify([branchId, product.id]));
+    const units = stockBaseUnits(product, allocation);
+    const next = changeStockBaseUnits(product, product, units);
+    const combined = previous ? changeStockBaseUnits(product, previous.allocation, units) : allocation;
+    const sources = previous?.sources ?? new Map();
+    sources.set(item.branch, units);
+    stockAllocations.set(stockKey, { branchId, product, allocation: combined, sources, fromSahlMysql });
     Object.assign(product, next);
+  });
+  for (const { branchId, product, allocation } of stockAllocations.values()) {
     changes.branchStocks.push({ branchId, productId: product.id, quantity: allocation.quantity, looseQuantity: allocation.looseQuantity, updatedAt: timestamp });
     if (allocation.quantity || allocation.looseQuantity) changes.stockMovements.push({
       id: randomUUID(), productId: product.id, productName: product.name, branchId,
@@ -171,7 +186,7 @@ function buildImportPlan({ sheets, mappings, mode, date, currency, branchMapping
       quantity: allocation.quantity, looseDelta: allocation.looseQuantity, piecesPerUnit: allocation.piecesPerUnit,
       openingUnitCost: product.avgCost,
     });
-  });
+  }
   processRows("dues", item => {
     const kind = ["customer", "عميل"].includes(key(item.partyType)) ? "customers" :
       ["supplier", "مورد"].includes(key(item.partyType)) ? "suppliers" : null;
@@ -202,13 +217,17 @@ function buildImportPlan({ sheets, mappings, mode, date, currency, branchMapping
   const branchInventory = new Map();
   const productsById = new Map(changes.products.map(product => [product.id, product]));
   const branchStock = [];
+  const zeroCostStock = [];
   for (const row of changes.branchStocks) {
     branchTotal(row.branchId).stockLines++;
     if (mode !== "migration") continue;
     const product = productsById.get(row.productId);
     const stock = { quantity: row.quantity, looseQuantity: row.looseQuantity ?? 0 };
-    branchStock.push({ branchId: row.branchId, code: product.code, ...stock, baseUnits: stockBaseUnits(product, stock),
-      openingUnitCost: product.avgCost });
+    const baseUnits = stockBaseUnits(product, stock);
+    const sources = stockAllocations.get(JSON.stringify([row.branchId, row.productId])).sources;
+    branchStock.push({ branchId: row.branchId, code: product.code, ...stock, baseUnits, openingUnitCost: product.avgCost,
+      ...(sources.size > 1 ? { sources: Array.from(sources, ([label, units]) => ({ label, baseUnits: units })) } : {}) });
+    if (baseUnits > 0 && product.avgCost === 0) zeroCostStock.push({ branchId: row.branchId, code: product.code, baseUnits });
     if (!branchInventory.has(row.branchId)) branchInventory.set(row.branchId, createDecimalMoneyAccumulator());
     branchInventory.get(row.branchId).add(inventoryValue({ ...product, ...stock }).purchase);
   }
@@ -224,7 +243,7 @@ function buildImportPlan({ sheets, mappings, mode, date, currency, branchMapping
     branches: [...totals.values()].map(total => mode === "migration"
       ? { ...total, stockValue: branchInventory.get(total.branchId)?.value() ?? "0" }
       : total),
-    ...(mode === "migration" ? { branchStock } : {}),
+    ...(mode === "migration" ? { branchStock, zeroCostStock } : {}),
     stock: changes.products.map(product => ({ code: product.code, quantity: product.quantity,
       looseQuantity: product.looseQuantity, baseUnits: stockBaseUnits(product) })),
   } };

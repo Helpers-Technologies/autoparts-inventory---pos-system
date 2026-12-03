@@ -271,14 +271,18 @@ function transformSahlMysqlRowsToSheets(raw, options = {}) {
 
   const stores = (raw.stores ?? []).filter(s => includeInactive || num(s.active ?? 1) !== 0);
   const storeNameById = new Map();
+  const usedStoreNames = new Set();
   for (const s of raw.stores ?? []) {
     const id = num(s.id);
     const title = cleanText(s.title) || `مخزن ${id}`;
-    storeNameById.set(id, title);
+    let label = title;
+    while (usedStoreNames.has(label)) label += ` (${id})`;
+    usedStoreNames.add(label);
+    storeNameById.set(id, label);
   }
   const defaultStoreName =
     stores.length > 0
-      ? cleanText(stores[0].title) || `مخزن ${stores[0].id}`
+      ? storeNameById.get(num(stores[0].id))
       : storeNameById.values().next().value || "المخزن الرئيسي";
 
   // Map best integer piecesPerUnit per item from items_units (when uqty1 > 1 and uqty2 == 1)
@@ -296,6 +300,7 @@ function transformSahlMysqlRowsToSheets(raw, options = {}) {
 
   let skippedDeadItems = 0;
   let skippedDeadAccounts = 0;
+  let skippedHeaderAccounts = 0;
   let unclassifiedAccounts = 0;
   let negativeStockRows = 0;
   const usedProductCodes = new Set();
@@ -364,6 +369,12 @@ function transformSahlMysqlRowsToSheets(raw, options = {}) {
   const duesRows = [];
 
   for (const acc of raw.accounts ?? []) {
+    const accountCode = cleanText(acc.code);
+    const accountTitle = cleanText(acc.title);
+    if (accountCode.normalize("NFKC") === "كود الحساب" && accountTitle.normalize("NFKC") === "اسم الحساب") {
+      skippedHeaderAccounts++;
+      continue;
+    }
     if (!includeInactive && num(acc.dead) === 1) {
       skippedDeadAccounts++;
       continue;
@@ -376,8 +387,8 @@ function transformSahlMysqlRowsToSheets(raw, options = {}) {
       continue;
     }
     const idStr = String(num(acc.id));
-    const code = cleanText(acc.code) || idStr;
-    const name = cleanText(acc.title) || (isCustomer ? `عميل ${idStr}` : `مورد ${idStr}`);
+    const code = accountCode || idStr;
+    const name = accountTitle || (isCustomer ? `عميل ${idStr}` : `مورد ${idStr}`);
     const phone = normalizePhone(acc.phone);
     const address = [cleanText(acc.address), cleanText(acc.address2)].filter(Boolean).join(" - ");
     const notes = cleanText(acc.more);
@@ -410,7 +421,6 @@ function transformSahlMysqlRowsToSheets(raw, options = {}) {
   const stockRows = [];
   const storeLabels = new Set();
   if (includeOpeningBalances) {
-    const seenStockKey = new Set();
     for (const si of raw.stores_items ?? []) {
       const itemId = num(si.item_id);
       const code = productCodeByItemId.get(itemId);
@@ -426,12 +436,9 @@ function transformSahlMysqlRowsToSheets(raw, options = {}) {
         continue;
       }
       if (qtyRaw === 0) continue;
-      const dedupeKey = `${storeId}:${itemId}`;
-      if (seenStockKey.has(dedupeKey)) continue;
-      seenStockKey.add(dedupeKey);
 
       const ppu = piecesPerUnitByItem.get(itemId) || 1;
-      const wholeQty = Math.floor(qtyRaw);
+      const wholeQty = ppu > 1 ? Math.floor(qtyRaw) : qtyRaw;
       const frac = qtyRaw - wholeQty;
       const loose = ppu > 1 ? Math.round(frac * ppu) : 0;
       stockRows.push([code, String(itemId), branchLabel, String(wholeQty), String(loose)]);
@@ -490,6 +497,7 @@ function transformSahlMysqlRowsToSheets(raw, options = {}) {
       },
       skippedDeadItems,
       skippedDeadAccounts,
+      skippedHeaderAccounts,
       unclassifiedAccounts,
       negativeStockRows,
       excludedSensitiveTables: ["users.pass", "options.*_pass/secret/key/token"],

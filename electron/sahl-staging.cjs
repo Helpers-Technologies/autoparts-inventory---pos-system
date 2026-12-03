@@ -43,6 +43,11 @@ function applyStagingEdits(sheets, operations, previewErrors = [], mappings = []
 
   let modifiedCount = 0;
   let deletedCount = 0;
+  const stockSheets = new Set(sheets.filter(sheet =>
+    sheet.suggestedKind === "stock" || mappings.some(mapping => mapping.sheetId === sheet.id && mapping.kind === "stock"),
+  ).map(sheet => sheet.name));
+  const stockCollision = error => stockSheets.has(error.sheet) &&
+    ["duplicate_opening_balance", "stock_merge_confirmation_required"].includes(error.code);
 
   for (const op of operations) {
     if (!op || typeof op.type !== "string") throw new Error("import_invalid_plan");
@@ -142,6 +147,7 @@ function applyStagingEdits(sheets, operations, previewErrors = [], mappings = []
       } else if (op.action === "remove_duplicate_rows") {
         const dupeBySheet = new Map();
         for (const err of previewErrors) {
+          if (stockCollision(err)) continue;
           if (err.code === "duplicate_identity" || err.code === "duplicate_opening_balance") {
             let set = dupeBySheet.get(err.sheet);
             if (!set) {
@@ -165,6 +171,7 @@ function applyStagingEdits(sheets, operations, previewErrors = [], mappings = []
       } else if (op.action === "remove_error_rows") {
         const errBySheet = new Map();
         for (const err of previewErrors) {
+          if (stockCollision(err)) continue;
           let set = errBySheet.get(err.sheet);
           if (!set) {
             set = new Set();

@@ -17,7 +17,11 @@ export type ImportSummary = {
   counts: Record<string, number>;
   cash: number;
   branches: { branchId: string; name: string; stockLines: number; stockValue?: string; cash: number; customers: number; suppliers: number }[];
-  branchStock?: { branchId: string; code: string; quantity: number; looseQuantity: number; baseUnits: number; openingUnitCost: number }[];
+  branchStock?: {
+    branchId: string; code: string; quantity: number; looseQuantity: number; baseUnits: number; openingUnitCost: number;
+    sources?: { label: string; baseUnits: number }[];
+  }[];
+  zeroCostStock?: { branchId: string; code: string; baseUnits: number }[];
   stock: { code: string; quantity: number; looseQuantity?: number; baseUnits: number }[];
 };
 export type ImportReceipt = {
@@ -54,6 +58,7 @@ export type SahlMysqlDiagnostics = {
   counts: Record<ImportKind, number>;
   skippedDeadItems: number;
   skippedDeadAccounts: number;
+  skippedHeaderAccounts?: number;
   unclassifiedAccounts: number;
   negativeStockRows: number;
   excludedSensitiveTables: string[];
@@ -115,6 +120,7 @@ export interface DataImportApi {
     date: string;
     mappings: ImportMapping[];
     branchMapping: Record<string, string>;
+    mergeSahlOpeningStock?: boolean;
   }): Reply<{
     previewId: string;
     fingerprint: string;

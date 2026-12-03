@@ -73,6 +73,12 @@ Database.prototype.prepare = function (sql) {
 };
 const handle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (channel, callback) => handle(channel, async (event, ...args) => {
+  if (channel === "data-import:sahl-detect" && process.env.PARTFLOW_AUDIT_SAHL_PORT) {
+    return {
+      ok: true, detected: false, host: "127.0.0.1", port: Number(process.env.PARTFLOW_AUDIT_SAHL_PORT),
+      user: "audit_reader", database: "sahl_fixture", mysqlReachable: true, branches: [],
+    };
+  }
   const fault = fs.existsSync(faultFile) ? JSON.parse(fs.readFileSync(faultFile, "utf8")) : null;
   if (!fault || fault.channel !== channel || (fault.match && !Object.hasOwn(args[0] ?? {}, fault.match)) ||
       (fault.argument && !args.includes(fault.argument)) ||

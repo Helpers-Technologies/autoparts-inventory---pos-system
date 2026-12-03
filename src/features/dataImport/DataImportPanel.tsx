@@ -64,6 +64,7 @@ const errors: Record<string, string> = {
   unknown_opening_product: "كود الصنف غير موجود في دفعة الترحيل",
   unknown_opening_party: "كود العميل أو المورد غير موجود",
   duplicate_opening_balance: "يوجد أكثر من رصيد لنفس الكود والفرع",
+  stock_merge_confirmation_required: "صنف موجود في أكثر من مخزن مربوط بنفس الفرع. وافق على جمع الكميات أو غيّر ربط المخازن.",
   daily_stock_requires_main_branch: "يلزم فرع رئيسي نشط لاستيراد الكمية الأولية",
   migration_stock_requires_stock_sheet: "ضع كميات الترحيل في ورقة مخزون الفروع",
   sahl_mysql_access_denied: "سهل رفض بيانات الاتصال. راجع حساب القراءة في إعدادات الدعم الفني.",
@@ -100,6 +101,7 @@ const sahlSteps: { id: Step; label: string }[] = [
   { id: "review", label: "الاعتماد والنتيجة" },
 ];
 const countFormat = new Intl.NumberFormat("ar-EG", { maximumFractionDigits: 1 });
+const quantityFormat = new Intl.NumberFormat("ar-EG", { maximumFractionDigits: 20 });
 const stockValueDisplay = new Intl.NumberFormat("ar-EG", { maximumFractionDigits: 6 });
 const stockValueCsv = new Intl.NumberFormat("en", { useGrouping: false, maximumFractionDigits: 6 });
 const openingDateFormat = new Intl.DateTimeFormat("ar-EG", { dateStyle: "long", timeZone: "UTC" });
@@ -166,6 +168,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [mappings, setMappings] = useState<ImportMapping[]>([]);
   const [branches, setBranches] = useState<Record<string, string>>({});
+  const [mergeSahlOpeningStock, setMergeSahlOpeningStock] = useState(false);
   const [branchOptions, setBranchOptions] = useState<Pick<Success<ReturnType<DataImportApi["preview"]>>, "branches" | "branchLabels">>();
   const [preview, setPreview] = useState<Success<ReturnType<DataImportApi["preview"]>>>();
   const [receipt, setReceipt] = useState<ImportReceipt>();
@@ -254,6 +257,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
     setBranchOptions(undefined);
     setMapSaved(false);
     setBranches({});
+    setMergeSahlOpeningStock(false);
     goTo("files");
   }
 
@@ -263,6 +267,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
     effectiveDate: string;
     effectiveMappings: ImportMapping[];
     effectiveBranches: Record<string, string>;
+    mergeSahlOpeningStock?: boolean;
     navigateToPreview?: boolean;
   }) => {
     if (!api) return;
@@ -277,6 +282,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
         date: params.effectiveDate,
         mappings: params.effectiveMappings,
         branchMapping: params.effectiveBranches,
+        ...(params.mergeSahlOpeningStock ? { mergeSahlOpeningStock: true } : {}),
       });
       if (!result.ok) {
         setPreview(undefined);
@@ -549,12 +555,25 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
   const effectivePreviewDate = previewMode === "daily" ? todayISO() : date;
   const activeStoreBlocksOpening = loadedViaMysql && openingBalancesBlocked;
   const availableCatalogMappings = activeStoreBlocksOpening ? catalogOnlyMappings(mappings) : [];
-  const branchNames = new Map(receipt?.summary.branches.map(branch => [branch.branchId, branch.name]));
+  const branchNames = new Map((receipt?.summary ?? preview?.summary)?.branches.map(branch => [branch.branchId, branch.name]));
   const hasImportableRows = !!preview && Object.values(preview.summary.counts).some(count => count > 0);
-  const canReview = hasImportableRows && !!preview && (!preview.errors.length || (previewMode === "daily" && confirmSkipped));
+  const canReview = !busy && hasImportableRows && !!preview && (!preview.errors.length || (previewMode === "daily" && confirmSkipped));
   const chooseSource = mode === "migration" && step === "files" && !sourceSelected;
+  const mappedBranches = branchOptions?.branchLabels.map(label => branches[label]).filter(Boolean) ?? [];
+  const canMergeStock = loadedViaMysql && mappings.some(mapping => mapping.kind === "stock") &&
+    new Set(mappedBranches).size < mappedBranches.length;
+  const mergedStock = preview?.summary.branchStock?.filter(item => item.sources?.length) ?? [];
+  const zeroCostStock = preview?.summary.zeroCostStock ?? [];
+  const zeroCostWarning = zeroCostStock.length > 0 && (
+    <div role="status" className={issueClass}>
+      <p>في أرصدة افتتاحية بتكلفة صفر. راجع متوسط تكلفة الأصناف دي قبل الاعتماد.</p>
+      <p><bdi>{Array.from(new Set(zeroCostStock.map(item => item.code))).slice(0, 8).join("، ")}</bdi>
+        {zeroCostStock.length > 8 && <> · {countFormat.format(zeroCostStock.length)} رصيد بتكلفة صفر في ملف المطابقة</>}
+      </p>
+    </div>
+  );
 
-  async function inspect() {
+  async function inspect(merge = canMergeStock && mergeSahlOpeningStock) {
     if (!loaded) return;
     await runPreviewWith({
       inputId: loaded.inputId,
@@ -562,6 +581,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
       effectiveDate: effectivePreviewDate,
       effectiveMappings: mappings,
       effectiveBranches: branches,
+      mergeSahlOpeningStock: merge,
       navigateToPreview: true,
     });
   }
@@ -607,6 +627,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
       effectiveDate: effectivePreviewDate,
       effectiveMappings: nextMappings,
       effectiveBranches: branches,
+      mergeSahlOpeningStock: canMergeStock && mergeSahlOpeningStock,
       navigateToPreview: false,
     });
   }
@@ -614,6 +635,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
   async function handleInlineBranchChange(storeLabel: string, branchId: string) {
     const nextBranches = { ...branches, [storeLabel]: branchId };
     setBranches(nextBranches);
+    setMergeSahlOpeningStock(false);
     if (!branchId) {
       invalidatePreview();
       goTo("mapping");
@@ -629,6 +651,18 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
       navigateToPreview: false,
     });
   }
+
+  const mergeStockOption = canMergeStock && (
+    <label className="flex items-start gap-2 text-sm text-ink">
+      <input type="checkbox" className="focus-ring mt-1 accent-brand-600" checked={mergeSahlOpeningStock} disabled={busy}
+        onChange={event => {
+          const confirmed = event.target.checked;
+          setMergeSahlOpeningStock(confirmed);
+          if (step === "preview") void inspect(confirmed);
+        }} />
+      جمع رصيد الصنف من مخازن سهل المرتبطة بنفس فرع PartFlow
+    </label>
+  );
 
   async function commit() {
     if (!api || !preview) return;
@@ -1091,6 +1125,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
               {branchOptions.branchLabels.map(label => <label className="min-w-0 break-all text-sm" key={label}>{label}
                 <Select aria-label={label} className="migration-branch-select mt-1" value={branches[label] ?? ""} onChange={event => {
                   setBranches(current => ({ ...current, [label]: event.target.value }));
+                  setMergeSahlOpeningStock(false);
                   invalidatePreview();
                 }}>
                   <option value="" disabled hidden>حدد الفرع</option>
@@ -1098,6 +1133,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
                 </Select>
               </label>)}
             </div>
+            {mergeStockOption}
           </div>}
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" onClick={() => goTo("files")}>{loadedViaMysql ? "الرجوع لإعدادات النقل" : "الرجوع للملفات"}</Button>
@@ -1112,12 +1148,13 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
         {step === "preview" && preview && <>
           <h2 ref={heading} tabIndex={-1} className={sectionHeading}>{fromSahl ? "مراجعة وتعديل النقل" : "معاينة الدفعة"}</h2>
           {fromSahl && previewMode === "migration" && <p className="text-sm text-ink-muted">تاريخ بداية الأرصدة: {formatOpeningDate(preview.summary.date)}</p>}
-          {mysqlDiagnostics && (mysqlDiagnostics.skippedDeadItems > 0 ||
+          {mysqlDiagnostics && (mysqlDiagnostics.skippedDeadItems > 0 || (mysqlDiagnostics.skippedHeaderAccounts ?? 0) > 0 ||
             mysqlDiagnostics.skippedDeadAccounts > 0 || mysqlDiagnostics.negativeStockRows > 0) && (
             <p role="status" className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200">
               {[
                 mysqlDiagnostics.skippedDeadItems > 0 && `أصناف محذوفة مستبعدة ${countFormat.format(mysqlDiagnostics.skippedDeadItems)}`,
                 mysqlDiagnostics.skippedDeadAccounts > 0 && `حسابات محذوفة مستبعدة ${countFormat.format(mysqlDiagnostics.skippedDeadAccounts)}`,
+                !!mysqlDiagnostics.skippedHeaderAccounts && `صفوف ترويسة الحسابات المستبعدة ${countFormat.format(mysqlDiagnostics.skippedHeaderAccounts)}`,
                 mysqlDiagnostics.negativeStockRows > 0 && `أرصدة مخزن سالبة للمراجعة ${countFormat.format(mysqlDiagnostics.negativeStockRows)}`,
               ].filter(Boolean).join(" · ")}
             </p>
@@ -1140,6 +1177,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
                       aria-label={`ربط مخزن ${label}`}
                       className="migration-branch-select mt-1"
                       value={branches[label] ?? ""}
+                      disabled={busy}
                       onChange={event => void handleInlineBranchChange(label, event.target.value)}
                     >
                       <option value="" disabled hidden>حدد الفرع</option>
@@ -1148,6 +1186,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
                   </label>
                 ))}
               </div>
+              {mergeStockOption}
             </div>
           )}
 
@@ -1162,6 +1201,18 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
               {" · "}الخزينة {branch.cash} {preview.summary.currency} · ذمم العملاء {branch.customers} · ذمم الموردين {branch.suppliers}
             </p>)}
           </div>
+          {mergedStock.length > 0 && <details className="space-y-2 rounded-lg border border-line p-3 text-sm">
+            <summary className="focus-ring cursor-pointer font-semibold">أرصدة مجمّعة من مخازن سهل ({countFormat.format(mergedStock.length)})</summary>
+            <ul className="space-y-2">
+              {mergedStock.slice(0, 8).map(item => <li key={JSON.stringify([item.branchId, item.code])}>
+                <p><bdi>{item.code}</bdi> · {branchNames.get(item.branchId)} · {quantityFormat.format(item.baseUnits)} وحدة أساسية</p>
+                <p className="text-xs text-ink-muted">{item.sources?.map(source =>
+                  `${source.label} (${quantityFormat.format(source.baseUnits)})`).join("، ")}</p>
+              </li>)}
+            </ul>
+            {mergedStock.length > 8 && <p className="text-xs text-ink-muted">كل الأرصدة المجمّعة تظهر في ملف المطابقة بعد الحفظ.</p>}
+          </details>}
+          {zeroCostWarning}
 
           {/* Interactive Edit / Delete / Quick-Fix Staging Table when supported by preload */}
           {api?.getSheetRows && api?.editRows && loaded ? (
@@ -1243,6 +1294,18 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
                     String(item.baseUnits), String(item.openingUnitCost),
                   ]),
                 ] : []),
+                ...(receipt.summary.branchStock?.some(item => item.sources?.length) ? [
+                  ["الفرع", "الصنف", "مخزن سهل", "الوحدات الأساسية قبل الدمج"],
+                  ...receipt.summary.branchStock.flatMap(item => (item.sources ?? []).map(source => [
+                    csvText(branchNames.get(item.branchId) ?? item.branchId), csvText(item.code), csvText(source.label), String(source.baseUnits),
+                  ])),
+                ] : []),
+                ...(receipt.summary.zeroCostStock?.length ? [
+                  ["الفرع", "صنف بتكلفة صفر", "الوحدات الأساسية"],
+                  ...receipt.summary.zeroCostStock.map(item => [
+                    csvText(branchNames.get(item.branchId) ?? item.branchId), csvText(item.code), String(item.baseUnits),
+                  ]),
+                ] : []),
               ])}>تنزيل المطابقة</Button>
               <Button type="button" variant="outline" onClick={() => {
                 localStorage.removeItem(pendingKey);
@@ -1253,6 +1316,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
               <Button type="button" onClick={() => window.location.reload()}>تحديث بيانات البرنامج</Button>
             </div>
           </div> : preview && <>
+            {zeroCostWarning}
             <dl className="space-y-2 rounded-lg border border-line p-3 text-sm">
               <div className="flex gap-2"><dt className="font-semibold">المسار</dt><dd>{loadedViaMysql ? "نقل مباشر من قاعدة بيانات سهل (قراءة فقط)" : sahlOnlyParties ? "إضافة عملاء وموردين من سهل" : mode === "daily" ? "استيراد يومي" : "نقل من نظام آخر"}</dd></div>
               <div className="flex gap-2"><dt className="font-semibold">المصدر</dt><dd>{loadedViaMysql ? <>قاعدة بيانات سهل (MySQL) · <bdi>{mysqlSourceDatabase}</bdi></> : loadedDiscoveredNames.length > 0 ? `${countFormat.format(loadedDiscoveredNames.length)} ملف (مكتشف تلقائياً)` : `${countFormat.format(files.length)} ملف`}</dd></div>
