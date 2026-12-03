@@ -1686,6 +1686,30 @@ test("assigned employee can post and query invoices only in the assigned branch"
   } finally { await shop.close(); }
 });
 
+test("financial and parts reports show shipping separately after a merchandise return", async () => {
+  test.setTimeout(180_000);
+  const shop = await auditShop("sahl-shipping-reports");
+  try {
+    const { page } = shop;
+    await route(page, "/reports/financial");
+    const ledger = shop.inspect();
+    expect([drawer(ledger), stock(ledger)]).toEqual([money(1125), 9]);
+    const netSales = page.getByText("صافي المبيعات (بعد المرتجعات)", { exact: true }).locator("..");
+    await expect(netSales).toContainText("100.00 EGP");
+    await expect(page.getByText("رسوم الشحن", { exact: true }).first().locator("..")).toContainText("25.00 EGP");
+    await expect(page.getByText("الربح التقديري", { exact: true }).first().locator("..")).toContainText("50.00 EGP");
+
+    await route(page, "/reports");
+    const performance = page.getByText("مقارنة مبيعات وربحية الفروع", { exact: true }).locator("xpath=../../..");
+    const branch = performance.getByText("AUD Main", { exact: true }).locator("xpath=../..");
+    await expect(branch.getByText("100.00 EGP", { exact: true })).toBeVisible();
+    await expect(branch).toContainText("رسوم الشحن");
+    await expect(branch).toContainText("25.00 EGP");
+    await expect(branch).toContainText("ربح 50.00 EGP (50.0%)");
+    expect(shop.inspect()).toEqual(ledger);
+  } finally { await shop.close(); }
+});
+
 test("idle lock revokes Electron session access until authentication succeeds", async () => {
   test.setTimeout(120_000);
   const shop = await auditShop("locked");

@@ -1,6 +1,7 @@
 import { buildXlsx, type XlsxCell } from "../lib/xlsx";
 import { inventoryValue as valueOfStock } from "@partflow/inventory-units";
 import { branchInventoryProducts } from "../lib/branchInventoryProducts";
+import { merchandiseReportTotals, merchandiseRevenue } from "../lib/merchandiseReporting";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, ArrowLeft, BadgeDollarSign, Building2, CarFront, MapPin, PackageSearch, ShieldCheck, TrendingUp, Undo2, Download, Printer } from "lucide-react";
@@ -22,7 +23,7 @@ import { Dialog } from "../components/ui/Dialog";
 import { localISODate } from "../lib/utils";
 import { hasPermission } from "../lib/permissions";
 import { useFeatures } from "../lib/useFeatures";
-import type { Product } from "../types";
+import type { Product, SalesInvoice, SalesReturn } from "../types";
 
 const ORIGIN_LABELS: Record<string, string> = {
   CN: "الصين 🇨🇳",
@@ -153,12 +154,14 @@ export function AutoPartsReportsPage() {
   // above already existed, but nothing compared actual sales/profit earned
   // by each branch even though every sales invoice already carries branchId.
   const branchSalesPerformance = (() => {
-    const map = new Map<string, { branchName: string; invoices: number; revenue: number; profit: number }>();
+    const newBranch = (branchName?: string) => ({
+      branchName: branchName || "بدون فرع", sales: [] as SalesInvoice[], returns: [] as SalesReturn[], profit: 0,
+    });
+    const map = new Map<string, ReturnType<typeof newBranch>>();
     for (const invoice of periodSales) {
       const key = invoice.branchId || "unassigned";
-      const row = map.get(key) ?? { branchName: invoice.branchName || "بدون فرع", invoices: 0, revenue: 0, profit: 0 };
-      row.invoices += 1;
-      row.revenue += invoice.total;
+      const row = map.get(key) ?? newBranch(invoice.branchName);
+      row.sales.push(invoice);
       const linesGross = invoice.lines.reduce((sum, line) => sum + line.subtotal, 0);
       for (const line of invoice.lines) {
         const discountShare = linesGross > 0 ? (invoice.discount ?? 0) * (line.subtotal / linesGross) : 0;
@@ -171,8 +174,8 @@ export function AutoPartsReportsPage() {
     for (const item of periodReturns) {
       const invoice = invoiceById.get(item.originalInvoiceId);
       const key = invoice?.branchId || "unassigned";
-      const row = map.get(key) ?? { branchName: invoice?.branchName || "بدون فرع", invoices: 0, revenue: 0, profit: 0 };
-      row.revenue -= item.total;
+      const row = map.get(key) ?? newBranch(invoice?.branchName);
+      row.returns.push(item);
       for (const line of item.lines) {
         const originalLine = invoice?.lines.find((entry) => entry.id === line.sourceLineId)
           ?? invoice?.lines.find((entry) => entry.productId === line.productId);
@@ -181,14 +184,18 @@ export function AutoPartsReportsPage() {
       }
       map.set(key, row);
     }
-    return [...map.entries()].map(([branchId, row]) => ({ branchId, ...row })).sort((a, b) => b.revenue - a.revenue);
+    return [...map.entries()].map(([branchId, row]) => {
+      const totals = merchandiseReportTotals(row.sales, row.returns);
+      return { branchId, branchName: row.branchName, invoices: row.sales.length, revenue: totals.net,
+        shipping: totals.shipping, profit: row.profit };
+    }).sort((a, b) => b.revenue - a.revenue);
   })();
   const vehicleSales = (() => {
     const map = new Map<string, { invoices: number; revenue: number }>();
     for (const invoice of periodSales.filter((item) => item.vehicleLabel)) {
       const row = map.get(invoice.vehicleLabel!) ?? { invoices: 0, revenue: 0 };
       row.invoices += 1;
-      row.revenue += invoice.total;
+      row.revenue += merchandiseRevenue(invoice);
       map.set(invoice.vehicleLabel!, row);
     }
     for (const item of periodReturns) {
@@ -215,7 +222,7 @@ export function AutoPartsReportsPage() {
       const name = invoice.priceTierName || "السعر الافتراضي";
       const row = map.get(name) ?? { invoices: 0, revenue: 0 };
       row.invoices += 1;
-      row.revenue += invoice.total;
+      row.revenue += merchandiseRevenue(invoice);
       map.set(name, row);
     }
     for (const item of periodReturns) {
@@ -402,6 +409,10 @@ export function AutoPartsReportsPage() {
                       ربح {formatCurrency(row.profit, settings.currency)} ({margin.toFixed(1)}%)
                     </span>
                   </div>
+                  {row.shipping > 0 && <div className="mt-2 flex justify-between gap-2 text-xs text-ink-muted">
+                    <span>رسوم الشحن</span>
+                    <bdi>{formatCurrency(row.shipping, settings.currency)}</bdi>
+                  </div>}
                 </div>
               );
             })}

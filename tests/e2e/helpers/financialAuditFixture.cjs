@@ -66,6 +66,30 @@ async function seed(db) {
       { id: "other", name: "AUD Other", code: "OTHER", active: true, createdAt }],
   };
   if (scenario === "sahl-pos-walk-in") rows.customers = [];
+  if (scenario === "sahl-shipping-reports") {
+    rows.settings.features.reports = true;
+    for (const product of products) {
+      Object.assign(product, { partNumber: product.code, condition: "new", oemNumbers: [] });
+    }
+    const date = createdAt.slice(0, 10);
+    const line = { id: "shipping-item", productId: "A100", productName: "AUD A100", unit: "unit",
+      quantity: 2, price: 100, subtotal: 200, costPrice: 50, priceType: "retail" };
+    rows.salesInvoices = [{ id: "shipping-sale", invoiceNumber: "AUD-DELIVERY", date, createdAt,
+      branchId: "main", branchName: "AUD Main", customerId: "customer", customerName: "AUD Customer",
+      lines: [line], total: 225, amountReceived: 125, remaining: 0, status: "paid",
+      paymentType: "cash", paymentMethod: "cash", priceType: "retail", deliveryMethod: "shipping_company", shippingFee: 25 }];
+    rows.salesReturns = [{ id: "shipping-return", returnNumber: "AUD-RETURN", date, createdAt,
+      originalInvoiceId: "shipping-sale", originalInvoiceNumber: "AUD-DELIVERY", customerId: "customer", customerName: "AUD Customer",
+      branchId: "main", total: 100, refundCash: true, refundAmount: 100, refundPayments: [{ paymentMethod: "cash", amount: 100 }],
+      lines: [{ ...line, id: "shipping-return-item", sourceLineId: line.id, quantity: 1, subtotal: 100 }] }];
+    rows.cashEntries = [
+      { id: "shipping-receipt", type: "sales-receipt", amount: 225, description: "AUD sale", branchId: "main",
+        referenceId: "shipping-sale", paymentMethod: "cash", date, createdAt },
+      { id: "shipping-refund", type: "adjustment", amount: -100, description: "AUD return", branchId: "main",
+        referenceId: "shipping-return", paymentMethod: "cash", date, createdAt },
+    ];
+    products[0].quantity = branchStocks[0].quantity = 9;
+  }
   if (["sahl-purchase-return-cost", "sahl-linked-invoice-edit"].includes(scenario)) {
     Object.assign(products[0], { quantity: 6, purchasePrice: 80, avgCost: 60, retailPrice: 100, wholesalePrice: 100 });
     branchStocks[0].quantity = 6;

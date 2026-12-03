@@ -1,5 +1,6 @@
 import { employeeCommission } from "../store/_pure";
 import { inventoryValue } from "@partflow/inventory-units";
+import { merchandiseReportTotals, merchandiseRevenue } from "../lib/merchandiseReporting";
 import { branchInventoryProducts } from "../lib/branchInventoryProducts";
 import { useAutoPartsPro } from "../store/AutoPartsProContext";
 import { useMemo, useState } from "react";
@@ -161,32 +162,21 @@ export function ReportsPage() {
     return origLine?.costPrice ?? prod?.avgCost ?? prod?.purchasePrice ?? 0;
   };
 
-  const returnsTotalInRange = salesReturnsInRange.reduce((a, r) => a + r.total, 0);
-  const returnsByPriceType = salesReturnsInRange.reduce(
-    (acc, r) => {
-      const type = invoiceById.get(r.originalInvoiceId)?.priceType === "retail" ? "retail" : "wholesale";
-      acc[type] += r.total;
-      return acc;
-    },
-    { wholesale: 0, retail: 0 }
-  );
-
-  // Gross sales = sum of invoice totals (already net of invoice-level discounts).
-  const grossSalesInRange = salesInRange.reduce((a, s) => a + s.total, 0);
-  // Net sales: returns in the period are deducted.
-  const totalSales = grossSalesInRange - returnsTotalInRange;
+  const {
+    gross: grossSalesInRange, net: totalSales, shipping: shippingFeesInRange, refunded: returnsTotalInRange,
+  } = merchandiseReportTotals(salesInRange, salesReturnsInRange);
+  const retailReturns = salesReturnsInRange.filter(item => invoiceById.get(item.originalInvoiceId)?.priceType === "retail");
+  const wholesaleReturns = salesReturnsInRange.filter(item => invoiceById.get(item.originalInvoiceId)?.priceType !== "retail");
   const totalPurchases = purchasesInRange.reduce((a, p) => a + p.total, 0);
   // Cash collected and still outstanding for invoices in the period.
   const collectedInRange = salesInRange.reduce((a, s) => a + s.amountReceived, 0);
   const remainingInRange = salesInRange.reduce((a, s) => a + s.remaining, 0);
-  const wholesaleSalesTotal =
-    salesInRange
-      .filter((s) => s.priceType === "wholesale")
-      .reduce((a, s) => a + s.total, 0) - returnsByPriceType.wholesale;
-  const retailSalesTotal =
-    salesInRange
-      .filter((s) => s.priceType === "retail")
-      .reduce((a, s) => a + s.total, 0) - returnsByPriceType.retail;
+  const wholesaleSalesTotal = merchandiseReportTotals(
+    salesInRange.filter(sale => sale.priceType === "wholesale"), wholesaleReturns,
+  ).net;
+  const retailSalesTotal = merchandiseReportTotals(
+    salesInRange.filter(sale => sale.priceType === "retail"), retailReturns,
+  ).net;
 
   const totalCommissions = useMemo(() => {
     if (!supplierCommissionsEnabled) return 0;
@@ -223,7 +213,7 @@ export function ReportsPage() {
       map.get(key) ?? { month: key, sales: 0, purchases: 0, profit: 0 };
     salesInvoices.filter((s) => !s.cancelled).forEach((s) => {
       const entry = entryOf(s.date.slice(0, 7));
-      entry.sales += s.total;
+      entry.sales += merchandiseRevenue(s);
       let invProfit = -(s.discount ?? 0);
       s.lines.forEach((l) => {
         const costProd = productById.get(l.productId);
@@ -409,7 +399,7 @@ export function ReportsPage() {
     salesInRange.forEach((s) => {
       const key = s.date.slice(0, 10);
       const e = map.get(key);
-      if (e) e.sales += s.total;
+      if (e) e.sales += merchandiseRevenue(s);
     });
     purchasesInRange.forEach((p) => {
       const key = p.date.slice(0, 10);
@@ -566,6 +556,7 @@ export function ReportsPage() {
 
       <div className="no-print flex flex-wrap items-stretch gap-3">
         <Stat icon={<TrendingUp className="w-5 h-5" />} tone="green" label="صافي المبيعات (بعد المرتجعات)" value={formatCurrency(totalSales, settings.currency)} />
+        <Stat icon={<PackageSearch className="w-5 h-5" />} tone="blue" label="رسوم الشحن" value={formatCurrency(shippingFeesInRange, settings.currency)} />
         <Stat icon={<TrendingDown className="w-5 h-5" />} tone="blue" label="إجمالي المشتريات" value={formatCurrency(totalPurchases, settings.currency)} />
         <Stat icon={<Coins className="w-5 h-5" />} tone="amber" label="الربح التقديري" value={formatCurrency(estimatedProfit, settings.currency)} />
         <Stat icon={<TrendingUp className="w-5 h-5" />} tone="emerald" label="بونص الموردين" value={formatCurrency(totalCommissions, settings.currency)} />
@@ -1501,6 +1492,7 @@ export function ReportsPage() {
                       `📅 ${formatDate(from)} — ${formatDate(to)}`,
                       ``,
                       `💰 إجمالي المبيعات: ${formatCurrency(totalSales, settings.currency)}`,
+                      `رسوم الشحن: ${formatCurrency(shippingFeesInRange, settings.currency)}`,
                       `🛒 إجمالي المشتريات: ${formatCurrency(totalPurchases, settings.currency)}`,
                       `📈 الربح التشغيلي: ${formatCurrency(estimatedProfit, settings.currency)}`,
                     ].join("\n");
@@ -1531,7 +1523,7 @@ export function ReportsPage() {
               settings={settings} formatCurrency={formatCurrency} formatDate={formatDate}
               salesInRange={salesInRange} purchasesInRange={purchasesInRange}
               salesReturnsInRange={salesReturnsInRange}
-              grossSalesInRange={grossSalesInRange} totalSales={totalSales}
+              grossSalesInRange={grossSalesInRange} totalSales={totalSales} shippingFeesInRange={shippingFeesInRange}
               totalPurchases={totalPurchases} returnsTotalInRange={returnsTotalInRange}
               collectedInRange={collectedInRange} remainingInRange={remainingInRange}
               estimatedProfit={estimatedProfit} estimatedProfitAfterBonuses={estimatedProfitAfterBonuses}
@@ -1557,7 +1549,7 @@ export function ReportsPage() {
           settings={settings} formatCurrency={formatCurrency} formatDate={formatDate}
           salesInRange={salesInRange} purchasesInRange={purchasesInRange}
           salesReturnsInRange={salesReturnsInRange}
-          grossSalesInRange={grossSalesInRange} totalSales={totalSales}
+          grossSalesInRange={grossSalesInRange} totalSales={totalSales} shippingFeesInRange={shippingFeesInRange}
           totalPurchases={totalPurchases} returnsTotalInRange={returnsTotalInRange}
           collectedInRange={collectedInRange} remainingInRange={remainingInRange}
           estimatedProfit={estimatedProfit} estimatedProfitAfterBonuses={estimatedProfitAfterBonuses}
@@ -1693,6 +1685,7 @@ type RCProps = {
   salesReturnsInRange: any[];
   grossSalesInRange: number;
   totalSales: number;
+  shippingFeesInRange: number;
   totalPurchases: number;
   returnsTotalInRange: number;
   collectedInRange: number;
@@ -1795,7 +1788,7 @@ function ReportContent({
   printMode, from, to, settings,
   formatCurrency, formatDate,
   salesInRange, purchasesInRange,
-  grossSalesInRange, totalSales, totalPurchases,
+  grossSalesInRange, totalSales, shippingFeesInRange, totalPurchases,
   returnsTotalInRange, collectedInRange, remainingInRange,
   estimatedProfit, estimatedProfitAfterBonuses,
   totalCommissions, totalEmployeeBonuses,
@@ -1880,6 +1873,7 @@ function ReportContent({
                   head={["البيان", "القيمة"]}
                   body={[
                     ["إجمالي المبيعات", formatCurrency(totalSales, cur)],
+                    ["رسوم الشحن", formatCurrency(shippingFeesInRange, cur)],
                     ["إجمالي المشتريات", formatCurrency(totalPurchases, cur)],
                     ["مرتجعات البيع", formatCurrency(returnsTotalInRange, cur)],
                     ["الربح التشغيلي", formatCurrency(estimatedProfit, cur)],
@@ -1947,14 +1941,15 @@ function ReportContent({
               <KpiCard label="المرتجعات" value={formatCurrency(returnsTotalInRange, cur)} />
               <KpiCard label="صافي المبيعات" value={formatCurrency(totalSales, cur)} />
             </div>
-            <div className="grid grid-cols-2 gap-3 mb-6">
+            <div className="grid grid-cols-3 gap-3 mb-6">
+              <KpiCard label="رسوم الشحن" value={formatCurrency(shippingFeesInRange, cur)} />
               <KpiCard label="المبالغ المحصلة" value={formatCurrency(collectedInRange, cur)} />
               <KpiCard label="المبالغ المتبقية" value={formatCurrency(remainingInRange, cur)} />
             </div>
 
             <SectionHeader title="تفاصيل فواتير المبيعات" />
             <PrintTable
-              head={["رقم الفاتورة", "التاريخ", "العميل", "نوع السعر", "الإجمالي", "المحصل", "المتبقي", "الحالة"]}
+              head={["رقم الفاتورة", "التاريخ", "العميل", "نوع السعر", "إجمالي الفاتورة", "المحصل", "المتبقي", "الحالة"]}
               body={salesInRange.map((s) => [
                 s.invoiceNumber,
                 formatDate(s.date),
