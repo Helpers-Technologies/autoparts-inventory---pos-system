@@ -60,7 +60,7 @@ npm run test:e2e -- tests/e2e/flows/financial-audit-remediation.spec.ts --worker
 
 ## PR-7B — ربط الإيداع والصرف بسجل التدقيق
 
-الفرع `fix/manual-cash-audit`. يحفظ حركة الخزنة وأثرها في معاملة واحدة، ويسترد الحركة عند انقطاع الرد. نجح اختبار التراجع بعد فشل الكتابة. اجتازت الاختبارات العامة 1,648 حالة عبر جولتين. [تقرير تدقيق الخزنة](PR-7B-manual-cash-audit.md)
+الفرع `fix/manual-cash-audit`. يحفظ حركة الخزنة وأثرها في معاملة واحدة، ويسترد الحركة عند انقطاع الرد. نجح اختبار التراجع بعد فشل الكتابة، واجتاز الفرع 1,648 اختبارًا في التشغيل الشامل. [تقرير تدقيق الخزنة](PR-7B-manual-cash-audit.md)
 
 سيناريو Electron هو `manual cash deposits and withdrawals`.
 
