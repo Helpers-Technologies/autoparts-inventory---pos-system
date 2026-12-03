@@ -32,13 +32,16 @@ type DiskState = {
 };
 
 type Fault = { channel: string; drop?: boolean; capture?: boolean; match?: string; failKey?: string; failureStage?: string; requireMutationProof?: boolean; argument?: string; delayMs?: number; error?: string };
+type AuditRuntime = { archive: string; executablePath: string };
 
-async function auditShop(scenario = "base", sahlMysqlPort?: number, setupSahlReader = false) {
+async function auditShop(scenario = "base", sahlMysqlPort?: number, setupSahlReader = false, initialRuntime?: AuditRuntime) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "partflow-financial-e2e-")));
   const env: NodeJS.ProcessEnv = {
     ...process.env, NODE_ENV: "test", HW_E2E: "1", PARTFLOW_AUDIT_PROFILE: root,
     HW_E2E_DB_PATH: path.join(root, "audit.sqlite"), TMP: root, TEMP: root,
   };
+  let executablePath = initialRuntime?.executablePath ?? electronPath;
+  if (initialRuntime) env.PARTFLOW_AUDIT_ASAR = initialRuntime.archive;
   const carrierFile = path.join(root, "bosta-sim.json");
   const carrier = () => JSON.parse(fs.readFileSync(carrierFile, "utf8")) as {
     created: Array<{ reference: string; cod: number }>; events: Array<{ id: string; payload: unknown }>; acks: string[];
@@ -53,7 +56,7 @@ async function auditShop(scenario = "base", sahlMysqlPort?: number, setupSahlRea
   else delete env.PARTFLOW_AUDIT_SAHL_PROVISION;
   for (const name of ["ELECTRON_RENDERER_URL", "ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "PARTFLOW_FIN02_FAIL_STAGE",
     "PARTFLOW_HARDENING_FAIL_SALE_STAGE", "PARTFLOW_FIN02_KILL_STAGE", "PARTFLOW_PAYMENT_KILL_STAGE"]) delete env[name];
-  const disk = (mode: "seed" | "inspect") => execFileSync(electronPath, [fixture, mode, root, scenario], {
+  const disk = (mode: "seed" | "inspect") => execFileSync(executablePath, [fixture, mode, root, scenario], {
     env: { ...env, ELECTRON_RUN_AS_NODE: "1" }, encoding: "utf8", windowsHide: true, timeout: 25_000,
   });
   disk("seed");
@@ -65,7 +68,7 @@ async function auditShop(scenario = "base", sahlMysqlPort?: number, setupSahlRea
   let app: ElectronApplication;
   let page: Page;
   async function launch(username = "auditowner", firstRun = false) {
-    app = await electron.launch({ executablePath: electronPath, args: [bootstrap], env: env as Record<string, string>, timeout: 60_000 });
+    app = await electron.launch({ executablePath, args: [bootstrap], env: env as Record<string, string>, timeout: 60_000 });
     const mainErrors: string[] = [];
     app.process().stderr?.on("data", chunk => mainErrors.push(String(chunk)));
     try {
@@ -105,7 +108,14 @@ async function auditShop(scenario = "base", sahlMysqlPort?: number, setupSahlRea
       await expect.poll(() => page.evaluate(({ width, height }) =>
         Math.max(Math.abs(window.outerWidth - width), Math.abs(window.outerHeight - height)), { width, height })).toBeLessThanOrEqual(4);
     },
-    async restart(username?: string) { await app.close(); await launch(username); },
+    async restart(username?: string, runtime?: AuditRuntime) {
+      await app.close();
+      if (runtime) {
+        env.PARTFLOW_AUDIT_ASAR = runtime.archive;
+        executablePath = runtime.executablePath;
+      }
+      await launch(username);
+    },
     async stopAfterAcknowledgement() {
       const child = app.process();
       const closed = app.waitForEvent("close");
@@ -191,7 +201,7 @@ async function fillPurchase(page: Page, quantity: number, unitCost: number, paid
   await page.locator('input[type="number"]').last().fill(String(paid));
 }
 
-async function fillSale(page: Page, checkout = { openingCash: "1000", discount: "10", received: "100" }) {
+async function fillSale(page: Page, checkout = { openingCash: "1000", discount: "10", received: "100" }, legacyCreditButton = false) {
   await route(page, "/pos");
   const search = page.getByPlaceholder("ابحث عن منتج بالاسم أو الرمز...");
   await expect(search).toBeVisible();
@@ -205,7 +215,8 @@ async function fillSale(page: Page, checkout = { openingCash: "1000", discount: 
   await button(page, /AUD Customer/).last().click();
   await page.locator("label").filter({ hasText: "الخصم" }).locator("input").fill(checkout.discount);
   await page.locator("label").filter({ hasText: "المدفوع" }).locator("input").fill(checkout.received);
-  await page.getByRole("combobox", { name: "طريقة التحصيل المتوقعة" }).selectOption("cash");
+  if (legacyCreditButton) await page.getByRole("button", { name: "آجل", exact: true }).click();
+  else await page.getByRole("combobox", { name: "طريقة التحصيل المتوقعة" }).selectOption("cash");
 }
 
 async function submitTransfer(page: Page, quantity: number) {
@@ -2069,9 +2080,23 @@ test("encrypted synthetic backup restores the opening ledger after restart", asy
 
 test("Sahl pilot settles returns from remaining debt before refunding existing collections", async () => {
   test.setTimeout(240_000);
-  const shop = await auditShop("sahl-return-debt-first");
+  const previousArchive = process.env.PARTFLOW_AUDIT_PREVIOUS_ASAR;
+  const candidateArchive = process.env.PARTFLOW_AUDIT_ASAR;
+  let previousRuntime: AuditRuntime | undefined;
+  let candidateRuntime: AuditRuntime | undefined;
+  if (previousArchive) {
+    const previousExecutable = process.env.PARTFLOW_AUDIT_PREVIOUS_ELECTRON;
+    if (!previousExecutable || !candidateArchive || fs.realpathSync(previousArchive) === fs.realpathSync(candidateArchive)) {
+      throw new Error("An upgrade audit requires separate app.asar payloads and the previous Electron runtime");
+    }
+    previousRuntime = { archive: previousArchive, executablePath: previousExecutable };
+    candidateRuntime = { archive: candidateArchive, executablePath: electronPath };
+  }
+  const shop = await auditShop("sahl-return-debt-first", undefined, false, previousRuntime);
+  const backupPassword = "Audit previous release archive";
+  let previousBackup: Buffer | undefined;
   try {
-    await fillSale(shop.page, { openingCash: "0", discount: "0", received: "0" });
+    await fillSale(shop.page, { openingCash: "0", discount: "0", received: "0" }, !!previousRuntime);
     await button(shop.page, /إتمام البيع/).click();
     await expect(button(shop.page, "عملية بيع جديدة")).toBeVisible();
     const sale = shop.inspect().salesInvoices[0];
@@ -2082,9 +2107,24 @@ test("Sahl pilot settles returns from remaining debt before refunding existing c
     await payment.locator('input[type="number"]').fill("100");
     await payment.getByRole("button", { name: "تسجيل", exact: true }).click();
     await expect(payment).toBeHidden();
+    await expect.poll(() => {
+      const state = shop.inspect();
+      return [state.salesInvoices[0].remaining, state.salesInvoices[0].amountReceived,
+        state.cashEntries.reduce((sum, row) => sum + row.amount, 0)];
+    }).toEqual([200, 100, 100]);
     const collected = shop.inspect();
-    expect(collected.salesInvoices[0]).toMatchObject({ remaining: 200, amountReceived: 100 });
-    expect(collected.cashEntries.reduce((sum, row) => sum + row.amount, 0)).toBe(100);
+    if (candidateRuntime) {
+      expect(stock(collected)).toBe(7);
+      await route(shop.page, "/backup-and-restore");
+      await shop.page.getByPlaceholder("كلمة سر النسخة (اختياري — للحماية)").fill(backupPassword);
+      previousBackup = await shop.downloadFile(() => button(shop.page, /تصدير نسخة احتياطية/).click());
+      await shop.restart(undefined, candidateRuntime);
+      const reopened = shop.inspect();
+      expect(stock(reopened)).toBe(7);
+      expect(reopened.salesInvoices).toEqual(collected.salesInvoices);
+      expect(reopened.cashEntries).toEqual(collected.cashEntries);
+      await route(shop.page, "/sales/" + sale.id);
+    }
 
     await button(shop.page, "إنشاء مرتجع").click();
     const returned = shop.page.getByRole("dialog");
@@ -2115,6 +2155,25 @@ test("Sahl pilot settles returns from remaining debt before refunding existing c
     await expect(shop.page.getByText(/مرتجع.*خصم من المديونية/)).toBeVisible();
     await route(shop.page, "/cashbox");
     await expect(shop.page.getByText("الرصيد الحالي", { exact: true }).locator("..")).toContainText("100.00");
+    if (previousBackup) {
+      await route(shop.page, "/backup-and-restore");
+      await button(shop.page, "استعادة نسخة").click();
+      await shop.page.locator('input[type="file"][accept=".json,.hwbak"]').setInputFiles({
+        name: "previous-release.hwbak", mimeType: "application/octet-stream", buffer: previousBackup,
+      });
+      await shop.page.getByLabel("كلمة سر النسخة المحلية").fill(backupPassword);
+      await button(shop.page, "متابعة للاستعادة").click();
+      const reloaded = shop.page.waitForEvent("load");
+      await shop.page.getByRole("dialog", { name: "استعادة نسخة احتياطية" })
+        .getByRole("button", { name: "استبدال كل البيانات", exact: true }).click();
+      await reloaded;
+      await shop.restart();
+      const restored = shop.inspect();
+      expect(stock(restored)).toBe(7);
+      expect(restored.salesInvoices).toEqual(collected.salesInvoices);
+      expect(restored.cashEntries).toEqual(collected.cashEntries);
+      expect(restored.salesReturns).toEqual([]);
+    }
   } finally { await shop.close(); }
 });
 
