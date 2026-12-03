@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
+import type { CashierShift } from '../../../src/types';
 import { AppProvider, useApp } from '../../../src/store/AppContext';
 import { lsClearAll } from '../../../src/lib/storage';
 import { seedSettings } from '../../../src/data/seed';
@@ -23,9 +24,9 @@ async function mount(options:{empty?:boolean;fail?:boolean;defer?:boolean;writeF
  return {...h,release,rows,writes,getCollection};
 }
 describe('authoritative shift closure hydration',()=>{
- it('waits for delayed collections then saves complete 2/280/100/100 activity',async()=>{const f=await mount({defer:true});let result:any,closing!:Promise<any>;act(()=>{closing=f.result.current.closeShift('shift',100);});expect(f.result.current.shifts[0]?.status).toBe('open');expect(f.writes).not.toHaveBeenCalled();await act(async()=>{f.release();result=await closing;});expect(result).toMatchObject({totalSalesCount:2,totalSalesAmount:280,totalCashSales:100,totalRefunds:100,expectedCash:100,status:'closed'});expect(JSON.parse(f.rows[prefix+'shifts#0000']!)[0]).toMatchObject({totalSalesCount:2,totalSalesAmount:280,totalCashSales:100,totalRefunds:100});});
+ it('waits for delayed collections then saves complete 2/280/100/100 activity',async()=>{const f=await mount({defer:true});let result:CashierShift | undefined,closing!:Promise<CashierShift>;act(()=>{closing=f.result.current.closeShift('shift',100);});expect(f.result.current.shifts[0]?.status).toBe('open');expect(f.writes).not.toHaveBeenCalled();await act(async()=>{f.release();result=await closing;});expect(result).toMatchObject({totalSalesCount:2,totalSalesAmount:280,totalCashSales:100,totalRefunds:100,expectedCash:100,status:'closed'});expect(JSON.parse(f.rows[prefix+'shifts#0000']!)[0]).toMatchObject({totalSalesCount:2,totalSalesAmount:280,totalCashSales:100,totalRefunds:100});});
  it('read failure leaves the shift open without publishing an empty summary',async()=>{const f=await mount({fail:true});await act(async()=>{await expect(f.result.current.closeShift('shift',100)).rejects.toThrow('shift_financial_records_unavailable');});expect(f.result.current.shifts[0]?.status).toBe('open');expect(JSON.parse(f.rows[prefix+'shifts']!)[0].status).toBe('open');expect(f.writes).not.toHaveBeenCalled();});
  it('a genuinely empty hydrated shift closes with zero financial activity',async()=>{const f=await mount({empty:true});await act(async()=>{expect(await f.result.current.closeShift('shift',100)).toMatchObject({totalSalesCount:0,totalCashSales:0,totalRefunds:0,expectedCash:100});});});
  it('failed durable write leaves the shift open',async()=>{const f=await mount({writeFail:true});await act(async()=>{await expect(f.result.current.closeShift('shift',100)).rejects.toThrow('shift_close_persistence_failed');});expect(f.result.current.shifts[0]?.status).toBe('open');expect(JSON.parse(f.rows[prefix+'shifts']!)[0].status).toBe('open');});
- it('duplicate close while hydration is pending cannot publish a second closure',async()=>{const f=await mount({defer:true});let first!:Promise<any>;act(()=>{first=f.result.current.closeShift('shift',100);});await expect(f.result.current.closeShift('shift',100)).rejects.toThrow('shift_close_in_progress');await act(async()=>{f.release();await first;});expect(f.writes).toHaveBeenCalledOnce();});
+ it('duplicate close while hydration is pending cannot publish a second closure',async()=>{const f=await mount({defer:true});let first!:Promise<CashierShift>;act(()=>{first=f.result.current.closeShift('shift',100);});await expect(f.result.current.closeShift('shift',100)).rejects.toThrow('shift_close_in_progress');await act(async()=>{f.release();await first;});expect(f.writes).toHaveBeenCalledOnce();});
 });

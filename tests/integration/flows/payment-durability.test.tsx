@@ -2,9 +2,12 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
+import type { Product, Customer, SalesInvoice, DurablePaymentReceipt } from '../../../src/types';
 import { AppProvider, useApp } from '../../../src/store/AppContext';
 import { lsClearAll } from '../../../src/lib/storage';
 import { useVisiblePaymentAcknowledgment } from '../../../src/lib/useVisiblePaymentAcknowledgment';
+
+type PaymentRecord = NonNullable<NonNullable<Window["desktopAPI"]>["payments"]>["record"];
 
 const wrapper = ({ children }: { children: ReactNode }) => <AppProvider>{children}</AppProvider>;
 beforeEach(() => { delete window.desktopAPI; localStorage.clear(); lsClearAll(); });
@@ -12,7 +15,7 @@ afterEach(() => { delete window.desktopAPI; cleanup(); });
 
 it('does not acknowledge or publish a receipt before native durability, and keeps an uncertain retry ID', async () => {
   const h = renderHook(useApp, { wrapper });
-  let product: any, customer: any, invoice: any;
+  let product!: Product, customer!: Customer, invoice!: SalesInvoice;
   act(() => {
     product = h.result.current.addProduct({ code: 'DURABLE', name: 'Durable product', category: 'test', unit: 'unit', purchasePrice: 50, avgCost: 50, wholesalePrice: 100, retailPrice: 100, quantity: 1000, minStock: 0, hasExpiry: false, archived: false });
     customer = h.result.current.addCustomer({ name: 'Durable customer' });
@@ -24,11 +27,11 @@ it('does not acknowledge or publish a receipt before native durability, and keep
   });
   const cashBefore = h.result.current.currentCashBalance();
   let reject!: (error: Error) => void;
-  const record = vi.fn<(command: any) => Promise<any>>(() => new Promise((_resolve, fail) => { reject = fail; }));
+  const record = vi.fn<PaymentRecord>(() => new Promise((_resolve, fail) => { reject = fail; }));
   // Attach the native command after the isolated fallback fixture is built.
   // This tests the action boundary, independent of desktop login/hydration.
   window.desktopAPI = { payments: { record } } as unknown as Window['desktopAPI'];
-  let pending: any;
+  let pending!: Promise<DurablePaymentReceipt | undefined>;
   act(() => { pending = h.result.current.recordSalesReceipt(invoice.id, 60, 'cash'); });
   const observedFailure = pending?.catch((error: Error) => error);
   expect(record).toHaveBeenCalledOnce();

@@ -182,6 +182,7 @@ describe("POSPage — TC-COMP-POS", () => {
     mockUseCatalog.mockReturnValue({products:[{id:'percent',code:'P',name:'Percentage item',category:'audit',unit:'unit',purchasePrice:50,wholesalePrice:79.99,retailPrice:79.99,quantity:1000,minStock:0,archived:false,hasExpiry:false}],customers:[],drivers:[],updateCustomer:vi.fn()});
     mockUseAutoPartsPro.mockReturnValue({branches:[branch('branch_main','Main',true)],branchStocks:[{branchId:'branch_main',productId:'percent',quantity:1000}],branchQuantity:()=>1000,customerVehicles:[]});
     const user=userEvent.setup();renderWithProviders(<POSPage/>);for(let i=0;i<3;i++)await user.click(screen.getByTestId('pos-product-tile'));
+    await user.click(screen.getByRole('button',{name:'إضافة كود خصم'}));
     await user.type(screen.getByPlaceholderText('أدخل كود الخصم'),'R2P');await user.click(screen.getByRole('button',{name:'تطبيق'}));
     expect(screen.getByText('الخصم',{exact:true}).closest('label')!.querySelector('input')!).toHaveValue(56.272965);
     expect(screen.getByText('المدفوع',{exact:true}).closest('label')!.querySelector('input')!).toHaveValue(183.697035);
