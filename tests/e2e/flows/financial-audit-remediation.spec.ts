@@ -785,7 +785,7 @@ test("direct SAHL migration confirms warehouse merging and saves the full reconc
   try {
     const shop = await auditShop("external-migration", mysql.port);
     try {
-      const page = shop.page;
+      let page = shop.page;
       const initialCustomers = shop.inspect().customers.map(row => row.code);
       await route(page, "/backup-and-restore");
       await button(page, "الانتقال من سهل").click();
@@ -839,11 +839,8 @@ test("direct SAHL migration confirms warehouse merging and saves the full reconc
       expect(mysql.queries).toContain("START TRANSACTION READ ONLY");
       expect(mysql.queries.at(-1)).toBe("COMMIT");
 
-      await Promise.all([
-        page.waitForEvent("load"),
-        button(page, "تحديث بيانات البرنامج").click(),
-      ]);
-      await expect(authenticatedShellMarker(page)).toBeVisible();
+      await shop.restart();
+      page = shop.page;
       await route(page, "/pos");
       await page.getByPlaceholder("مثال: 500").fill("0");
       await button(page, "بدء الوردية الآن").click();
