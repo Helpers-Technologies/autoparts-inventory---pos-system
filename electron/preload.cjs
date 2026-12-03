@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld("desktopAPI", {
     status: id => ipcRenderer.invoke("data-import:status", id),
     archive: () => ipcRenderer.invoke("data-import:archive"),
     sahlDetect: () => ipcRenderer.invoke("data-import:sahl-detect"),
+    sahlProvisionReadAccount: credentials => ipcRenderer.invoke("data-import:sahl-provision-reader", credentials),
     sahlFindExports: () => ipcRenderer.invoke("data-import:sahl-find-exports"),
     sahlLoadDiscovered: command => ipcRenderer.invoke("data-import:sahl-load-discovered", command),
     sahlMysqlRead: command => ipcRenderer.invoke("data-import:sahl-mysql-read", command),

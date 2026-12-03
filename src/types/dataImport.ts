@@ -136,6 +136,7 @@ export interface DataImportApi {
   status(id: string): Reply<{ receipt: ImportReceipt | null }>;
   archive(): Promise<Partial<Record<"openingBalances" | "openingSettlements" | "importReceipts", unknown[]>>>;
   sahlDetect?(): Reply<SahlDetectionInfo>;
+  sahlProvisionReadAccount?(credentials: { user: string; password: string }): Reply<{ reused: boolean }>;
   sahlFindExports?(): Reply<{ files: DiscoveredSahlFile[] }>;
   sahlLoadDiscovered?(command: { paths: string[]; extractDues?: boolean }): Reply<{
     inputId: string;

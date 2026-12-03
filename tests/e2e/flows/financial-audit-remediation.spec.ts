@@ -33,7 +33,7 @@ type DiskState = {
 
 type Fault = { channel: string; drop?: boolean; capture?: boolean; match?: string; failKey?: string; failureStage?: string; requireMutationProof?: boolean; argument?: string; delayMs?: number; error?: string };
 
-async function auditShop(scenario = "base", sahlMysqlPort?: number) {
+async function auditShop(scenario = "base", sahlMysqlPort?: number, setupSahlReader = false) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "partflow-financial-e2e-")));
   const env: NodeJS.ProcessEnv = {
     ...process.env, NODE_ENV: "test", HW_E2E: "1", PARTFLOW_AUDIT_PROFILE: root,
@@ -49,6 +49,8 @@ async function auditShop(scenario = "base", sahlMysqlPort?: number) {
   } else delete env.PARTFLOW_AUDIT_BOSTA;
   if (sahlMysqlPort) env.PARTFLOW_AUDIT_SAHL_PORT = String(sahlMysqlPort);
   else delete env.PARTFLOW_AUDIT_SAHL_PORT;
+  if (setupSahlReader) env.PARTFLOW_AUDIT_SAHL_PROVISION = "1";
+  else delete env.PARTFLOW_AUDIT_SAHL_PROVISION;
   for (const name of ["ELECTRON_RENDERER_URL", "ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "PARTFLOW_FIN02_FAIL_STAGE",
     "PARTFLOW_HARDENING_FAIL_SALE_STAGE", "PARTFLOW_FIN02_KILL_STAGE", "PARTFLOW_PAYMENT_KILL_STAGE"]) delete env[name];
   const disk = (mode: "seed" | "inspect") => execFileSync(electronPath, [fixture, mode, root, scenario], {
@@ -896,6 +898,48 @@ test("direct SAHL migration confirms warehouse merging and saves the full reconc
       expect(shop.inspect()).toEqual(afterSale);
     } finally { await shop.close(); }
   } finally { await mysql.close(); }
+});
+
+test("SAHL support provisions a local reader and reuses it after restarting Electron", async () => {
+  test.setTimeout(180_000);
+  const { launchSahlMysqlFixture } = require("../helpers/sahlMysqlFixture.cjs") as {
+    launchSahlMysqlFixture(options: { provision: boolean }): Promise<{ port: number; queries: string[]; close(): Promise<void> }>;
+  };
+  const mysql = await launchSahlMysqlFixture({ provision: true });
+  try {
+    const shop = await auditShop("external-migration", mysql.port, true);
+    try {
+      await route(shop.page, "/backup-and-restore");
+      await button(shop.page, "الانتقال من سهل").click();
+      await button(shop.page, "اسحب مباشرة من سهل").click();
+      await shop.page.getByText("إعدادات الدعم الفني", { exact: true }).click();
+      await shop.page.getByLabel("المستخدم", { exact: true }).fill("audit_sahl_admin");
+      await shop.page.getByLabel("كلمة مرور MySQL المصرّح بها").fill("synthetic-admin-password");
+      await button(shop.page, "إنشاء حساب قراءة فقط").click();
+      await expect(shop.page.getByRole("status").filter({ hasText: "حساب القراءة جاهز" })).toBeVisible();
+      await expect(shop.page.getByLabel("كلمة مرور MySQL المصرّح بها")).toHaveValue("");
+      expect(mysql.queries.filter(sql => sql.startsWith("CREATE USER"))).toHaveLength(1);
+      expect(mysql.queries.filter(sql => sql.startsWith("GRANT SELECT")).length).toBeGreaterThan(0);
+      expect(mysql.queries.some(sql => sql.startsWith("GRANT") && sql.includes("`users`"))).toBe(false);
+      expect(mysql.queries).toContain("SHOW GRANTS");
+
+      await shop.restart();
+      await route(shop.page, "/backup-and-restore");
+      await button(shop.page, "الانتقال من سهل").click();
+      await button(shop.page, "اسحب مباشرة من سهل").click();
+      await shop.page.getByLabel("تاريخ بداية الأرصدة في PartFlow").fill("2026-01-12");
+      await button(shop.page, "اسحب بياناتي من سهل").click();
+      await expect(shop.page.getByRole("button", { name: "معاينة الدفعة", exact: true })).toBeVisible();
+      expect(mysql.queries.filter(sql => sql.startsWith("CREATE USER"))).toHaveLength(1);
+      expect(mysql.queries).toContain("START TRANSACTION READ ONLY");
+      expect(mysql.queries.some(sql => sql.startsWith("SELECT") && sql.includes("FROM `items`"))).toBe(true);
+      expect(shop.inspect().products).toEqual([]);
+    } finally {
+      await shop.close();
+    }
+  } finally {
+    await mysql.close();
+  }
 });
 
 for (const format of ["xlsx", "csv"] as const) {

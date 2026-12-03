@@ -2,7 +2,7 @@
 
 const { createServer, Types } = require("mysql2");
 
-async function launchSahlMysqlFixture() {
+async function launchSahlMysqlFixture({ provision = false } = {}) {
   const tables = {
     stores: [{ id: 1, title: "Main source" }, { id: 2, title: "Overflow" }],
     items: [{ id: 21, code1: "ITEM-21", title: "Synthetic stock", avg_cost: 0,
@@ -14,6 +14,8 @@ async function launchSahlMysqlFixture() {
       { id: 2, title: "Synthetic customer", code: "C2", kind: "customer", balance_out: 35 },
     ],
   };
+  if (provision) tables.users = [{ id: 1, pass: "synthetic excluded field" }];
+  const readers = new Map();
   const queries = [];
   const columns = (names, table = "") => names.map(name => ({
     catalog: "def", schema: "sahl_fixture", table, orgTable: table, name, orgName: name,
@@ -22,18 +24,38 @@ async function launchSahlMysqlFixture() {
   const availableColumns = Object.entries(tables).flatMap(([table_name, rows]) =>
     Object.keys(rows[0]).map(column_name => ({ table_name, column_name })));
   const server = createServer(connection => {
+    let currentUser;
     connection.on("error", () => connection.end());
     connection.serverHandshake({
       protocolVersion: 10, serverVersion: "8.0.0-partflow-fixture", connectionId: 1, statusFlags: 2,
       characterSet: 45, capabilityFlags: 0x0000f7ff,
       authCallback(client, done) {
-        const authorized = client.user === "audit_reader" && client.database === "sahl_fixture";
+        currentUser = client.user;
+        const authorized = client.database === "sahl_fixture" &&
+          (currentUser === "audit_reader" || (provision && (currentUser === "audit_sahl_admin" || readers.has(currentUser))));
         done(null, authorized ? null : { code: 1045, message: "Unexpected synthetic credentials" });
         connection._resetSequenceId();
       },
     });
     const handleQuery = sql => {
-      queries.push(sql);
+      queries.push(sql.replace(/( IDENTIFIED BY )'.*'$/, "$1[redacted]"));
+      const create = /^CREATE USER '(sahl_reader_[a-f0-9]+)'@'127\.0\.0\.1' IDENTIFIED BY '[A-Za-z0-9_-]+'$/.exec(sql);
+      const grant = /^GRANT SELECT \((.+)\) ON `sahl_fixture`\.`(\w+)` TO '(sahl_reader_[a-f0-9]+)'@'127\.0\.0\.1'$/.exec(sql);
+      if (currentUser === "audit_sahl_admin" && create) {
+        readers.set(create[1], []);
+        connection.writeOk();
+        return;
+      }
+      if (currentUser === "audit_sahl_admin" && grant && readers.has(grant[3])) {
+        readers.get(grant[3]).push(sql);
+        connection.writeOk();
+        return;
+      }
+      if (sql === "SHOW GRANTS" && readers.has(currentUser)) {
+        const privileges = [`GRANT USAGE ON *.* TO '${currentUser}'@'127.0.0.1'`, ...readers.get(currentUser)];
+        connection.writeTextResult(privileges.map(privilege => ({ privilege })), columns(["privilege"]));
+        return;
+      }
       if (["SET SESSION TRANSACTION READ ONLY", "START TRANSACTION READ ONLY", "COMMIT", "ROLLBACK"].includes(sql)) {
         connection.writeOk();
       } else if (sql === "SELECT VERSION() AS version, DATABASE() AS db") {

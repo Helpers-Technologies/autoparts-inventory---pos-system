@@ -72,6 +72,9 @@ const errors: Record<string, string> = {
   sahl_mysql_profile_missing: "السحب المباشر يحتاج تجهيز حساب قراءة على الجهاز.",
   sahl_mysql_read_account_required: "السحب التلقائي يحتاج حساب MySQL محلي مخصص للقراءة بصلاحية SELECT.",
   sahl_mysql_profile_save_failed: "تعذّر حفظ اتصال سهل على الجهاز. تقدر تلغي اختيار حفظ الاتصال وتكمل السحب مرة واحدة.",
+  sahl_read_account_local_required: "يتطلب إعداد حساب القراءة تثبيت سهل محليًا على هذا الجهاز.",
+  sahl_read_account_schema_required: "لم يُعثر على جداول الأصناف المتوقعة في قاعدة سهل المكتشفة.",
+  sahl_read_account_cleanup_failed: "تعذّر إتمام الإعداد أو حذف الحساب الذي أُنشئ. راجع حسابات MySQL مع مسؤول قاعدة البيانات.",
   sahl_mysql_unreachable: "تعذّر الوصول إلى خادم MySQL الخاص بسهل. تأكد من تشغيل خدمة MySQL_SAHL وصحة العنوان والمنفذ.",
   sahl_mysql_bad_database: "اسم قاعدة بيانات سهل غير موجود على الخادم (الافتراضي: sahl1).",
   sahl_mysql_invalid_config: "راجع إعدادات الاتصال (المضيف والمنفذ).",
@@ -161,6 +164,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
   const [mysqlIncludeInactive, setMysqlIncludeInactive] = useState(false);
   const [mysqlRememberConnection, setMysqlRememberConnection] = useState(false);
   const [mysqlPullError, setMysqlPullError] = useState<{ connection: "automatic" | "manual"; message: string }>();
+  const [readerProvisioned, setReaderProvisioned] = useState(false);
   const mysqlSupportDetails = useRef<HTMLDetailsElement>(null);
   const [excelExtractDues, setExcelExtractDues] = useState(true);
   const [discoveredFiles, setDiscoveredFiles] = useState<DiscoveredSahlFile[]>([]);
@@ -181,6 +185,9 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
 
   const fromSahl = mode === "migration" && migrationSource !== "files";
   const fromSahlDatabase = fromSahl && migrationSource === "sahl-database";
+  const canProvisionSahlReader = Boolean(api?.sahlProvisionReadAccount && sahlDetection?.optionsIniFound &&
+    sahlDetection.mysqlReachable && sahlDetection.canSaveDirectConnection && !sahlDetection.directConnectionAvailable &&
+    ["localhost", "127.0.0.1", "::1"].includes(sahlDetection.host.toLowerCase()));
   const fromSahlExcel = fromSahl && migrationSource === "sahl-excel";
   const loadedViaMysql = !!mysqlSourceDatabase;
 
@@ -450,7 +457,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
         rememberConnection: mysqlRememberConnection,
       });
       if (!result.ok) {
-        if (result.error === "sahl_mysql_profile_missing") {
+        if (connection === "automatic" && ["sahl_mysql_profile_missing", "sahl_mysql_access_denied", "sahl_mysql_read_account_required"].includes(result.error)) {
           setSahlDetection(current => current && { ...current, directConnectionAvailable: false });
         }
         setMysqlPullError({
@@ -506,6 +513,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
   async function openSahlDatabase() {
     if (!api?.sahlDetect) return;
     setSahlDetection(undefined);
+    setReaderProvisioned(false);
     setMysqlPullError(undefined);
     setBusy(true);
     try {
@@ -520,6 +528,27 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
     } catch {
       setMysqlPullError({ connection: "automatic", message: "تعذّر تجهيز الاتصال بقاعدة بيانات سهل. راجع إعدادات الدعم الفني." });
     } finally {
+      setBusy(false);
+    }
+  }
+
+  async function prepareSahlReader() {
+    if (!api?.sahlProvisionReadAccount || busy) return;
+    setBusy(true);
+    setMysqlPullError(undefined);
+    setReaderProvisioned(false);
+    try {
+      const result = await api.sahlProvisionReadAccount({ user: mysqlUser, password: mysqlPassword });
+      if (!result.ok) {
+        setMysqlPullError({ connection: "manual", message: issueText(result.error) });
+        return;
+      }
+      setSahlDetection(current => current && { ...current, directConnectionAvailable: true });
+      setReaderProvisioned(true);
+    } catch {
+      setMysqlPullError({ connection: "manual", message: issueText("sahl_mysql_connection_failed") });
+    } finally {
+      setMysqlPassword("");
       setBusy(false);
     }
   }
@@ -852,10 +881,21 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
                       </label>
                     )}
                   </div>
-                  <Button type="button" variant="outline" disabled={busy || (mysqlIncludeOpening && !date)}
-                    onClick={() => confirmDiscard(() => { void pullFromSahlMysql("manual"); })}>
-                    اسحب بالبيانات اليدوية
-                  </Button>
+                  <div className="flex flex-wrap gap-2">
+                    {canProvisionSahlReader && (
+                      <Button type="button" aria-describedby="sahl-reader-description" disabled={!mysqlUser.trim() || busy} onClick={() => void prepareSahlReader()}>
+                        إنشاء حساب قراءة فقط
+                      </Button>
+                    )}
+                    <Button type="button" variant="outline" disabled={busy || (mysqlIncludeOpening && !date)}
+                      onClick={() => confirmDiscard(() => { void pullFromSahlMysql("manual"); })}>
+                      اسحب بالبيانات اليدوية
+                    </Button>
+                  </div>
+                  {canProvisionSahlReader && <p id="sahl-reader-description" className="text-xs text-ink-muted">
+                    استخدم بيانات مسؤول MySQL لإنشاء حساب قراءة في قاعدة سهل المحلية المكتشفة.
+                  </p>}
+                  {readerProvisioned && <p role="status" className="text-sm text-ink">حساب القراءة جاهز للسحب المباشر من سهل.</p>}
                   {mysqlPullError?.connection === "manual" && <p role="alert" className={issueClass}>{mysqlPullError.message}</p>}
                 </div>
               </details>

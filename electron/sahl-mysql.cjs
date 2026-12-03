@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const net = require("node:net");
 const path = require("node:path");
-const { randomUUID } = require("node:crypto");
+const { randomBytes, randomUUID } = require("node:crypto");
 const { normalizeCustomerPhone } = require("./customer-phone.cjs");
 
 /**
@@ -516,6 +516,112 @@ function classifyMysqlError(err) {
   return "sahl_mysql_connection_failed";
 }
 
+async function getSahlMysqlColumns(connection) {
+  const [rows] = await connection.query(
+    "SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()",
+  );
+  const columns = new Map();
+  for (const row of rows) {
+    const table = String(row.table_name).toLowerCase();
+    const names = columns.get(table) ?? new Set();
+    names.add(String(row.column_name).toLowerCase());
+    columns.set(table, names);
+  }
+  return columns;
+}
+
+async function assertSahlReadOnlyAccount(connection) {
+  const [rows] = await connection.query("SHOW GRANTS");
+  const grants = rows.map(row => String(Object.values(row)[0] ?? ""));
+  if (!grants.some(grant => /^GRANT SELECT\b/i.test(grant)) ||
+      grants.some(grant => !/^GRANT (?:USAGE|SELECT(?:\s*\([^)]*\))?) ON .+ TO .+$/i.test(grant) ||
+        /\bWITH GRANT OPTION\b/i.test(grant))) {
+    throw new Error("sahl_mysql_read_account_required");
+  }
+}
+
+async function closeSahlConnection(connection) {
+  try { await connection?.end(); }
+  catch { connection?.destroy?.(); }
+}
+
+async function provisionSahlReadAccount(credentials, { target, existing, saveProfile, connect }) {
+  const host = loopbackHost(target?.host || "localhost");
+  const port = target?.port ?? 3306;
+  const database = target?.database || "sahl1";
+  if (!target?.found || !host || !Number.isInteger(port) || port < 1 || port > 65535 || !/^[\w-]{1,64}$/.test(database)) {
+    throw new Error("sahl_read_account_local_required");
+  }
+  const user = String(credentials?.user ?? "").trim();
+  const password = credentials?.password;
+  if (!user || user.length > 32 || user.includes("\0") || typeof password !== "string" || password.length > 1024) {
+    throw new Error("sahl_mysql_invalid_config");
+  }
+  if (!connect) {
+    try { connect = require("mysql2/promise").createConnection; }
+    catch { throw new Error("sahl_mysql_driver_missing"); }
+  }
+  const endpoint = { host, port, database, connectTimeout: 8_000, multipleStatements: false, charset: "utf8mb4" };
+  const verify = async (profile) => {
+    const reader = await connect({ ...endpoint, user: profile.user, password: profile.password });
+    try {
+      await reader.query("SET SESSION TRANSACTION READ ONLY");
+      await assertSahlReadOnlyAccount(reader);
+    } finally {
+      await closeSahlConnection(reader);
+    }
+  };
+
+  const current = normalizeSahlReadProfile(existing, target);
+  if (current) {
+    try {
+      await verify(current);
+      return { reused: true };
+    } catch {
+      // A revoked or expired profile can be replaced by the owner.
+    }
+  }
+
+  const profile = { host, port, database, user: `sahl_reader_${randomBytes(8).toString("hex")}`, password: randomBytes(24).toString("base64url") };
+  const identity = [profile.user, host];
+  let administrator;
+  let created = false;
+  try {
+    administrator = await connect({ ...endpoint, user, password });
+    const available = await getSahlMysqlColumns(administrator);
+    if (!available.get("items")?.has("id") || !available.get("items")?.has("title")) {
+      throw new Error("sahl_read_account_schema_required");
+    }
+    await administrator.query("CREATE USER ?@? IDENTIFIED BY ?", [...identity, profile.password]);
+    created = true;
+    for (const [table, allowed] of Object.entries(SAFE_SELECT_COLUMNS)) {
+      const columns = allowed.filter(name => available.get(table)?.has(name));
+      if (columns.length) {
+        await administrator.query(
+          `GRANT SELECT (${columns.map(quoteIdent).join(", ")}) ON ${quoteIdent(database)}.${quoteIdent(table)} TO ?@?`,
+          identity,
+        );
+      }
+    }
+    await verify(profile);
+    try { await saveProfile(profile); }
+    catch { throw new Error("sahl_mysql_profile_save_failed"); }
+    return { reused: false };
+  } catch (error) {
+    if (created) {
+      try { await administrator.query("DROP USER ?@?", identity); }
+      catch { throw new Error("sahl_read_account_cleanup_failed"); }
+    }
+    if (/^sahl_(?:mysql|read_account)_/.test(error?.message ?? "")) throw error;
+    if (["ER_DBACCESS_DENIED_ERROR", "ER_TABLEACCESS_DENIED_ERROR", "ER_SPECIFIC_ACCESS_DENIED_ERROR"].includes(error?.code)) {
+      throw new Error("sahl_mysql_access_denied");
+    }
+    throw new Error(classifyMysqlError(error));
+  } finally {
+    await closeSahlConnection(administrator);
+  }
+}
+
 async function readSahlMysqlDatabase(config, options = {}) {
   const host = cleanText(config?.host) || "localhost";
   const port = Number.parseInt(String(config?.port ?? 3306), 10);
@@ -550,33 +656,12 @@ async function readSahlMysqlDatabase(config, options = {}) {
       namedPlaceholders: false,
     });
     await conn.query("SET SESSION TRANSACTION READ ONLY");
-    if (options.requireReadOnlyAccount) {
-      const [rows] = await conn.query("SHOW GRANTS");
-      const grants = rows.map(row => String(Object.values(row)[0] ?? ""));
-      if (!grants.some(grant => /^GRANT SELECT\b/i.test(grant)) ||
-          grants.some(grant => !/^GRANT (?:USAGE|SELECT(?:\s*\([^)]*\))?) ON .+ TO .+$/i.test(grant) ||
-            /\bWITH GRANT OPTION\b/i.test(grant))) {
-        throw new Error("sahl_mysql_read_account_required");
-      }
-    }
+    if (options.requireReadOnlyAccount) await assertSahlReadOnlyAccount(conn);
 
     const [verRows] = await conn.query("SELECT VERSION() AS version, DATABASE() AS db");
     const serverVersion = String(verRows[0]?.version ?? "unknown");
 
-    const [colRows] = await conn.query(
-      "SELECT TABLE_NAME AS table_name, COLUMN_NAME AS column_name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE()",
-    );
-    const colsByTable = new Map();
-    for (const row of colRows) {
-      const t = String(row.table_name).toLowerCase();
-      const c = String(row.column_name).toLowerCase();
-      let set = colsByTable.get(t);
-      if (!set) {
-        set = new Set();
-        colsByTable.set(t, set);
-      }
-      set.add(c);
-    }
+    const colsByTable = await getSahlMysqlColumns(conn);
 
     const raw = {};
     await conn.query("START TRANSACTION READ ONLY");
@@ -622,6 +707,7 @@ module.exports = {
   normalizeSahlReadProfile,
   loadSahlReadProfile,
   saveSahlReadProfile,
+  provisionSahlReadAccount,
   buildSafeSelectQuery,
   transformSahlMysqlRowsToSheets,
   readSahlMysqlDatabase,

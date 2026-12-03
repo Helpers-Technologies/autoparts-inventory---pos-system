@@ -7010,6 +7010,33 @@ function registerIpc() {
     safeStorage: process.platform === "win32" ? safeStorage : undefined,
     localAppData: process.platform === "win32" ? process.env.LOCALAPPDATA : undefined,
   });
+  let provisioningSahlReader = false;
+
+  ipcMain.handle("data-import:sahl-provision-reader", async (event, credentials) => {
+    if (!importCanRun(event)) return { ok: false, error: "not_authorized" };
+    const options = sahlProfileOptions();
+    if (!options.safeStorage?.isEncryptionAvailable()) return { ok: false, error: "sahl_mysql_profile_save_failed" };
+    if (provisioningSahlReader) return { ok: false, error: "import_read_in_progress" };
+    const ownerId = getSession(event).userId;
+    provisioningSahlReader = true;
+    try {
+      const { readOptionsIniHints, loadSahlReadProfile, provisionSahlReadAccount, saveSahlReadProfile } = require("./sahl-mysql.cjs");
+      const target = readOptionsIniHints();
+      const result = await provisionSahlReadAccount(credentials, {
+        target,
+        existing: loadSahlReadProfile({ ...options, target }),
+        saveProfile(profile) {
+          if (getSession(event)?.userId !== ownerId || !importCanRun(event)) throw new Error("not_authorized");
+          saveSahlReadProfile(options.file, options.safeStorage, profile);
+        },
+      });
+      return { ok: true, ...result };
+    } catch (error) {
+      return { ok: false, error: /^sahl_(?:mysql|read_account)_[a-z_]+$/.test(error?.message ?? "") ? error.message : "sahl_mysql_connection_failed" };
+    } finally {
+      provisioningSahlReader = false;
+    }
+  });
 
   ipcMain.handle("data-import:sahl-detect", async (event) => {
     if (!importCanRun(event)) return { ok: false, error: "not_authorized" };

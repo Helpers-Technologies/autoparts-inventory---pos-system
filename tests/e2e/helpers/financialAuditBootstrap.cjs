@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
-const { app, ipcMain, session } = require("electron");
+const { app, ipcMain, safeStorage, session } = require("electron");
 const directory = fs.realpathSync(process.env.PARTFLOW_AUDIT_PROFILE);
 const database = path.join(directory, "audit.sqlite");
 const profile = path.join(directory, "profile");
@@ -57,6 +57,11 @@ const entry = requestedArchive
   ? path.join(fs.realpathSync(requestedArchive), "electron", "main.cjs")
   : path.join(process.env.PARTFLOW_AUDIT_SOURCE_ROOT || path.resolve(__dirname, "../../.."), "electron", "main.cjs");
 if (requestedArchive && path.basename(requestedArchive) !== "app.asar") throw new Error("Expected a candidate app.asar payload");
+const sahlPort = Number(process.env.PARTFLOW_AUDIT_SAHL_PORT);
+const readerSetup = process.env.PARTFLOW_AUDIT_SAHL_PROVISION === "1";
+const sahlTarget = { found: true, host: "127.0.0.1", port: sahlPort, database: "sahl_fixture" };
+const sahlConnector = readerSetup && sahlPort ? createRequire(entry)("./sahl-mysql.cjs") : null;
+if (sahlConnector) sahlConnector.readOptionsIniHints = () => ({ ...sahlTarget });
 const Database = createRequire(entry)("better-sqlite3-multiple-ciphers");
 const prepare = Database.prototype.prepare;
 Database.prototype.prepare = function (sql) {
@@ -75,8 +80,12 @@ const handle = ipcMain.handle.bind(ipcMain);
 ipcMain.handle = (channel, callback) => handle(channel, async (event, ...args) => {
   if (channel === "data-import:sahl-detect" && process.env.PARTFLOW_AUDIT_SAHL_PORT) {
     return {
-      ok: true, detected: false, host: "127.0.0.1", port: Number(process.env.PARTFLOW_AUDIT_SAHL_PORT),
-      user: "audit_reader", database: "sahl_fixture", mysqlReachable: true, branches: [],
+      ok: true, detected: Boolean(sahlConnector), host: sahlTarget.host, port: sahlTarget.port,
+      user: "audit_reader", database: sahlTarget.database, mysqlReachable: true, branches: [],
+      optionsIniFound: Boolean(sahlConnector), canSaveDirectConnection: Boolean(sahlConnector && safeStorage.isEncryptionAvailable()),
+      directConnectionAvailable: Boolean(sahlConnector?.loadSahlReadProfile({
+        file: path.join(profile, "sahl-read-profile"), safeStorage, target: sahlTarget,
+      })),
     };
   }
   const fault = fs.existsSync(faultFile) ? JSON.parse(fs.readFileSync(faultFile, "utf8")) : null;
