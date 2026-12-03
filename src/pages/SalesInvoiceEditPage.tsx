@@ -1,3 +1,5 @@
+import { invoiceEditLock } from "@partflow/invoice-edit-protection";
+import { LockedInvoiceNotes } from "../features/invoices/LockedInvoiceNotes";
 import {salesTotalsView} from "../lib/salesTotals";
 import {financialErrorMessage} from '../lib/moneySafety';
 import {moneyMultiply} from "@partflow/decimal-money";
@@ -69,7 +71,7 @@ export function SalesInvoiceEditPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
-  const { salesInvoices, salesReturns, updateSalesInvoice, updateSalesInvoiceAwait } = useInvoicing();
+  const { salesInvoices, salesReturns, cashEntries = [], updateSalesInvoice, updateSalesInvoiceAwait } = useInvoicing();
   const { products, drivers } = useCatalog();
   const { settings } = useSettings();
   const { customerBalance } = useReporting();
@@ -80,7 +82,7 @@ export function SalesInvoiceEditPage() {
 
   const inv = salesInvoices.find((s) => s.id === id);
   const paymentTermsLocked = hasSettledCashPayment(inv);
-  const hasReturns = salesReturns.some((r) => r.originalInvoiceId === id);
+  const lock = invoiceEditLock(inv, salesReturns, [], "sale", cashEntries);
   const [fiscallyLocked, setFiscallyLocked] = useState(
     Boolean(inv?.einvoice?.status && ["valid", "cleared", "reported"].includes(inv.einvoice.status)),
   );
@@ -114,6 +116,7 @@ export function SalesInvoiceEditPage() {
   // بل يفضل ثابتاً ويُحصَّل أي فرق عبر "تسجيل دفعة". لذا قيمة عرض فقط (ليست state).
   const amountReceived = inv?.amountReceived ?? 0;
   const [notes, setNotes] = useState(inv?.notes ?? "");
+  const [savingNotes, setSavingNotes] = useState(false);
   const [lines, setLines] = useState<LineDraft[]>(
     () =>
       inv?.lines.map((l) => ({
@@ -460,6 +463,27 @@ export function SalesInvoiceEditPage() {
     );
   }
 
+  if (lock) {
+    return <LockedInvoiceNotes
+      reason={lock} notes={notes} busy={savingNotes} onChange={setNotes}
+      onBack={() => navigate(`/sales/${inv.id}`)}
+      onSave={async () => {
+        if (savingNotes) return;
+        setSavingNotes(true);
+        try {
+          const patch = { ...inv, notes: notes.trim() || undefined };
+          if (updateSalesInvoiceAwait) await updateSalesInvoiceAwait(inv.id, patch);
+          else updateSalesInvoice(inv.id, patch);
+          dirtyRef.current = false;
+          toast.success("تم تحديث الملاحظات");
+          navigate(`/sales/${inv.id}`);
+        } catch (error) {
+          toast.error("تعذّر تحديث الملاحظات", financialErrorMessage(error));
+        } finally { setSavingNotes(false); }
+      }}
+    />;
+  }
+
   return (
     <>
       <PageHeader
@@ -740,7 +764,7 @@ export function SalesInvoiceEditPage() {
                     type="radio"
                     checked={paymentType === "cash"}
                     onChange={() => setPaymentType("cash")}
-                    disabled={hasReturns || paymentTermsLocked}
+                    disabled={paymentTermsLocked}
                     className="w-4 h-4 border-2 border-ink-faint bg-surface accent-brand-600 focus:ring-2 focus:ring-brand-500 disabled:opacity-50 cursor-pointer"
                   />
                   كاش
@@ -751,7 +775,7 @@ export function SalesInvoiceEditPage() {
                       type="radio"
                       checked={paymentType === "account"}
                       onChange={() => setPaymentType("account")}
-                      disabled={hasReturns || paymentTermsLocked || !creditSalesEnabled}
+                    disabled={paymentTermsLocked || !creditSalesEnabled}
                       className="w-4 h-4 border-2 border-ink-faint bg-surface accent-brand-600 focus:ring-2 focus:ring-brand-500 disabled:opacity-50 cursor-pointer"
                     />
                     آجل (حساب)

@@ -22,6 +22,7 @@ export function assertMoney(value: unknown, path = "input"): void {
 /** Explain storage precision rejection without suggesting a retry can change the outcome. */
 export function financialErrorMessage(error: unknown): string | undefined {
   const message = error instanceof Error ? error.message : typeof error === "string" ? error : undefined;
+  if (message?.startsWith("linked_invoice_edit_locked:")) return "تغيّرت حالة الفاتورة. أعد فتحها لمراجعة الملاحظات المتاحة للتعديل.";
   if (message === "invalid_sale_due_date") return "اختر موعد سداد من تاريخ البيع أو بعده";
   if (message?.includes("invalid_money:precision_loss")) return "لا يمكن حفظ هذه العملية بدقة مع القيم الحالية. لم يتم تسجيل أي مبلغ أو تغيير الفاتورة.";
   if(message?.includes('invalid_piece_quantity'))return 'الكمية يجب أن تمثل عددًا صحيحًا من القطع.';

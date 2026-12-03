@@ -106,3 +106,67 @@ it("preserves a positive inventory value when an expensive purchase return excee
   const finalSale = await sale(fixture);
   expect(finalSale.lines[0].costPrice).toBe(60);
 });
+
+it("locks the financial fields of a sale linked to a return and allows note changes", async () => {
+  const fixture = fresh();
+  const app = () => fixture.h.result.current;
+  const invoice = await sale(fixture, 3, 100, 0);
+  act(() => app().addSalesReturn({
+    date: invoice.date, originalInvoiceId: invoice.id, originalInvoiceNumber: invoice.invoiceNumber,
+    customerId: invoice.customerId, customerName: invoice.customerName, total: 100, refundCash: false,
+    lines: [{ ...invoice.lines[0], id: "ret-1", sourceLineId: invoice.lines[0].id, quantity: 1, subtotal: 100 }],
+  }));
+  const settled = app().salesInvoices.find(row => row.id === invoice.id)!;
+  const before = financial(app());
+  expect(() => act(() => app().updateSalesInvoice(invoice.id, {
+    ...settled, lines: [{ ...settled.lines[0], price: 120, subtotal: 360 }],
+  }))).toThrow(/linked_invoice_edit_locked/);
+  expect(financial(app())).toEqual(before);
+  act(() => app().updateSalesInvoice(invoice.id, { ...settled, notes: "Reviewed linked sale" }));
+  expect(app().salesInvoices[0]).toEqual({ ...settled, notes: "Reviewed linked sale" });
+  expect(app().cashEntries).toEqual(before.cash);
+  expect(app().products).toEqual(before.products);
+});
+
+it("locks a sale after a same-day receipt and preserves the payment when notes change", async () => {
+  const fixture = fresh();
+  const app = () => fixture.h.result.current;
+  const invoice = await sale(fixture, 3, 100, 0);
+  await act(async () => { await app().recordSalesReceipt(invoice.id, 40, "cash"); });
+  const paid = app().salesInvoices.find(row => row.id === invoice.id)!;
+  expect(paid.amountReceived).toBe(40);
+  const before = financial(app());
+  expect(() => act(() => app().updateSalesInvoice(invoice.id, {
+    ...paid, lines: [{ ...paid.lines[0], price: 120, subtotal: 360 }],
+  }))).toThrow(/linked_invoice_edit_locked:payment/);
+  expect(financial(app())).toEqual(before);
+  act(() => app().updateSalesInvoice(invoice.id, { ...paid, notes: "Receipt reviewed" }));
+  expect(app().salesInvoices.find(row => row.id === invoice.id)).toEqual({ ...paid, notes: "Receipt reviewed" });
+  expect(app().cashEntries).toEqual(before.cash);
+  expect(app().products).toEqual(before.products);
+});
+
+it("locks purchase valuation after a sale consumed a line item and allows note changes", async () => {
+  const fixture = fresh();
+  const app = () => fixture.h.result.current;
+  let invoice!: ReturnType<ReturnType<typeof useApp>["addPurchaseInvoice"]>;
+  act(() => {
+    const supplier = app().addSupplier({ name: "Linked purchase supplier" });
+    invoice = app().addPurchaseInvoice({
+      invoiceNumber: "P-LINKED", date: "2026-10-14", supplierId: supplier.id,
+      supplierName: supplier.name, total: 400, amountPaid: 0,
+      lines: [{ id: "purchase-line", productId: fixture.p.id, productName: fixture.p.name,
+        unit: "unit", quantity: 10, price: 40, subtotal: 400 }],
+    });
+  });
+  await sale(fixture, 3, 100, 0);
+  const before = financial(app());
+  expect(() => act(() => app().updatePurchaseInvoice(invoice.id, {
+    date: invoice.date, lines: [{ ...invoice.lines[0], price: 90, subtotal: 900 }],
+  }))).toThrow(/linked_invoice_edit_locked/);
+  expect(financial(app())).toEqual(before);
+  act(() => app().updatePurchaseInvoice(invoice.id, { date: invoice.date, lines: invoice.lines, notes: "Reviewed linked purchase" }));
+  expect(app().purchaseInvoices[0]).toEqual({ ...invoice, notes: "Reviewed linked purchase" });
+  expect(app().products).toEqual(before.products);
+  expect(app().cashEntries).toEqual(before.cash);
+});

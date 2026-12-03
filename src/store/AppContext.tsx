@@ -1,3 +1,4 @@
+import { invoiceEditLock, isOnlyInvoiceNotesPatch } from "@partflow/invoice-edit-protection";
 import { canApplyDebtFirst } from "@partflow/sales-return-settlement";
 import { saleLineCost, editedSaleLineCost, stockAdjustment, inventoryValue, purchaseReturnValuation, lineBaseUnits, changeStockBaseUnits, changeBranchLines, adjustmentBranches } from "@partflow/inventory-units";
 import { decimalMoneySum, decimalMoneyNumber, moneyAdd, moneySubtract, moneySum, moneyMultiply, splitSalesTender } from "@partflow/decimal-money";
@@ -2185,6 +2186,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const inv = liveStateRef.current.purchaseInvoices.find((i) => i.id === id);
     if (!inv) return;
 
+    const state = liveStateRef.current;
+    const storedMovements = lsGet<StockMovement[]>("stockMovements", []);
+    const lock = invoiceEditLock(inv, state.purchaseReturns, storedMovements, "purchase", state.cashEntries, lsIsOldestFirst("stockMovements"));
+    if (lock) {
+      if (!isOnlyInvoiceNotesPatch(inv, patch)) throw new Error(`linked_invoice_edit_locked:${lock}`);
+      return prepareInvoiceNotes(inv, patch.notes, state.purchaseInvoices, "purchaseInvoices", setPurchaseInvoices);
+    }
+
     // Reverse old stock/cost contribution, apply the new one in one pass —
     // mirrors the same weighted-average blend addPurchaseInvoice uses, just
     // unwinding the old lines first.
@@ -2874,6 +2883,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const { salesInvoices, salesReturns, cashEntries } = liveStateRef.current;
     const inv = salesInvoices.find((s) => s.id === id);
     if (!inv || inv.cancelled) return;
+    const lock = invoiceEditLock(inv, salesReturns, [], "sale", cashEntries);
+    if (lock) {
+      if (!isOnlyInvoiceNotesPatch(inv, patch)) throw new Error(`linked_invoice_edit_locked:${lock}`);
+      return prepareInvoiceNotes(inv, patch.notes, salesInvoices, "salesInvoices", setSalesInvoices);
+    }
     patch={...patch,lines:patch.lines.map(line=>{
       const product=liveStateRef.current.products.find(p=>p.id===line.productId);
       if(!product)throw new Error('product_not_found');
@@ -3520,10 +3534,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, ...history].slice(0, 1000) : history;
   }
 
+  function prepareInvoiceNotes<T extends SalesInvoice | PurchaseInvoice>(
+    invoice: T, notes: string | undefined, invoices: T[],
+    entity: "salesInvoices" | "purchaseInvoices", publishInvoices: (rows: T[]) => void,
+  ): FinancialMutation<void> {
+    const rows = invoices.map(row => row.id === invoice.id ? { ...row, notes } : row);
+    const auditLogs = financialMutationAudit(
+      entity === "salesInvoices" ? "invoice_sale_updated" : "invoice_purchase_updated",
+      invoice.invoiceNumber, "تعديل الملاحظات الداخلية",
+    );
+    const entries = { [entity]: rows, auditLogs };
+    return {
+      full: undefined, documentId: invoice.id, entries, movements: [],
+      publish() {
+        Object.assign(liveStateRef.current, entries);
+        publishInvoices(rows);
+        setAuditLogs(auditLogs);
+      },
+    };
+  }
+
   type FinancialMutation<T> = {
     full: T;
     documentId: string;
-    entries: Record<string, unknown> & { branchStocks: BranchStock[] };
+    entries: Record<string, unknown> & { branchStocks?: BranchStock[] };
     movements: StockMovement[];
     publish: () => void;
   };
@@ -3533,9 +3567,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setStockMovements(list => list.length ? [...plan.movements.slice().reverse(), ...list] : list);
     } else {
       appendStockMovements(plan.movements);
-      lsSetBatch({ ...stateOwnedPersistenceEntries(liveStateRef.current, unloadedDeferredKeysRef.current), branchStocks: plan.entries.branchStocks });
+      lsSetBatch({ ...stateOwnedPersistenceEntries(liveStateRef.current, unloadedDeferredKeysRef.current), ...(plan.entries.branchStocks ? { branchStocks: plan.entries.branchStocks } : {}) });
     }
-    window.dispatchEvent(new CustomEvent("autoparts:stock-committed", { detail: { branchStockPatches: plan.entries.branchStocks } }));
+    if (plan.entries.branchStocks) window.dispatchEvent(new CustomEvent("autoparts:stock-committed", { detail: { branchStockPatches: plan.entries.branchStocks } }));
     return plan.full;
   }
   async function commitFinancialMutation<T>(

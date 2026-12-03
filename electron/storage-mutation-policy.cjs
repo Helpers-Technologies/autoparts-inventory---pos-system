@@ -274,6 +274,32 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
     }
     datasets.set(name, { before, after, diff });
   }
+  const { invoiceEditLock } = require("./invoice-edit-protection.cjs");
+  let previousCashEntries;
+  for (const [name, returnName, kind] of [
+    ["salesInvoices", "salesReturns", "sale"], ["purchaseInvoices", "purchaseReturns", "purchase"],
+  ]) {
+    const edited = datasets.get(name)?.diff.edited ?? [];
+    if (!edited.length) continue;
+    let previousReturns, movements;
+    for (const { before, after } of edited) {
+      const fields = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(field => !equal(before[field], after[field]));
+      const balanceFields = ["amountReceived", "amountPaid", "remaining", "overpayment", "status", "paymentLog", "paymentDueDate"];
+      const notesFields = ["notes", "updatedAt"];
+      if (fields.every(field => notesFields.includes(field))) continue;
+      if (fields.every(field => (balanceFields.includes(field) && field !== "paymentDueDate") || field === "updatedAt")) continue;
+      if (kind === "sale" && !before.cancelled && after.cancelled &&
+        fields.every(field => [...balanceFields, "cancelled", "cancelledAt", "cancelReason", "updatedAt"].includes(field))) continue;
+      if (datasets.get(returnName)?.diff.added.some(row => row.originalInvoiceId === before.id) &&
+        fields.every(field => [...balanceFields, ...(kind === "purchase" ? ["lines", "total"] : []), "updatedAt"].includes(field))) continue;
+      previousReturns ??= readCollection(returnName, read);
+      movements ??= kind === "purchase" ? readCollection("stockMovements", read) : [];
+      previousCashEntries ??= readCollection("cashEntries", read);
+      const oldestFirst = kind === "sale" || read(`${PREFIX}stockMovements#order`) === '"oldest-first-v2-date-id"';
+      const lock = invoiceEditLock(before, previousReturns, movements, kind, previousCashEntries, oldestFirst);
+      if (lock) throw new Error(`linked_invoice_edit_locked:${lock}`);
+    }
+  }
   if (Object.keys(allowed).length === 0) throw new Error("no_authorized_storage_changes");
   if (user.role === "owner") return allowed;
   const changed = name => {

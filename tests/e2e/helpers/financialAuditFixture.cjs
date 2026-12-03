@@ -65,7 +65,7 @@ async function seed(db) {
     branches: [{ id: "main", name: "AUD Main", code: "MAIN", isMain: true, active: true, createdAt },
       { id: "other", name: "AUD Other", code: "OTHER", active: true, createdAt }],
   };
-  if (scenario === "sahl-purchase-return-cost") {
+  if (["sahl-purchase-return-cost", "sahl-linked-invoice-edit"].includes(scenario)) {
     Object.assign(products[0], { quantity: 6, purchasePrice: 80, avgCost: 60, retailPrice: 100, wholesalePrice: 100 });
     branchStocks[0].quantity = 6;
     const date = createdAt.slice(0, 10);
@@ -76,6 +76,27 @@ async function seed(db) {
       lines: [{ id: `cost-purchase-${price}`, productId: "A100", productName: "AUD A100", unit: "unit",
         quantity: 10, price, subtotal: 10 * price }],
     }));
+  }
+  if (scenario === "sahl-linked-invoice-edit") {
+    for (const product of products) {
+      Object.assign(product, { partNumber: product.code, condition: "new", oemNumbers: [] });
+    }
+    const date = createdAt.slice(0, 10);
+    const line = { id: "linked-sale-line", productId: "A100", productName: "AUD A100", unit: "unit",
+      quantity: 3, price: 100, subtotal: 300, costPrice: 60, priceType: "retail" };
+    rows.salesInvoices = [{ id: "linked-sale", invoiceNumber: "AUD-LINKED", date, createdAt, branchId: "main",
+      customerId: "customer", customerName: "AUD Customer", total: 300, amountReceived: 0, remaining: 200,
+      status: "unpaid", paymentType: "account", paymentMethod: "cash", priceType: "retail", lines: [line] }];
+    rows.salesReturns = [{ id: "linked-return", returnNumber: "AUD-SR", date, createdAt,
+      originalInvoiceId: "linked-sale", originalInvoiceNumber: "AUD-LINKED", customerId: "customer", customerName: "AUD Customer",
+      total: 100, refundCash: false, refundAmount: 0,
+      lines: [{ ...line, id: "linked-return-line", sourceLineId: line.id, quantity: 1, subtotal: 100 }] }];
+    rows.stockMovements = [
+      { id: "receiving", productId: "A100", productName: "AUD A100", branchId: "main", date,
+        type: "purchase", quantity: 10, referenceType: "purchase", referenceId: "cost-order-80" },
+      { id: "consuming", productId: "A100", productName: "AUD A100", branchId: "main", date,
+        type: "sale", quantity: -3, referenceType: "sale", referenceId: "linked-sale" },
+    ];
   }
   if (scenario === "sahl-return-debt-first") {
     rows.settings.openingBalance = 0;
@@ -199,6 +220,7 @@ async function seed(db) {
   const insert = db.prepare("INSERT INTO kv_store VALUES (?, ?, ?)");
   const write = (name, value) => insert.run(prefix + name, JSON.stringify(value), createdAt);
   db.transaction(() => {
+    if (scenario === "sahl-linked-invoice-edit") write("stockMovements#order", "oldest-first-v2-date-id");
     for (const name of new Set([...names, ...Object.keys(rows)])) {
       const value = rows[name] ?? [];
       if (chunked.has(name)) {

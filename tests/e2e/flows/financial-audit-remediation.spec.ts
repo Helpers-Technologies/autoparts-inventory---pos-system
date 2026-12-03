@@ -1815,3 +1815,36 @@ test("Sahl pilot keeps purchase return valuation when a mixed inventory cost wou
     expect(stock(shop.inspect())).toBe(0);
   } finally { await shop.close(); }
 });
+
+test("Sahl pilot permits only notes on linked sales and purchase invoice edits", async () => {
+  test.setTimeout(240_000);
+  const shop = await auditShop("sahl-linked-invoice-edit");
+  try {
+    const original = shop.inspect();
+    for (const [type, entity, id, reason] of [
+      ["sales", "salesInvoices", "linked-sale", "يوجد مرتجع مرتبط بهذه الفاتورة."],
+      ["purchases", "purchaseInvoices", "cost-order-80", "توجد حركة مخزون لاحقة على أحد أصناف هذه الفاتورة."],
+    ] as const) {
+      await route(shop.page, `/${type}/${id}/edit`);
+      await expect(shop.page.getByText(reason, { exact: true })).toBeVisible();
+      await expect(shop.page.getByRole("spinbutton")).toHaveCount(0);
+      await shop.page.getByLabel("الملاحظات الداخلية").fill("Checked linked invoice");
+      await button(shop.page, "حفظ الملاحظات").click();
+      await expect(shop.page).toHaveURL(new RegExp(`#/${type}/${id}$`));
+      const current = shop.inspect();
+      const settled = current[entity].find(row => row.id === id)!;
+      expect(settled).toEqual({ ...original[entity].find(row => row.id === id), notes: "Checked linked invoice" });
+      const unexpected = current[entity].map(row => row.id === id ? {
+        ...row, lines: [{ ...row.lines[0], price: 120, subtotal: row.lines[0].quantity * 120 }],
+      } : row);
+      const changed = await shop.page.evaluate(async rows => window.desktopAPI!.storage.setBatch(rows),
+        { [key + entity + "#0000"]: JSON.stringify(unexpected) });
+      expect(changed).toBe(false);
+      expect(shop.inspect()[entity]).toEqual(current[entity]);
+    }
+    const final = shop.inspect();
+    expect(final.products).toEqual(original.products);
+    expect(final.cashEntries).toEqual(original.cashEntries);
+    expect(final.stockMovements).toEqual(original.stockMovements);
+  } finally { await shop.close(); }
+});
