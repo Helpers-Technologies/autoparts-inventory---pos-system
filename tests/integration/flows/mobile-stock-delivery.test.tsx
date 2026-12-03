@@ -16,6 +16,7 @@ const fixture = vi.hoisted(() => ({
 let rows: Map<string, string>;
 let failAfter: number;
 vi.mock("../../../src/store/CatalogContext", () => ({ useCatalog: () => fixture }));
+vi.mock("../../../src/store/AuthContext", () => ({ useAuth: () => ({ currentUser: { id: "owner", role: "owner" } }) }));
 vi.mock("../../../src/components/ui/Toast", () => ({ useToast: () => fixture.toast }));
 vi.mock("../../../src/lib/useFeatures", () => ({ useFeatures: () => ({ isEnabled: () => true }) }));
 
