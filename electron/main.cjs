@@ -6298,7 +6298,7 @@ function registerIpc() {
           mutationUser = getSessionUser(event);
           const { operationId, entity, documentId } = mutation ?? {};
           if (!mutationUser || typeof operationId !== "string" || typeof documentId !== "string" ||
-              !["salesInvoices", "purchaseInvoices", "salesReturns", "purchaseReturns"].includes(entity)) return false;
+              !["salesInvoices", "purchaseInvoices", "salesReturns", "purchaseReturns", "cashEntries"].includes(entity)) return false;
           operation = invoiceOperation(db, FINANCIAL_MUTATION_KIND, mutationUser.id, {
             operationId, invoice: { entity, documentId, entries },
           });
@@ -6314,7 +6314,23 @@ function registerIpc() {
           const { entity, documentId } = mutation;
           const document = readEffectiveCollection(entity, allowed).find(row => row.id === documentId);
           if (!document) return false;
-          if (assignedBranchId(mutationUser)) {
+          if (entity === "cashEntries") {
+            const previousCash = readEffectiveCollection("cashEntries");
+            const action = document.type === "manual-add" && document.amount > 0 ? "cash_manual_add"
+              : document.type === "manual-remove" && document.amount < 0 ? "cash_manual_remove"
+              : document.type === "adjustment" && !document.referenceId
+                ? document.amount >= 0 ? "cash_manual_add" : "cash_manual_remove"
+                : undefined;
+            const alreadyAudited = readEffectiveCollection("auditLogs").some(row => row.cashEntryId === documentId);
+            const audits = readEffectiveCollection("auditLogs", allowed).filter(row => row.cashEntryId === documentId);
+            if (previousCash.some(row => row.id === documentId) || alreadyAudited || !action || audits.length !== 1 ||
+                audits[0].action !== action || audits[0].entityLabel !== document.description ||
+                audits[0].details !== `المبلغ ${Math.abs(document.amount)}` ||
+                audits[0].userId !== mutationUser.id || document.createdByUserId !== mutationUser.id) {
+              throw new Error("invalid_manual_cash_audit");
+            }
+            requireBranchAccess(mutationUser, document.branchId);
+          } else if (assignedBranchId(mutationUser)) {
             const invoiceEntity = entity.startsWith("sales") ? "salesInvoices" : "purchaseInvoices";
             const original = readEffectiveCollection(invoiceEntity).find(row => row.id === (document.originalInvoiceId || documentId));
             requireBranchAccess(mutationUser, original?.branchId);

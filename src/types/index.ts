@@ -1103,6 +1103,7 @@ export interface AuditLog {
   userName: string;
   timestamp: string;
   details?: string;
+  cashEntryId?: ID;
   /** Present on restorable deletions; cleared once the entry is restored. */
   snapshot?: AuditSnapshot;
 }

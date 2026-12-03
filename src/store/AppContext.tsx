@@ -301,6 +301,7 @@ interface AppActions {
   addCashEntry: (
     entry: Omit<CashEntry, "id"> & { id?: string }
   ) => CashEntry;
+  addCashEntryAwait: (entry: Parameters<AppActions["addCashEntry"]>[0]) => Promise<CashEntry>;
 
   // Audit-log restore
   restoreDeletedInvoice: (auditId: string) => boolean;
@@ -3529,12 +3530,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } };
   };
 
-  function financialMutationAudit(action: AuditAction, entityLabel: string, details?: string): AuditLog[] {
+  function financialMutationAudit(action: AuditAction, entityLabel: string, details?: string, cashEntryId?: string): AuditLog[] {
     const user = currentUserRef.current;
     const history = liveStateRef.current.auditLogs;
     return user ? [{
       action, entityLabel, details, id: uid("audit"),
       userId: user.id, userName: user.name, timestamp: new Date().toISOString(),
+      ...(cashEntryId ? { cashEntryId } : {}),
     }, ...history].slice(0, 1000) : history;
   }
 
@@ -3600,7 +3602,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (previous.document) {
           await refreshFinancialState();
           localStorage.removeItem(pendingKey);
-          return (entity.endsWith("Returns") ? previous.document : undefined) as T;
+          return (entity.endsWith("Returns") || entity === "cashEntries" ? previous.document : undefined) as T;
         }
         localStorage.removeItem(pendingKey);
       }
@@ -3810,7 +3812,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   };
 
   // Cashbox
-  const addCashEntry: AppActions["addCashEntry"] = (entry) => {
+  const prepareCashEntry = (entry: Parameters<AppActions["addCashEntry"]>[0]): FinancialMutation<CashEntry> => {
     assertPaymentMethodAvailable(entry.paymentMethod);
     if (typeof entry.amount !== "number" || !Number.isFinite(entry.amount)) throw new Error("invalid_money:amount");
     
@@ -3826,14 +3828,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
       date: entry.date,
       paymentMethod: entry.paymentMethod,
     });
-    liveStateRef.current.cashEntries = [full, ...currentCash];
-    setCashEntries(liveStateRef.current.cashEntries);
-    if (!entry.referenceId && entry.type === "adjustment") {
-      const action = entry.amount >= 0 ? "cash_manual_add" : "cash_manual_remove";
-      logAudit(action, entry.description ?? "", `المبلغ: ${Math.abs(entry.amount)}`);
-    }
-    return full;
+    const cashEntries = [full, ...currentCash];
+    const manual = entry.type === "manual-add" || entry.type === "manual-remove" ||
+      (entry.type === "adjustment" && !entry.referenceId);
+    const auditLogs = manual
+      ? financialMutationAudit(entry.amount >= 0 ? "cash_manual_add" : "cash_manual_remove",
+          full.description ?? "", `المبلغ ${Math.abs(full.amount)}`, full.id)
+      : undefined;
+    const entries = { cashEntries, ...(auditLogs ? { auditLogs } : {}) };
+    return {
+      full, entries, documentId: full.id, movements: [],
+      publish() {
+        Object.assign(liveStateRef.current, entries);
+        setCashEntries(cashEntries);
+        if (auditLogs) setAuditLogs(auditLogs);
+      },
+    };
   };
+  const addCashEntry: AppActions["addCashEntry"] = (entry) => {
+    const plan = prepareCashEntry(entry);
+    plan.publish();
+    return plan.full;
+  };
+  const addCashEntryAwait: AppActions["addCashEntryAwait"] = (entry) =>
+    commitFinancialMutation("cashEntries", "cashbox", () => prepareCashEntry(entry), "تعذّر حفظ حركة الخزنة.");
 
   // Derived
   const currentCashBalance = useCallback(() => {
@@ -4602,6 +4620,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addSalesReturn,
       addPurchaseReturn,
       addCashEntry,
+      addCashEntryAwait,
       restoreDeletedInvoice,
       currentCashBalance,
       customerBalance,
@@ -4766,7 +4785,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteSalesInvoice, settleSupplierDues,
       addPurchaseInvoiceAwait, addPurchaseInvoice, updatePurchaseInvoice, updatePurchaseInvoiceAwait, recordPurchasePayment, deletePurchaseInvoice,
       addSalesReturn, addPurchaseReturn, addSalesReturnAwait, addPurchaseReturnAwait,
-      addCashEntry, currentCashBalance, settleOpeningBalance,
+      addCashEntry, addCashEntryAwait, currentCashBalance, settleOpeningBalance,
     }),
     // currentCashBalance is a useCallback that also depends on settings.openingBalance,
     // so it must be a dep here — otherwise editing the opening balance leaves consumers

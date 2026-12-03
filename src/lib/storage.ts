@@ -4,7 +4,7 @@ import { phase9Mark } from "./phase9Profile";
 const PREFIX = "autoparts_inventory_v1::";
 export type FinancialMutationProof = {
   operationId: string;
-  entity: "salesInvoices" | "purchaseInvoices" | "salesReturns" | "purchaseReturns";
+  entity: "salesInvoices" | "purchaseInvoices" | "salesReturns" | "purchaseReturns" | "cashEntries";
   documentId: string;
 };
 

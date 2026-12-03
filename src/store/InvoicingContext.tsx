@@ -105,6 +105,7 @@ export interface InvoicingContextValue {
   addSalesReturnAwait: (r: Omit<SalesReturn, "id" | "createdAt" | "returnNumber">) => Promise<SalesReturn>;
   addPurchaseReturnAwait: (r: Omit<PurchaseReturn, "id" | "createdAt" | "returnNumber">) => Promise<PurchaseReturn>;
   addCashEntry: (entry: Omit<CashEntry, "id"> & { id?: string }) => CashEntry;
+  addCashEntryAwait: (entry: Parameters<InvoicingContextValue["addCashEntry"]>[0]) => Promise<CashEntry>;
   currentCashBalance: () => number;
 }
 

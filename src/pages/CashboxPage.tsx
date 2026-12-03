@@ -21,6 +21,7 @@ import { todayISO, uid } from "../lib/utils";
 import type { CashEntryType, PaymentMethod } from "../types";
 import { formatCurrency, formatDate, PAYMENT_METHOD_LABELS, PAYMENT_METHOD_OPTIONS } from "../lib/format";
 import { cashBalanceByMethod, drawerCashFrom } from "../lib/cashBalance";
+import { financialErrorMessage } from "../lib/moneySafety";
 import { hasPermission } from "../lib/permissions";
 import { useFeatures } from "../lib/useFeatures";
 
@@ -33,7 +34,7 @@ function monthValue(d: Date | string): string {
 export function CashboxPage() {
   const { suppliers, drivers, offlineEmployees, offlineTransactions, addOfflineTransaction } = useCatalog();
   const { users } = useUsers();
-  const { cashEntries, salesInvoices, salesReturns = [], purchaseInvoices, addCashEntry, currentCashBalance } = useInvoicing();
+  const { cashEntries, salesInvoices, salesReturns = [], purchaseInvoices, addCashEntry, addCashEntryAwait, currentCashBalance } = useInvoicing();
   const { supplierBalance } = useReporting();
   const { currentUser } = useAuth();
   const { settings, updateSettings } = useSettings();
@@ -45,6 +46,7 @@ export function CashboxPage() {
   const driversEnabled = useFeatures().isEnabled("drivers");
 
   const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [balanceBreakdownOpen, setBalanceBreakdownOpen] = useState(false);
   const [receivedDetailsOpen, setReceivedDetailsOpen] = useState(false);
   const [supplierPaymentsDetailsOpen, setSupplierPaymentsDetailsOpen] = useState(false);
@@ -303,7 +305,8 @@ export function CashboxPage() {
   );
   const drawerCash = drawerCashFrom(balanceByMethod);
 
-  function submit() {
+  async function submit() {
+    if (saving) return;
     if (entryType === "manual-remove" && payoutTarget !== "general" && !payrollReference) {
       toast.error("اختر الموظف أولًا");
       return;
@@ -329,7 +332,7 @@ export function CashboxPage() {
       return;
     }
     const signed = entryType === "manual-add" ? amount : -amount;
-    addCashEntry({
+    const entry = {
       id: uid("cash_m"),
       type: entryType,
       amount: signed,
@@ -337,16 +340,30 @@ export function CashboxPage() {
       referenceId: payrollReference,
       date: todayISO(),
       paymentMethod,
-    });
-    if (payoutTarget === "offline" && selectedOfflineId) {
-      addOfflineTransaction({ employeeId: selectedOfflineId, type: "salary", amount, month: payoutMonth, date: todayISO(), notes: desc.trim() });
+    };
+    setSaving(true);
+    try {
+      const saved = addCashEntryAwait ? await addCashEntryAwait(entry) : addCashEntry(entry);
+      if (saved && saved.id !== entry.id && (saved.amount !== entry.amount || saved.type !== entry.type ||
+          saved.description !== entry.description || saved.referenceId !== entry.referenceId ||
+          saved.paymentMethod !== entry.paymentMethod || saved.date !== entry.date)) {
+        toast.info("تم تأكيد حركة خزنة سابقة", saved.description);
+        return;
+      }
+      if (payoutTarget === "offline" && selectedOfflineId) {
+        addOfflineTransaction({ employeeId: selectedOfflineId, type: "salary", amount, month: payoutMonth, date: todayISO(), notes: desc.trim() });
+      }
+      toast.success(entryType === "manual-add" ? "تم إضافة نقدية" : "تم خصم نقدية");
+      setOpen(false);
+      setAmount(0);
+      setDesc("");
+      setPaymentMethod("cash");
+      resetPayoutForm();
+    } catch (error) {
+      toast.error("تعذّر حفظ حركة الخزنة", financialErrorMessage(error));
+    } finally {
+      setSaving(false);
     }
-    toast.success(entryType === "manual-add" ? "تم إضافة نقدية" : "تم خصم نقدية");
-    setOpen(false);
-    setAmount(0);
-    setDesc("");
-    setPaymentMethod("cash");
-    resetPayoutForm();
   }
 
   return (
@@ -578,12 +595,12 @@ export function CashboxPage() {
 
       <Dialog
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={() => { if (!saving) setOpen(false); }}
         title={entryType === "manual-add" ? "إضافة نقدية" : assignedBranch ? "صرف نقدية" : "صرف نقدية / مرتبات"}
         footer={
           <>
-            <Button variant="outline" onClick={() => setOpen(false)}>إلغاء</Button>
-            <Button onClick={submit}>حفظ</Button>
+            <Button variant="outline" disabled={saving} onClick={() => setOpen(false)}>إلغاء</Button>
+            <Button disabled={saving} onClick={() => void submit()}>حفظ</Button>
           </>
         }
       >

@@ -66,6 +66,7 @@ async function seed(db) {
       { id: "other", name: "AUD Other", code: "OTHER", active: true, createdAt }],
   };
   if (scenario === "sahl-pos-walk-in") rows.customers = [];
+  if (scenario === "sahl-manual-cash-audit") rows.settings.features.activityLog = true;
   if (scenario === "sahl-shipping-reports") {
     rows.settings.features.reports = true;
     for (const product of products) {

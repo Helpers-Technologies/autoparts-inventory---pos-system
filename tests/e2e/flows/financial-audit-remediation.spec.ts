@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
-import type { Branch, BranchStock, CashEntry, CashierShift, Customer, DeliveryOrder, Product, PurchaseInvoice, PurchaseReturn, SalesInvoice, SalesReturn, StockMovement, Stocktake, StockTransfer, Supplier } from "../../../src/types";
+import type { AuditLog, Branch, BranchStock, CashEntry, CashierShift, Customer, DeliveryOrder, Product, PurchaseInvoice, PurchaseReturn, SalesInvoice, SalesReturn, StockMovement, Stocktake, StockTransfer, Supplier } from "../../../src/types";
 import { buildXlsx, type XlsxSheet } from "../../../src/lib/xlsx";
 import type { ImportReceipt, OpeningBalance, OpeningSettlement } from "../../../src/types/dataImport";
 import { authenticatedShellMarker, dismissWhatsNewIfPresent } from "../../helpers/electron-app";
@@ -27,6 +27,7 @@ type DiskState = {
   openingBalances: OpeningBalance[];
   openingSettlements: OpeningSettlement[];
   importReceipts: ImportReceipt[];
+  auditLogs: AuditLog[];
   catalogVersion: number | null;
 };
 
@@ -1318,6 +1319,11 @@ test("assigned employee sees only assigned cashbox movements", async () => {
     await expect.poll(() => shop.inspect().cashEntries.find(entry => entry.description === "AUD Branch Deposit")).toMatchObject({
       amount: 12.34, branchId: "other", shiftId: "audit-other-shift",
     });
+    const branchState = shop.inspect();
+    const deposit = branchState.cashEntries.find(entry => entry.description === "AUD Branch Deposit")!;
+    expect(branchState.auditLogs.find(entry => entry.cashEntryId === deposit.id)).toMatchObject({
+      action: "cash_manual_add", userId: "assigned-employee", entityLabel: "AUD Branch Deposit",
+    });
     await shop.restart("auditstaff");
     await route(shop.page, "/cashbox");
     await expect(shop.page.getByText("AUD Branch Deposit", { exact: true })).toBeVisible();
@@ -1328,6 +1334,52 @@ test("assigned employee sees only assigned cashbox movements", async () => {
     expect(raw.collection).toContain("audit-main-cash");
     expect(raw.collection).toContain("audit-unassigned-cash");
     expect(shop.inspect().cashEntries.map(entry => entry.amount).sort((a, b) => a - b)).toEqual([12.34, 20, 25, 40, 50]);
+  } finally { await shop.close(); }
+});
+
+test("manual cash deposits and withdrawals leave durable entries in the audit log", async () => {
+  test.setTimeout(180_000);
+  const shop = await auditShop("sahl-manual-cash-audit");
+  try {
+    await route(shop.page, "/cashbox");
+    const actions = shop.page.getByRole("heading", { name: "الخزينة", exact: true }).locator("xpath=../..");
+    const movements = [
+      { buttonName: "إضافة نقدية", amount: "12.34", reason: "إيداع مراجعة الخزنة", action: "cash_manual_add", badge: "إضافة نقدية" },
+      { buttonName: "صرف", amount: "7.12", reason: "صرف مراجعة الخزنة", action: "cash_manual_remove", badge: "خصم نقدي" },
+    ];
+    for (const movement of movements) {
+      await actions.getByRole("button", { name: movement.buttonName, exact: true }).click();
+      const dialog = shop.page.getByRole("dialog");
+      await dialog.locator('input[type="number"]').fill(movement.amount);
+      await dialog.getByRole("textbox").fill(movement.reason);
+      const save = dialog.getByRole("button", { name: "حفظ", exact: true });
+      if (movement.action === "cash_manual_add") {
+        const before = shop.inspect();
+        shop.fault({ channel: "storage:set-batch", requireMutationProof: true, failKey: key + "auditLogs#0000" });
+        await save.click();
+        await expect(shop.page.getByText("تعذّر حفظ حركة الخزنة", { exact: true })).toBeVisible();
+        await expect.poll(shop.faultPending).toBe(false);
+        expect(shop.inspect().cashEntries).toEqual(before.cashEntries);
+        expect(shop.inspect().auditLogs).toEqual(before.auditLogs);
+        shop.fault({ channel: "storage:set-batch", requireMutationProof: true, drop: true });
+      }
+      await save.click();
+      await expect(dialog).toBeHidden();
+    }
+    await expect.poll(() => drawer(shop.inspect())).toBe(money(1005.22));
+    await shop.restart();
+    await route(shop.page, "/audit-log");
+    const state = shop.inspect();
+    for (const movement of movements) {
+      const cashEntry = state.cashEntries.find(row => row.description === movement.reason)!;
+      expect(state.auditLogs.filter(row => row.entityLabel === movement.reason)).toMatchObject([{
+        action: movement.action, userId: "audit-owner", userName: "Audit owner", cashEntryId: cashEntry.id,
+      }]);
+      const row = shop.page.getByRole("row").filter({ hasText: movement.reason });
+      await expect(row).toContainText(movement.badge);
+      await expect(row).toContainText(movement.amount);
+      await expect(row).toContainText("Audit owner");
+    }
   } finally { await shop.close(); }
 });
 

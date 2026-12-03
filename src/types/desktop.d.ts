@@ -597,7 +597,7 @@ declare global {
         getCollection?: (name: string) => Promise<Record<string, string>>;
         getDashboardSummary?: () => Promise<unknown>;
         setBatch: (entries: Record<string, string>, mutation?: import("../lib/storage").FinancialMutationProof) => Promise<boolean>;
-        financialMutationReceipt?: (operationId: string) => Promise<{ ok: boolean; document?: SalesInvoice | PurchaseInvoice | import("./index").SalesReturn | import("./index").PurchaseReturn | null }>;
+        financialMutationReceipt?: (operationId: string) => Promise<{ ok: boolean; document?: SalesInvoice | PurchaseInvoice | import("./index").SalesReturn | import("./index").PurchaseReturn | import("./index").CashEntry | null }>;
         commitSale: (entries: Record<string, string>) => Promise<boolean>;
       };
       query?: {
