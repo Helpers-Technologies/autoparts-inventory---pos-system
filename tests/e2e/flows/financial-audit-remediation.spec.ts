@@ -927,8 +927,7 @@ test("SAHL support provisions a local reader and reuses it after restarting Elec
       await route(shop.page, "/backup-and-restore");
       await button(shop.page, "الانتقال من سهل").click();
       await button(shop.page, "اسحب مباشرة من سهل").click();
-      await shop.page.getByLabel("تاريخ بداية الأرصدة في PartFlow").fill("2026-01-12");
-      await button(shop.page, "اسحب بياناتي من سهل").click();
+      await expect(shop.page.getByLabel("Main source", { exact: true })).toBeVisible();
       await expect(shop.page.getByRole("button", { name: "معاينة الدفعة", exact: true })).toBeVisible();
       expect(mysql.queries.filter(sql => sql.startsWith("CREATE USER"))).toHaveLength(1);
       expect(mysql.queries).toContain("START TRANSACTION READ ONLY");

@@ -540,7 +540,12 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
     try {
       const result = await api.sahlProvisionReadAccount({ user: mysqlUser, password: mysqlPassword });
       if (!result.ok) {
-        setMysqlPullError({ connection: "manual", message: issueText(result.error) });
+        setMysqlPullError({
+          connection: "manual",
+          message: result.error === "sahl_mysql_access_denied"
+            ? "تحقّق من بيانات مسؤول MySQL وصلاحيته لإنشاء الحساب ومنح حق القراءة."
+            : issueText(result.error),
+        });
         return;
       }
       setSahlDetection(current => current && { ...current, directConnectionAvailable: true });
