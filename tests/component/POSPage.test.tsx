@@ -224,7 +224,7 @@ describe("POSPage — TC-COMP-POS", () => {
     ], drivers: [], updateCustomer: vi.fn() });
     const user = userEvent.setup();
     renderWithProviders(<POSPage />);
-    await user.click(within(screen.getByTestId("pos-customer-select")).getByRole("button", { name: "اختر العميل..." }));
+    await user.click(within(screen.getByTestId("pos-customer-select")).getByRole("button", { name: "عميل نقدي" }));
     await user.type(screen.getByPlaceholderText("ابحث باسم العميل أو الكود أو الموبايل..."), query);
     const option = screen.getByRole("button", { name: "أحمد محمود 01009092374" });
     expect(within(option).getByText("01009092374")).toBeVisible();
