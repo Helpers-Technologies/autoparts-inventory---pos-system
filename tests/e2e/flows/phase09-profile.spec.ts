@@ -59,7 +59,7 @@ test.describe("Phase 9 startup/login profile", () => {
       const page = await app.firstWindow();
       await page.waitForLoadState("domcontentloaded");
       const launchToDomMs = performance.now() - launchStarted;
-      await expect(page.getByPlaceholder("Login username")).toBeVisible({ timeout: 180_000 });
+      await expect(page.getByPlaceholder("اسم المستخدم")).toBeVisible({ timeout: 180_000 });
 
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Performance.enable");
@@ -104,7 +104,7 @@ test.describe("Phase 9 startup/login profile", () => {
         }
       })();
 
-      await page.getByPlaceholder("Login username").fill("admin");
+      await page.getByPlaceholder("اسم المستخدم").fill("admin");
       await page.locator('input[type="password"]').first().fill("stress123");
       const loginStarted = performance.now();
       await page.getByRole("button", { name: "تسجيل الدخول" }).click();

@@ -7,16 +7,14 @@ export class FirstRunScreen {
   // right-hand panel regardless of viewport width.
   heading = () => this.p.getByText(/الخطوة 1 من/);
 
-  // Field labels are not associated via htmlFor. On step 1 the username field is
-  // the only non-password text input in the form.
-  usernameInput = () => this.p.locator('form input:not([type="password"])').first();
-  passwordInput = () => this.p.locator('input[type="password"]').first();
-  confirmPasswordInput = () => this.p.locator('input[type="password"]').nth(1);
+  usernameInput = () => this.p.getByLabel("اسم الدخول", { exact: true });
+  passwordInput = () => this.p.getByLabel("كلمة المرور", { exact: true });
+  confirmPasswordInput = () => this.p.getByLabel("تأكيد كلمة المرور", { exact: true });
 
   companyNameArInput = () =>
-    this.p.getByPlaceholder("مثال: النور لقطع غيار السيارات");
-  ownerNameInput = () => this.p.getByPlaceholder("مثال: عمر أحمد");
-  ownerPhoneInput = () => this.p.getByPlaceholder("01xxxxxxxxx (11 رقم)");
+    this.p.getByLabel("اسم الشركة بالعربية", { exact: true });
+  ownerNameInput = () => this.p.getByLabel("اسم صاحب الشركة / المحل", { exact: true });
+  ownerPhoneInput = () => this.p.getByLabel("رقم موبايل صاحب الشركة / المحل", { exact: true });
 
   nextButton = () => this.p.getByRole("button", { name: "التالي" });
   backupFolderButton = () =>

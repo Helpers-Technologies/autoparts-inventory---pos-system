@@ -506,11 +506,11 @@ export function CashboxPage() {
             </div>
             <div className="flex items-center gap-1 bg-surface-muted px-3 py-1.5 rounded-lg">
               <span className="text-xs text-ink-faint select-none">من:</span>
-              <input type="date" value={cashFrom} onChange={(e) => setCashFrom(e.target.value)} className="bg-transparent text-xs text-ink outline-none w-28" />
+              <Input type="date" value={cashFrom} onChange={(e) => setCashFrom(e.target.value)} className="h-auto w-28 rounded-none border-0 bg-transparent p-0 text-xs" />
             </div>
             <div className="flex items-center gap-1 bg-surface-muted px-3 py-1.5 rounded-lg">
               <span className="text-xs text-ink-faint select-none">إلى:</span>
-              <input type="date" value={cashTo} onChange={(e) => setCashTo(e.target.value)} className="bg-transparent text-xs text-ink outline-none w-28" />
+              <Input type="date" value={cashTo} onChange={(e) => setCashTo(e.target.value)} className="h-auto w-28 rounded-none border-0 bg-transparent p-0 text-xs" />
             </div>
             {(cashFrom || cashTo || cashQ || cashType !== "all") && (
               <button

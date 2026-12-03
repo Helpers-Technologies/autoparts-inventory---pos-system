@@ -165,8 +165,8 @@ test.describe("opt-in five-year stress profile", () => {
         if (message.type() === "error") report.consoleErrors.push(message.text());
       });
 
-      await expect(page.getByPlaceholder("Login username")).toBeVisible({ timeout: 180_000 });
-      await page.getByPlaceholder("Login username").fill("admin");
+      await expect(page.getByPlaceholder("اسم المستخدم")).toBeVisible({ timeout: 180_000 });
+      await page.getByPlaceholder("اسم المستخدم").fill("admin");
       await page.locator('input[type="password"]').first().fill("stress123");
       const loginStarted = performance.now();
       await page.getByRole("button", { name: "تسجيل الدخول" }).click();

@@ -436,18 +436,22 @@ export function FirstRunSetupPage() {
           <div className="space-y-4 min-h-[280px]">
             {step === 0 && (
               <>
-                <Field label="اسم الدخول" required>
-                  <Input value={username} onChange={(e) => setUsername(e.target.value)} />
+                <Field label="اسم الدخول" htmlFor="setup-username" required>
+                  <Input id="setup-username" aria-required="true" value={username} onChange={(e) => setUsername(e.target.value)} />
                 </Field>
-                <Field label="كلمة المرور" required hint="6 أحرف على الأقل">
+                <Field label="كلمة المرور" htmlFor="setup-password" required hint="6 أحرف على الأقل">
                   <Input
+                    id="setup-password"
+                    aria-required="true"
                     type="password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                   />
                 </Field>
-                <Field label="تأكيد كلمة المرور" required>
+                <Field label="تأكيد كلمة المرور" htmlFor="setup-password-confirm" required>
                   <Input
+                    id="setup-password-confirm"
+                    aria-required="true"
                     type="password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
@@ -512,8 +516,10 @@ export function FirstRunSetupPage() {
                   </div>
                 </div>
 
-                <Field label="اسم الشركة بالعربية" required>
+                <Field label="اسم الشركة بالعربية" htmlFor="setup-company-ar" required>
                   <Input
+                    id="setup-company-ar"
+                    aria-required="true"
                     value={companyNameAr}
                     onChange={(e) => setCompanyNameAr(e.target.value)}
                     placeholder="مثال: النور لقطع غيار السيارات"
@@ -521,24 +527,30 @@ export function FirstRunSetupPage() {
                 </Field>
                 <Field
                   label="اسم الشركة بالإنجليزية"
+                  htmlFor="setup-company-en"
                   hint="اختياري — يظهر أسفل الاسم العربي في الفواتير"
                 >
                   <Input
+                    id="setup-company-en"
                     value={companyName}
                     onChange={(e) => setCompanyName(e.target.value)}
                     placeholder="Optional — e.g. Al Noor Auto Parts"
                     dir="ltr"
                   />
                 </Field>
-                <Field label="اسم صاحب الشركة / المحل" required>
+                <Field label="اسم صاحب الشركة / المحل" htmlFor="setup-owner-name" required>
                   <Input
+                    id="setup-owner-name"
+                    aria-required="true"
                     value={ownerName}
                     onChange={(e) => setOwnerName(e.target.value)}
                     placeholder="مثال: عمر أحمد"
                   />
                 </Field>
-                <Field label="رقم موبايل صاحب الشركة / المحل" required hint="يجب أن يتكون من 11 رقمًا ويبدأ بـ 01">
+                <Field label="رقم موبايل صاحب الشركة / المحل" htmlFor="setup-owner-phone" required hint="يجب أن يتكون من 11 رقمًا ويبدأ بـ 01">
                   <Input
+                    id="setup-owner-phone"
+                    aria-required="true"
                     type="tel"
                     maxLength={11}
                     value={ownerPhone}
@@ -586,10 +598,12 @@ export function FirstRunSetupPage() {
                 </label>
                 <Field
                   label="الرصيد الافتتاحي للخزينة"
+                  htmlFor="setup-opening-cash"
                   hint="رصيد النقدية الموجود فعلياً عند بدء استخدام النظام"
                 >
                   <div className="relative">
                     <Input
+                      id="setup-opening-cash"
                       type="number"
                       min={0}
                       value={prepareMigration ? 0 : openingBalance}
@@ -604,9 +618,11 @@ export function FirstRunSetupPage() {
                 </Field>
                 <Field
                   label="الحد الأدنى الافتراضي للمخزون"
+                  htmlFor="setup-minimum-stock"
                   hint="عند وصول كمية أي منتج لهذا الحد يظهر تنبيه نقص"
                 >
                   <Input
+                    id="setup-minimum-stock"
                     type="number"
                     min={0}
                     value={lowStockThreshold}
@@ -615,9 +631,11 @@ export function FirstRunSetupPage() {
                 </Field>
                 <Field
                   label="مدة تنبيه تأخر السداد"
+                  htmlFor="setup-payment-term"
                   hint="المدة التي يُعتبر بعدها المورد متأخراً في السداد فتظهر تنبيهاته"
                 >
                   <Select
+                    id="setup-payment-term"
                     value={String(paymentTermDays)}
                     onChange={(e) => setPaymentTermDays(Number(e.target.value))}
                   >
@@ -636,9 +654,11 @@ export function FirstRunSetupPage() {
                 <div className="text-xs text-ink-faint leading-relaxed">
                   لحماية بياناتك، حدِّد مجلدين مطلوبين (يمكن تغييرهما لاحقاً من الإعدادات).
                 </div>
-                <Field label="مجلد النسخ الاحتياطي التلقائي" required>
+                <Field label="مجلد النسخ الاحتياطي التلقائي" htmlFor="setup-backup-folder" required>
                   <div className="flex gap-2">
                     <Input
+                      id="setup-backup-folder"
+                      aria-required="true"
                       value={backupPath}
                       readOnly
                       placeholder="اختر مجلداً (محلي / خارجي / شبكة)..."
@@ -658,9 +678,11 @@ export function FirstRunSetupPage() {
                   </div>
                 </Field>
 
-                <Field label="مجلد حفظ الفواتير (PDF)" required>
+                <Field label="مجلد حفظ الفواتير (PDF)" htmlFor="setup-invoice-folder" required>
                   <div className="flex gap-2">
                     <Input
+                      id="setup-invoice-folder"
+                      aria-required="true"
                       value={invoicesSavePath}
                       readOnly
                       placeholder="اختر مجلداً..."
@@ -688,22 +710,25 @@ export function FirstRunSetupPage() {
                   خطوة اختيارية. أضف أول موظف الآن، أو اضغط «تخطّي الآن» وأضِفه
                   لاحقاً من صفحة المستخدمين.
                 </div>
-                <Field label="اسم الموظف">
+                <Field label="اسم الموظف" htmlFor="setup-employee-name">
                   <Input
+                    id="setup-employee-name"
                     value={employeeName}
                     onChange={(e) => setEmployeeName(e.target.value)}
                     placeholder="مثال: محمد علي"
                   />
                 </Field>
-                <Field label="اسم دخول الموظف">
+                <Field label="اسم دخول الموظف" htmlFor="setup-employee-username">
                   <Input
+                    id="setup-employee-username"
                     value={employeeUsername}
                     onChange={(e) => setEmployeeUsername(e.target.value)}
                     placeholder="employee"
                   />
                 </Field>
-                <Field label="كلمة مرور الموظف" hint="6 أحرف على الأقل">
+                <Field label="كلمة مرور الموظف" htmlFor="setup-employee-password" hint="6 أحرف على الأقل">
                   <Input
+                    id="setup-employee-password"
                     type="password"
                     value={employeePassword}
                     onChange={(e) => setEmployeePassword(e.target.value)}

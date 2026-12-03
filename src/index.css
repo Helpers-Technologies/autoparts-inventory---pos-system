@@ -6,6 +6,19 @@
 @tailwind components;
 @tailwind utilities;
 
+input[data-date-hint]:not(:focus-visible)::before {
+  content: attr(data-date-hint);
+  position: absolute;
+  inset-inline: 0.75rem 2rem;
+  color: rgb(var(--ink-muted));
+  direction: rtl;
+  pointer-events: none;
+}
+
+input[data-date-hint]:not(:focus-visible)::-webkit-datetime-edit {
+  opacity: 0;
+}
+
 /*
  * Semantic color tokens (RGB channels so Tailwind's <alpha-value> works).
  * Light is the default; `.dark` on <html> swaps to the dark palette. Components

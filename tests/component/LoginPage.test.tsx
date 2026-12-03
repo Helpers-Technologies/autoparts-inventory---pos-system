@@ -44,7 +44,7 @@ function setup() {
   renderWithProviders(<LoginPage />);
   return {
     user,
-    usernameInput: () => screen.getByPlaceholderText("Login username"),
+    usernameInput: () => screen.getByPlaceholderText("اسم المستخدم"),
     passwordInput: () => screen.getByPlaceholderText("••••••••"),
     submitButton: () => screen.getByRole("button", { name: "تسجيل الدخول" }),
   };
@@ -68,7 +68,7 @@ describe("LoginPage — TC-COMP-LOGIN", () => {
 
   it("TC-COMP-LOGIN-001 — renders the login form with all required inputs", () => {
     setup();
-    expect(screen.getByPlaceholderText("Login username")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("اسم المستخدم")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("••••••••")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "تسجيل الدخول" })).toBeInTheDocument();
   });

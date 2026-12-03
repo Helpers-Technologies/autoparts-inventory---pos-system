@@ -9,6 +9,7 @@ import { useCatalog } from "../../store/CatalogContext";
 import { useAuth } from "../../store/AuthContext";
 import { useToast } from "../../components/ui/Toast";
 import { useFeatures } from "../../lib/useFeatures";
+import { generateEAN13 } from "../../lib/barcode";
 import { PaidFeatureNotice } from "../../components/PaidFeatureNotice";
 import { BarcodeScanInput } from "./BarcodeScanInput";
 import { findProductByScan } from "../../lib/partSearch";
@@ -75,20 +76,6 @@ const AUTO_PART_MANUFACTURERS = [
   "Hella",
   "Osram",
 ];
-
-function generateEAN13(usedBarcodes: Set<string>): string {
-  for (let attempt = 0; attempt < 50; attempt++) {
-    const prefix = "200";
-    const body = Array.from({ length: 9 }, () => Math.floor(Math.random() * 10)).join("");
-    const partial = prefix + body;
-    let sum = 0;
-    for (let i = 0; i < 12; i++) sum += parseInt(partial[i]) * (i % 2 === 0 ? 1 : 3);
-    const check = (10 - (sum % 10)) % 10;
-    const ean = partial + check;
-    if (!usedBarcodes.has(ean)) return ean;
-  }
-  return "";
-}
 
 type FormState = Omit<Product, "id" | "createdAt">;
 type FitmentDraft = Omit<ProductFitment, "productId">;

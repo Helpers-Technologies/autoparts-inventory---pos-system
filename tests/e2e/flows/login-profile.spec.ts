@@ -42,8 +42,8 @@ test.describe("login CPU profile", () => {
     try {
       const page = await app.firstWindow();
       await page.waitForLoadState("domcontentloaded");
-      await expect(page.getByPlaceholder("Login username")).toBeVisible({ timeout: 180_000 });
-      await page.getByPlaceholder("Login username").fill("admin");
+      await expect(page.getByPlaceholder("اسم المستخدم")).toBeVisible({ timeout: 180_000 });
+      await page.getByPlaceholder("اسم المستخدم").fill("admin");
       await page.locator('input[type="password"]').first().fill("stress123");
 
       const cdp = await page.context().newCDPSession(page);

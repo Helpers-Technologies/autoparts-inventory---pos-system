@@ -37,7 +37,7 @@ test.describe("Phase 13 renderer profile", () => {
       app = await electron.launch({ args:[path.resolve("electron/main.cjs")], env:env as Record<string,string>, timeout:180_000 });
       const page = await app.firstWindow();
       await page.waitForLoadState("domcontentloaded");
-      await expect(page.getByPlaceholder("Login username")).toBeVisible({ timeout:180_000 });
+      await expect(page.getByPlaceholder("اسم المستخدم")).toBeVisible({ timeout:180_000 });
       await page.evaluate(() => {
         const target = window as unknown as { __phase13Stage:string; __phase13LongTasks:Array<{ start:number; duration:number; stage:string }> };
         target.__phase13Stage = "login";
@@ -46,7 +46,7 @@ test.describe("Phase 13 renderer profile", () => {
           for (const entry of list.getEntries()) target.__phase13LongTasks.push({ start:entry.startTime, duration:entry.duration, stage:target.__phase13Stage });
         }).observe({ entryTypes:["longtask"] });
       });
-      await page.getByPlaceholder("Login username").fill("admin");
+      await page.getByPlaceholder("اسم المستخدم").fill("admin");
       await page.locator('input[type="password"]').first().fill("stress123");
       const loginStarted = performance.now();
       await page.getByRole("button", { name:"تسجيل الدخول" }).click();

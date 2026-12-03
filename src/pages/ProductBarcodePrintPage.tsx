@@ -1,119 +1,97 @@
-import { useEffect, useRef } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { ArrowRight, Printer, Wand2 } from "lucide-react";
 import JsBarcode from "jsbarcode";
-import { useCatalog } from "../store/CatalogContext";
-import { useAuth } from "../store/AuthContext";
+import { Button } from "../components/ui/Button";
+import { generateEAN13, isValidEAN13 } from "../lib/barcode";
 import { hasPermission } from "../lib/permissions";
 import { useFeatures } from "../lib/useFeatures";
+import { useAuth } from "../store/AuthContext";
+import { useCatalog } from "../store/CatalogContext";
 
 export function ProductBarcodePrintPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const [params] = useSearchParams();
-  const copies = Math.max(1, Math.min(100, Number(params.get("copies") ?? "1")));
-  const { products } = useCatalog();
+  const count = Number(params.get("copies") ?? "1");
+  const copies = Number.isInteger(count) ? Math.max(1, Math.min(100, count)) : 1;
+  const { products, updateProduct } = useCatalog();
   const { currentUser, auth } = useAuth();
   const { isEnabled } = useFeatures();
   const barcodeEnabled = isEnabled("barcodeSystem");
-  const product = products.find((p) => p.id === id);
+  const product = products.find(item => item.id === id);
+  const barcode = product?.barcode ?? "";
+  const printable = isValidEAN13(barcode);
   const containerRef = useRef<HTMLDivElement>(null);
-  // Require an authenticated user with products "view"; the internal PDF window
-  // (pre-authorized by main) is the only exception. Blocks the auto-print below
-  // and the barcode render for unauthorized contexts.
+  const [error, setError] = useState("");
   const isInternalPrint = Boolean(window.desktopAPI?.isInternalPrint);
   const authorized = isInternalPrint || (auth.isAuthenticated && hasPermission(currentUser, "products"));
+  const canGenerate = !isInternalPrint && barcodeEnabled && hasPermission(currentUser, "products", "edit");
 
   useEffect(() => {
-    if (!authorized) return;
-    if (!product?.barcode || !containerRef.current) return;
-    const svgs = containerRef.current.querySelectorAll<SVGSVGElement>("svg[data-barcode]");
-    svgs.forEach((svg) => {
-      try {
-        JsBarcode(svg, product.barcode!, {
-          format: "EAN13",
-          width: 2,
-          height: 70,
-          displayValue: true,
-          fontSize: 13,
-          margin: 6,
-          background: "#ffffff",
-          lineColor: "#000000",
-        });
-      } catch {
-        /* invalid barcode value — skip rendering this label */
-      }
-    });
-    window.print();
-  }, [product, authorized]);
+    if (!authorized || !barcodeEnabled || !printable || !containerRef.current) return;
+    for (const svg of containerRef.current.querySelectorAll<SVGSVGElement>("svg[data-barcode]")) {
+      JsBarcode(svg, barcode, {
+        format: "EAN13",
+        width: 2,
+        height: 70,
+        displayValue: true,
+        fontSize: 13,
+        margin: 6,
+        background: "#ffffff",
+        lineColor: "#000000",
+      });
+    }
+    if (isInternalPrint) window.print();
+  }, [authorized, barcode, barcodeEnabled, copies, isInternalPrint, printable]);
 
-  if (!authorized) {
-    return <div style={{ padding: 20 }}>ليس لديك صلاحية لعرض هذه الصفحة</div>;
+  function generateBarcode() {
+    if (!product || barcode || !canGenerate) return;
+    const used = new Set(products.flatMap(item => item.barcode ? [item.barcode] : []));
+    const generated = generateEAN13(used);
+    if (!generated) {
+      setError("تعذّر العثور على رقم باركود متاح. أعد المحاولة.");
+      return;
+    }
+    updateProduct(product.id, { barcode: generated });
+    setError("");
   }
 
-  if (!barcodeEnabled) {
-    return <div style={{ padding: 20 }}>نظام الباركود غير مفعل في الباقة الحالية</div>;
-  }
-
-  if (!product) {
-    return <div style={{ padding: 20 }}>المنتج غير موجود</div>;
-  }
-
-  if (!product.barcode) {
-    return <div style={{ padding: 20 }}>هذا المنتج ليس له باركود</div>;
-  }
+  if (!authorized) return <p className="p-4">ليس لديك صلاحية لعرض هذه الصفحة</p>;
+  const unavailable = !barcodeEnabled ? "نظام الباركود غير مفعل في الباقة الحالية"
+    : !product ? "المنتج غير موجود"
+    : !barcode ? "هذا المنتج ليس له باركود"
+    : !printable ? "رقم الباركود غير صالح للطباعة" : "";
 
   return (
-    <div
-      ref={containerRef}
-      style={{
-        display: "flex",
-        flexWrap: "wrap",
-        gap: 6,
-        padding: 10,
-        background: "#fff",
-        direction: "rtl",
-        fontFamily: "Arial, sans-serif",
-      }}
-    >
-      {Array.from({ length: copies }).map((_, i) => (
-        <div
-          key={i}
-          style={{
-            display: "inline-flex",
-            flexDirection: "column",
-            alignItems: "center",
-            border: "1px dashed #bbb",
-            padding: "6px 10px 4px",
-            width: 200,
-            background: "#fff",
-          }}
-        >
-          <div
-            style={{
-              fontSize: 12,
-              fontWeight: "bold",
-              textAlign: "center",
-              marginBottom: 2,
-              maxWidth: 180,
-              overflow: "hidden",
-              whiteSpace: "nowrap",
-              textOverflow: "ellipsis",
-            }}
-          >
-            {product.name}
-          </div>
-          <div style={{ fontSize: 10, color: "#555", marginBottom: 4 }}>
-            {product.code}
-          </div>
-          <svg data-barcode style={{ maxWidth: 180 }} />
+    <>
+      {!isInternalPrint && (
+        <div className="no-print flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface px-4 py-3">
+          <Button variant="outline" onClick={() => navigate(product ? `/products/${product.id}` : "/products")}>
+            <ArrowRight className="h-4 w-4" aria-hidden="true" /> رجوع
+          </Button>
+          {product && !barcode && canGenerate && <Button onClick={generateBarcode}>
+            <Wand2 className="h-4 w-4" aria-hidden="true" /> توليد باركود
+          </Button>}
+          {!unavailable && <Button onClick={() => window.print()}>
+            <Printer className="h-4 w-4" aria-hidden="true" /> طباعة الباركود
+          </Button>}
         </div>
-      ))}
-
-      <style>{`
-        @media print {
-          body { margin: 0; }
-          @page { margin: 8mm; }
-        }
-      `}</style>
-    </div>
+      )}
+      {error && <p role="alert" className="no-print p-4 text-sm text-red-600">{error}</p>}
+      {unavailable && <p className="p-4 text-sm text-ink-muted">{unavailable}</p>}
+      {product && !unavailable && (
+        <div ref={containerRef} dir="rtl" className="flex flex-wrap gap-[6px] bg-white p-[10px] font-[Arial,sans-serif] text-black">
+          {Array.from({ length: copies }, (_, index) => (
+            <div key={index} className="inline-flex w-[200px] flex-col items-center border border-dashed border-[#bbb] bg-white px-[10px] pb-1 pt-[6px]">
+              <div className="mb-0.5 max-w-[180px] truncate text-center text-xs font-bold">{product.name}</div>
+              <div className="mb-1 text-[10px] text-[#555]">{product.code}</div>
+              <svg data-barcode className="max-w-[180px]" aria-label={barcode} />
+            </div>
+          ))}
+          <style>{"@media print { body { margin: 0; } @page { margin: 8mm; } }"}</style>
+        </div>
+      )}
+    </>
   );
 }

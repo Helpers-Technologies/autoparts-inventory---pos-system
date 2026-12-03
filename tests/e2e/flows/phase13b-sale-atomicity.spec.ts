@@ -22,7 +22,7 @@ test("Phase 13B bounded sale is atomic, numbered, durable and restart-safe", asy
     delete env.ELECTRON_RUN_AS_NODE;
     const app = await electron.launch({ args: [path.resolve("electron/main.cjs")], env, timeout: 180_000 });
     const page = await app.firstWindow();
-    await page.getByPlaceholder("Login username").fill("admin");
+    await page.getByPlaceholder("اسم المستخدم").fill("admin");
     await page.locator('input[type="password"]').first().fill("stress123");
     await page.getByRole("button", { name: "تسجيل الدخول" }).click();
     await expect(page.getByRole("button", { name: "تسجيل الخروج" })).toBeVisible({ timeout: 180_000 });

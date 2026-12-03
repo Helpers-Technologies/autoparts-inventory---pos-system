@@ -666,6 +666,34 @@ test("migration first run keeps the catalogue empty after restarting Electron", 
   } finally { await shop.close(); }
 });
 
+test("barcode preview generates and retains a barcode and returns to the product", async () => {
+  test.setTimeout(150_000);
+  const shop = await auditShop();
+  try {
+    await route(shop.page, "/products/A100/barcode/print?copies=2");
+    await expect(button(shop.page, "طباعة الباركود")).toHaveCount(0);
+    await button(shop.page, "توليد باركود").click();
+    const labels = shop.page.locator("svg[data-barcode]");
+    await expect(labels).toHaveCount(2);
+    const generated = await labels.first().getAttribute("aria-label");
+    expect(generated).toMatch(/^200\d{10}$/);
+    await expect(labels.first().locator("rect").first()).toBeVisible();
+    await expect.poll(() => shop.inspect().products.find(product => product.id === "A100")?.barcode).toBe(generated);
+    await button(shop.page, "رجوع").click();
+    await expect(shop.page).toHaveURL(/#\/products\/A100$/);
+    await shop.restart();
+    await route(shop.page, "/products/A100/barcode/print");
+    await expect(shop.page.locator("svg[data-barcode]")).toHaveAttribute("aria-label", generated!);
+    await expect(button(shop.page, "توليد باركود")).toHaveCount(0);
+    await route(shop.page, "/cashbox");
+    const date = shop.page.locator("input[data-date-hint]").first();
+    await expect(date).toBeVisible();
+    expect(await date.evaluate(input => getComputedStyle(input, "::before").content)).toContain("يوم/شهر/سنة");
+  } finally {
+    await shop.close();
+  }
+});
+
 test("daily import rejects corrupt input and adds only approved new rows", async () => {
   test.setTimeout(120_000);
   const shop = await auditShop("daily-import");
@@ -1907,7 +1935,7 @@ test("idle lock requires the enrolled second factor before restoring the session
     await expect(lock).toBeVisible({ timeout: 35_000 });
     await shop.page.locator('input[autocomplete="current-password"]').last().fill(password);
     await lock.click();
-    const username = shop.page.getByPlaceholder("Login username");
+    const username = shop.page.getByPlaceholder("اسم المستخدم");
     const loginForm = shop.page.locator("form").filter({ has: username });
     await expect(username).toBeVisible();
     expect(await shop.page.evaluate(() => window.desktopAPI!.auth.getSession!())).toMatchObject({ ok: false });

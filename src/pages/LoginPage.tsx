@@ -495,23 +495,27 @@ export function LoginPage() {
               </div>
 
               <div className="space-y-4">
-                <Field label="اسم الدخول" required>
+                <Field label="اسم الدخول" htmlFor="login-username" required>
                   <div className="relative">
                     <UserRound className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                     <Input
+                      id="login-username"
+                      aria-required="true"
                       value={username}
                       onChange={(e) => setUsername(e.target.value)}
-                      placeholder="Login username"
+                      placeholder="اسم المستخدم"
                       autoComplete="username"
                       className={darkInputClass}
                     />
                   </div>
                 </Field>
 
-                <Field label="كلمة المرور" required>
+                <Field label="كلمة المرور" htmlFor="login-password" required>
                   <div className="relative">
                     <KeyRound className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
                     <Input
+                      id="login-password"
+                      aria-required="true"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="••••••••"
