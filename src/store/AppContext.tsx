@@ -1,4 +1,5 @@
 import { invoiceEditLock, isOnlyInvoiceNotesPatch } from "@partflow/invoice-edit-protection";
+import { assertWalkInSale, WALK_IN_CUSTOMER } from "@partflow/pos-walk-in";
 import { canApplyDebtFirst } from "@partflow/sales-return-settlement";
 import { saleLineCost, editedSaleLineCost, stockAdjustment, inventoryValue, purchaseReturnValuation, lineBaseUnits, changeStockBaseUnits, changeBranchLines, adjustmentBranches } from "@partflow/inventory-units";
 import { decimalMoneySum, decimalMoneyNumber, moneyAdd, moneySubtract, moneySum, moneyMultiply, splitSalesTender } from "@partflow/decimal-money";
@@ -2589,6 +2590,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       });
       const id = effects?.invoiceId ?? uid("sal");
       const tender = splitSalesTender(inv.total, normalizedPayment.amountReceived, normalizedPayment.overpayment, inv.collectOnDelivery);
+      assertWalkInSale(inv, tender);
       normalizedPayment.amountReceived = tender.paid;
       normalizedPayment.overpayment = tender.overpayment || undefined;
       const status = computeStatus(inv.total, tender.paid);
@@ -2619,6 +2621,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       let full: SalesInvoice = {
         ...inv,
         ...normalizedPayment,
+        ...(inv.customerId === WALK_IN_CUSTOMER.id ? { customerName: WALK_IN_CUSTOMER.name } : {}),
         branchId:sourceBranch,
         lines: enrichedLines,
         id,
@@ -2939,6 +2942,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       prevCash,
       returnsTotal,
     });
+    assertWalkInSale({ ...inv, ...patch }, fin);
 
     const products=liveStateRef.current.products;
     const nextProducts=products.map(product=>{

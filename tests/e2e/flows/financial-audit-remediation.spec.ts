@@ -298,6 +298,44 @@ test("POS changes the price on each line and opens the discount code only when r
   } finally { await shop.close(); }
 });
 
+test("POS F10 posts a walk-in counter sale with an empty customer catalogue", async () => {
+  test.setTimeout(180_000);
+  const shop = await auditShop("sahl-pos-walk-in");
+  try {
+    const page = shop.page;
+    await route(page, "/pos");
+    await page.getByPlaceholder("مثال: 500").fill("1000");
+    await button(page, "بدء الوردية الآن").click();
+    await page.getByPlaceholder("ابحث عن منتج بالاسم أو الرمز...").fill("AUD A100");
+    await page.getByTestId("pos-product-tile").filter({ hasText: "AUD A100" }).click();
+    shop.fault({ channel: "sales:create", capture: true });
+    await page.keyboard.press("F10");
+    await expect(button(page, "عملية بيع جديدة")).toBeVisible();
+    const state = shop.inspect();
+    expect(state.customers).toEqual([]);
+    expect(state.salesInvoices).toMatchObject([{
+      customerName: "عميل نقدي", branchId: "main", paymentType: "cash",
+      amountReceived: 99.99, remaining: 0, status: "paid", shiftId: state.shifts[0].id,
+    }]);
+    expect([stock(state), stock(state, "main")]).toEqual([9, 9]);
+    expect(state.cashEntries.filter(row => row.referenceId === state.salesInvoices[0].id).map(row => money(row.amount)))
+      .toEqual([money(99.99)]);
+    const rejected = await page.evaluate(async command => {
+      const attempts = [
+        { amountReceived: 40 },
+        { amountReceived: 110 },
+        { deliveryMethod: "external" },
+      ];
+      return Promise.all(attempts.map((patch, index) => window.desktopAPI!.sales!.create({
+        ...command, operationId: `walk-in-rejected-${index}`, invoiceId: `walk-in-rejected-${index}`,
+        invoice: { ...command.invoice, ...patch },
+      })));
+    }, shop.captured());
+    expect(rejected).toEqual(Array(3).fill({ ok: false, error: "walk_in_requires_paid_pickup" }));
+    expect(shop.inspect()).toEqual(state);
+  } finally { await shop.close(); }
+});
+
 test("POS pins checkout and saves expected collection separately from the actual receipt", async () => {
   test.setTimeout(180_000);
   const shop = await auditShop("pos-checkout-credit");

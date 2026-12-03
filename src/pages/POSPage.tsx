@@ -1,4 +1,5 @@
 import {stockBaseUnits} from "@partflow/inventory-units";
+import { WALK_IN_CUSTOMER } from "@partflow/pos-walk-in";
 import { salesTotalsView } from "../lib/salesTotals";
 import { moneyMultiply, moneySubtract } from "@partflow/decimal-money";
 import { financialErrorMessage } from "../lib/moneySafety";
@@ -353,13 +354,15 @@ export function POSPage() {
     [allCustomers],
   );
   const queryBackedCustomers = Boolean(window.desktopAPI?.query?.catalogSearch);
-  const [customerId, setCustomerId] = useState("");
+  const [customerId, setCustomerId] = useState(WALK_IN_CUSTOMER.id);
   const [customerMatches, setCustomerMatches] = useState<Customer[]>([]);
   const [customerDetails, setCustomerDetails] = useState<{ id: string; row: PosCustomer | null }>();
   const [customerDetailRetry, setCustomerDetailRetry] = useState(0);
-  const selectedCustomer: PosCustomer | null = queryBackedCustomers
+  const walkIn = customerId === WALK_IN_CUSTOMER.id;
+  const customerRecord = queryBackedCustomers
     ? customerDetails?.id === customerId ? customerDetails.row : null
     : hydratedCustomers.find(row => row.id === customerId) ?? null;
+  const selectedCustomer: PosCustomer | null = walkIn ? WALK_IN_CUSTOMER : customerRecord;
   const deliveryCustomer = selectedCustomer && (hydratedCustomers.find(row => row.id === customerId) ?? selectedCustomer);
   const customerStatus = selectedCustomer ? "ready" :
     queryBackedCustomers && customerDetails?.id !== customerId ? "loading" : "error";
@@ -379,10 +382,10 @@ export function POSPage() {
   }, [queryBackedCustomers]);
   useEffect(() => searchCustomers(""), [searchCustomers]);
   const customers = useMemo(() => {
-    if (!queryBackedCustomers) return hydratedCustomers;
-    if (!selectedCustomer || customerMatches.some((customer) => customer.id === selectedCustomer.id)) return customerMatches;
-    return [selectedCustomer, ...customerMatches];
-  }, [queryBackedCustomers, hydratedCustomers, customerMatches, selectedCustomer]);
+    const options = queryBackedCustomers ? customerMatches : hydratedCustomers;
+    const current = customerRecord && !options.some(customer => customer.id === customerRecord.id) ? [customerRecord] : [];
+    return [WALK_IN_CUSTOMER, ...current, ...options.filter(customer => customer.id !== WALK_IN_CUSTOMER.id)];
+  }, [queryBackedCustomers, hydratedCustomers, customerMatches, customerRecord]);
 
   const [isCustomerDialogOpen, setIsCustomerDialogOpen] = useState(false);
   const [isVehicleDialogOpen, setIsVehicleDialogOpen] = useState(false);
@@ -553,7 +556,7 @@ export function POSPage() {
   const barcodeInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!customerId || !queryBackedCustomers) return;
+    if (!customerId || customerId === WALK_IN_CUSTOMER.id || !queryBackedCustomers) return;
     let active = true;
     void (async () => {
       let row: PosCustomer | null = null;
@@ -996,6 +999,10 @@ export function POSPage() {
       toast.error("يرجى اختيار العميل");
       return;
     }
+    if (walkIn && (paymentType !== "cash" || remainingDue > 0 || delivery.method !== "pickup" || delivery.collectOnDelivery)) {
+      toast.error("تعذّر إتمام البيع", financialErrorMessage("walk_in_requires_paid_pickup"));
+      return;
+    }
     if (lines.length === 0) {
       toast.error("سلة المشتريات فارغة");
       return;
@@ -1062,9 +1069,7 @@ export function POSPage() {
       return;
     }
 
-    const customer = queryBackedCustomers
-      ? selectedCustomer
-      : customers.find((c) => c.id === customerId);
+    const customer = selectedCustomer;
     if (hasDeferredBalance) {
       if (!paymentDueDate || paymentDueDate < date || dueDateInput.current?.validity.valid === false) {
         toast.error("اختر موعد سداد من تاريخ البيع أو بعده");
@@ -1134,7 +1139,7 @@ export function POSPage() {
     const actualCashReceived = delivery.collectOnDelivery
       ? 0
       : Math.min(amountReceived, invoiceNet);
-    const cashOverpayment = delivery.collectOnDelivery
+    const cashOverpayment = delivery.collectOnDelivery || walkIn
       ? 0
       : Math.max(0, moneySubtract(amountReceived,invoiceNet));
     const deliveryOrderId =
@@ -1369,6 +1374,10 @@ export function POSPage() {
 
   // Reset/Clear sale
   function handleResetSale() {
+    changeCustomer(WALK_IN_CUSTOMER.id);
+    setPaymentType("cash");
+    setPaymentMethod("cash");
+    setSelectedVehicleId("");
     setLines([]);
     setDiscount(0);
     setDiscountCodeOpen(false);

@@ -275,6 +275,7 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
     datasets.set(name, { before, after, diff });
   }
   const { invoiceEditLock } = require("./invoice-edit-protection.cjs");
+  const { assertWalkInSale } = require("./pos-walk-in.cjs");
   let previousCashEntries;
   for (const [name, returnName, kind] of [
     ["salesInvoices", "salesReturns", "sale"], ["purchaseInvoices", "purchaseReturns", "purchase"],
@@ -283,6 +284,7 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
     if (!edited.length) continue;
     let previousReturns, movements;
     for (const { before, after } of edited) {
+      if (kind === "sale") assertWalkInSale(after, after);
       const fields = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(field => !equal(before[field], after[field]));
       const balanceFields = ["amountReceived", "amountPaid", "remaining", "overpayment", "status", "paymentLog", "paymentDueDate"];
       const notesFields = ["notes", "updatedAt"];

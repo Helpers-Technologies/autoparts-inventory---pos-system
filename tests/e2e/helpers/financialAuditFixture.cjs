@@ -65,6 +65,7 @@ async function seed(db) {
     branches: [{ id: "main", name: "AUD Main", code: "MAIN", isMain: true, active: true, createdAt },
       { id: "other", name: "AUD Other", code: "OTHER", active: true, createdAt }],
   };
+  if (scenario === "sahl-pos-walk-in") rows.customers = [];
   if (["sahl-purchase-return-cost", "sahl-linked-invoice-edit"].includes(scenario)) {
     Object.assign(products[0], { quantity: 6, purchasePrice: 80, avgCost: 60, retailPrice: 100, wholesalePrice: 100 });
     branchStocks[0].quantity = 6;

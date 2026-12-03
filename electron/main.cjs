@@ -7498,7 +7498,9 @@ function registerIpc() {
       queryProjection.ensureEntity(db, "products");
       queryProjection.ensureEntity(db, "customers");
       queryProjection.ensureEntity(db, "salesInvoices");
-      const customer = queryProjection.catalogDetail(db, "customers", String(input.customerId || ""));
+      const { assertWalkInSale, WALK_IN_CUSTOMER } = require("./pos-walk-in.cjs");
+      const walkIn = input.customerId === WALK_IN_CUSTOMER.id;
+      const customer = walkIn ? WALK_IN_CUSTOMER : queryProjection.catalogDetail(db, "customers", String(input.customerId || ""));
       if (!customer || customer.archived) return { ok: false, error: "customer_not_found" };
       const quotationId = String(command?.quotationId || "");
       const quotations = quotationId ? readJsonKey(`${STORE_PREFIX}quotations`, []) : [];
@@ -7583,6 +7585,8 @@ function registerIpc() {
       const amountReceivedInput = input.collectOnDelivery ? 0 : Math.max(0, Number(input.amountReceived) || 0);
       const overpaymentInput = input.collectOnDelivery ? 0 : Math.max(0, Number(input.overpayment) || 0);
       const tender = splitSalesTender(calculatedTotal, amountReceivedInput, overpaymentInput, input.collectOnDelivery);
+      assertWalkInSale(input, tender);
+      if (walkIn && (command.deliveryOrder || command.quotationId)) throw new Error("walk_in_requires_paid_pickup");
       const initialPaid = tender.collected;
       const hasDeferredBalance = !input.collectOnDelivery && tender.remaining > 0;
       const expectedCollectionMethod = hasDeferredBalance ? input.expectedCollectionMethod : undefined;
@@ -7621,6 +7625,7 @@ function registerIpc() {
       requireBranchAccess(user, branchId);
       if (branchId && !branches.some(branch => branch.id === branchId && branch.active !== false)) throw new Error("branch_not_found");
       const shiftId = postingShift(user, branchId, command?.shiftId || input.shiftId);
+      if (walkIn && !shiftId) throw new Error("shift_not_open");
       const branchStockPatches = branchId
         ? updateBranchStockRows(branchId, soldByProduct, rows, createdAt, productDetails)
         : [];
@@ -7765,7 +7770,13 @@ function registerIpc() {
       return { ok: true, revision: financialRevision, invoice, productPatches: productPatchesForRenderer(user, productPatches, branchStockPatches), branchStockPatches, cashEntries, movements, auditEntries, committedRows: committedRowsForRenderer(user, committedRows), timings: HW_E2E ? saleTimings : undefined };
     } catch (error) {
       if (HW_E2E) console.error("[sales:create] rejected:", error?.message || error);
-      const known = new Set(["invalid_sale_line", "invalid_total", "insufficient_stock", "insufficient_branch_stock", "branch_stock_missing", "branch_not_found", "shift_access_denied", "product_not_found", "customer_not_found", "discount_code_unavailable", "discount_code_value_changed", "discount_code_limit_reached", "discount_code_customer_limit_reached", "invalid_invoice_operation", "invoice_operation_conflict", "branch_access_denied"]);
+      const known = new Set([
+        "invalid_sale_line", "invalid_total", "insufficient_stock", "insufficient_branch_stock",
+        "branch_stock_missing", "branch_not_found", "shift_access_denied", "shift_not_open",
+        "product_not_found", "customer_not_found", "walk_in_requires_paid_pickup",
+        "discount_code_unavailable", "discount_code_value_changed", "discount_code_limit_reached",
+        "discount_code_customer_limit_reached", "invalid_invoice_operation", "invoice_operation_conflict", "branch_access_denied",
+      ]);
       return { ok: false, error: known.has(error?.message) ? error.message : "sale_failed" };
     }
   });

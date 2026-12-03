@@ -13,6 +13,7 @@ export default defineConfig({
       "@partflow/decimal-money": fileURLToPath(new URL("./electron/decimal-money.cjs", import.meta.url)),
       "@partflow/inventory-units": fileURLToPath(new URL("./electron/inventory-units.cjs", import.meta.url)),
       "@partflow/invoice-edit-protection": fileURLToPath(new URL("./electron/invoice-edit-protection.cjs", import.meta.url)),
+      "@partflow/pos-walk-in": fileURLToPath(new URL("./electron/pos-walk-in.cjs", import.meta.url)),
       "@partflow/sales-return-settlement": fileURLToPath(new URL("./electron/sales-return-settlement.cjs", import.meta.url)),
       "@partflow/delivery-settlement": fileURLToPath(new URL("./electron/delivery-settlement.cjs", import.meta.url)),
     },
