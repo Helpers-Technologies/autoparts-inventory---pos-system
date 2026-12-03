@@ -61,7 +61,7 @@ function verifyPackagedLicenseKeys(raw) {
   const expected = process.env.PARTFLOW_RELEASE_LICENSE_BASELINE_SHA256 ?? RELEASE_LICENSE_BASELINE_SHA256;
   if (!/^[0-9a-f]{64}$/i.test(expected)) throw new Error("Expected a SHA-256 Windows license key fingerprint");
   const compiled = { exports: {} };
-  runInNewContext(raw.toString("utf8"), { module: compiled }, {
+  runInNewContext(raw.toString("utf8"), { module: compiled, process: { env: {} } }, {
     filename: "electron/license-public-key.cjs",
     timeout: 1000,
     contextCodeGeneration: { strings: false, wasm: false },

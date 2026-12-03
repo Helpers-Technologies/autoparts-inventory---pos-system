@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { finished } from "node:stream/promises";
 import { createPackage } from "@electron/asar";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -55,7 +56,7 @@ async function packagedApp(missing?: string, packagedLicense = licenseModule()) 
     }
     await mkdir(resources, { recursive: true });
     await writeFile(path.join(appOutDir, "PartFlow.exe"), "");
-    await createPackage(source, archive);
+    await finished(await createPackage(source, archive));
     await afterPack({
       electronPlatformName: "win32",
       appOutDir,
@@ -99,4 +100,12 @@ it("rejects a malformed verification key even when the previous signer is also p
   const keys = [expectedLicenseKey.export({ type: "spki", format: "pem" }), "invalid-key"];
   const moduleWithInvalidKey = 'module.exports = { LICENSE_PUBLIC_KEYS: ' + JSON.stringify(keys) + ' };';
   await expect(packagedApp(undefined, moduleWithInvalidKey)).rejects.toThrow(/public PEM keys/);
+});
+
+it("checks the packaged license key without inheriting signing variables from the build machine", async () => {
+  const expected = JSON.stringify(expectedLicenseKey.export({ type: "spki", format: "pem" }));
+  vi.stubEnv("AUTOPARTS_LICENSE_PUBLIC_KEY", unrelatedLicenseKey.export({ type: "spki", format: "pem" }).toString());
+  const embedded = 'module.exports = { LICENSE_PUBLIC_KEY: process.env.AUTOPARTS_LICENSE_PUBLIC_KEY || ' + expected + ' };';
+  const { actual, expected: packageHash } = await packagedApp(undefined, embedded);
+  expect(actual).toBe(packageHash);
 });
