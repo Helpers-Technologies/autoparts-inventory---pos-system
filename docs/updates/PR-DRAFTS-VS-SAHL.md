@@ -40,9 +40,9 @@ npm run test:e2e -- tests/e2e/flows/financial-audit-remediation.spec.ts --worker
 
 سيناريو Electron هو `direct SAHL migration confirms`.
 
-## PR-5 — تجهيز مثبت Windows المرشح 10.5.8-rc.18
+## PR-5 — تجهيز مثبت Windows المرشح 10.5.8-rc.19
 
-الفرع `chore/partflow-rc18-candidate`. يبني مثبت NSIS ويكيّف فحص الحزمة مع وجود موصل MySQL وملفات الترحيل والفوترة الإلكترونية. طابق فحص الحمولة ملف التطبيق، ونجحت ستة سيناريوهات على حمولة ASAR و1,648 اختبارًا عامًا. يبقى فحص التثبيت والترقية في Windows معزولًا شرط اعتماد المثبت. [تقرير المرشح](PR-5-windows-rc18-candidate.md)
+الفرع `fix/partflow-release-license-compat` مبني على `chore/partflow-rc18-candidate`. يتحقق بناء NSIS من موصل MySQL وملفات الترحيل والفوترة الإلكترونية، ومن الاحتفاظ بمفتاح التحقق الذي كان يقبله `rc.16`. طابقت حمولة مثبت `rc.19` مخرجات البناء، ونجح اختبار فتح بيانات `rc.16` واستعادة نسختها المشفّرة. [تقرير المرشح](PR-5-windows-license-compatibility.md)
 
 أمر البناء هو `npm run dist:win -- --publish never`. يستخدم اختبار الحمولة `PARTFLOW_AUDIT_ASAR` لقراءة ملف ASAR المعبأ بدل حمولة التطوير.
 
