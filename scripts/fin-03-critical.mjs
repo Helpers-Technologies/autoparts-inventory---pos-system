@@ -22,8 +22,8 @@ export async function startApp(db, extraEnv = {}) {
   try {
     const page = await app.firstWindow();
     page.setDefaultTimeout(30000);
-    await page.getByPlaceholder('Login username').waitFor({ timeout: 180000 });
-    await page.getByPlaceholder('Login username').fill('admin');
+    await page.getByPlaceholder('اسم المستخدم').waitFor({ timeout: 180000 });
+    await page.getByPlaceholder('اسم المستخدم').fill('admin');
     await page.locator('input[type=password]').first().fill('stress123');
     await page.getByRole('button', { name: 'تسجيل الدخول', exact: true }).click();
     // The logout action can be inside a collapsed sidebar or user menu. The
@@ -31,7 +31,7 @@ export async function startApp(db, extraEnv = {}) {
     // login contract for this certification harness.
     await page.waitForFunction(() =>
       !window.location.hash.startsWith('#/login') &&
-      !document.querySelector('input[placeholder="Login username"]'),
+      !document.querySelector('input[placeholder="اسم المستخدم"]'),
     { timeout: 240000 });
     const dismiss = page.getByRole('button', { name: 'تمام، فهمت', exact: true });
     if (await dismiss.isVisible()) { await dismiss.evaluate(button => button.click()); await dismiss.waitFor({ state: 'hidden' }); }

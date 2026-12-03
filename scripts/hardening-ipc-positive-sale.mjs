@@ -18,8 +18,8 @@ try {
   result.before = native('inspect', db, path.join(folder, 'before.json'));
   h = await startApp(db);
   await h.page.getByRole('button', { name: 'تسجيل الخروج', exact: true }).first().click();
-  await h.page.getByPlaceholder('Login username').waitFor();
-  await h.page.getByPlaceholder('Login username').fill('salesemployee');
+  await h.page.getByPlaceholder('اسم المستخدم').waitFor();
+  await h.page.getByPlaceholder('اسم المستخدم').fill('salesemployee');
   await h.page.locator('input[type=password]').first().fill('stress123');
   await h.page.getByRole('button', { name: 'تسجيل الدخول', exact: true }).click();
   await h.page.getByRole('button', { name: 'تسجيل الخروج', exact: true }).first().waitFor({ timeout: 120000 });

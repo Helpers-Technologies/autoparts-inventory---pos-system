@@ -1,0 +1,2 @@
+import type { CashEntry, DeliveryOrder, PaymentMethod, SalesInvoice } from "../src/types";
+export function calculateDeliverySettlement(input: { order: DeliveryOrder; invoice: SalesInvoice; payoutEntry?: CashEntry; paymentMethod: PaymentMethod; timestamp: string; makeId: (prefix: string) => string }): { invoice: SalesInvoice; order: DeliveryOrder; cashEntries: CashEntry[]; amount: number; driverFeePaid: number };

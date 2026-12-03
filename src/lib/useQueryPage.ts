@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 export interface QueryPageResult<T> {
   rows: T[];
   total: number;
-  totals: { total: number; paid: number; remaining: number };
+  totals: { total: number; paid: number; remaining: number; returns?: number };
   loading: boolean;
   error: string | null;
   queryMs?: number;

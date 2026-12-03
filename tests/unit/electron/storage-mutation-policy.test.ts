@@ -5,7 +5,7 @@ const require = createRequire(import.meta.url);
 const policy = require("../../../electron/storage-mutation-policy.cjs");
 const P = policy.PREFIX as string;
 
-type User = { id: string; role: "owner" | "employee"; permissions?: Record<string, Record<string, boolean>> };
+type User = { id: string; role: "owner" | "employee"; branchId?: string; permissions?: Record<string, Record<string, boolean>> };
 const employee = (permissions: User["permissions"] = {}): User => ({ id: "employee-1", role: "employee", permissions });
 const owner: User = { id: "owner-1", role: "owner" };
 const store = (rows: Record<string, unknown> = {}) => {
@@ -26,6 +26,25 @@ const invoice = (id = "s1") => ({
 });
 
 describe("renderer storage mutation policy", () => {
+  it("binds raw invoice and linked return changes to the assigned branch", () => {
+    const user = { ...employee({ salesInvoices: { edit: true }, returns: { add: true } }), branchId: "other" };
+    const main = { ...invoice("main"), branchId: "main" };
+    const other = { ...invoice("other"), branchId: "other" };
+    const before = { salesInvoices: [main, other] };
+    expect(() => authorize({ salesInvoices: [{ ...main, notes: "foreign" }, other] }, user, before)).toThrow("branch_access_denied");
+    expect(authorize({ salesInvoices: [main, { ...other, notes: "own" }] }, user, before)[P + "salesInvoices"]).toBeTruthy();
+    const refund = { id: "refund", originalInvoiceId: main.id, branchId: "other", lines: [], total: 0, date: "2026-09-26" };
+    expect(() => authorize({ salesReturns: [refund] }, user, before)).toThrow("branch_access_denied");
+  });
+
+  it("keeps assigned shift supervisors inside their branch", () => {
+    const user = { ...employee({ pos: { closeShift: true, supervisorOverride: true } }), branchId: "other" };
+    const shift = { id: "shift", cashierId: "another-cashier", branchId: "main", status: "open",
+      openedAt: "2026-09-26T08:00:00Z", openingCash: 100 };
+    const close = { ...shift, status: "closed", closedAt: "2026-09-26T12:00:00Z", closingCashActual: 100 };
+    expect(() => authorize({ shifts: [close] }, user, { shifts: [shift] })).toThrow("branch_access_denied");
+    expect(authorize({ shifts: [close] }, owner, { shifts: [shift] })[P + "shifts"]).toBeTruthy();
+  });
   it("rejects duplicate customer phones for owners and employees, including equivalent formats", () => {
     const existing = { id: "c1", name: "Amr", phone: "01009092374" };
     const duplicate = { id: "c2", name: "Eid", phone: "+20 1009092374" };

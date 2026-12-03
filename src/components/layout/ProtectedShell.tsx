@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../../store/AuthContext";
 import { AppBootScreen } from "./AppBootScreen";
@@ -49,6 +49,7 @@ function requiredCollections(pathname: string): DeferredCollection[] {
   ) {
     return ["customers", "salesInvoices", "purchaseInvoices", "salesReturns", "purchaseReturns", "cashEntries"];
   }
+  if (pathname.startsWith("/drivers")) return ["salesInvoices", "cashEntries"];
   if (pathname === "/dues") return [];
   if (pathname.startsWith("/backup-and-restore")) return [...DEFERRED_FOR_BACKUP];
   return [];
@@ -161,7 +162,7 @@ export function ProtectedShell({
   permission?: keyof UserPermissions;
   permissionAction?: string;
   ownerOnly?: boolean;
-  feature?: FeatureKey;
+  feature?: FeatureKey | readonly FeatureKey[];
 }) {
   const { auth, currentUser } = useAuth();
   const { isEnabled } = useFeatures();
@@ -193,13 +194,16 @@ export function ProtectedShell({
 
   // Module disabled by the license package or hidden by the owner — keep the
   // route unreachable even via a direct URL.
-  if (feature && !isEnabled(feature)) {
-    const label = FEATURE_MAP[feature]?.label ?? feature;
+  const features = typeof feature === "string" ? [feature] : feature;
+  if (features && !features.some(isEnabled)) {
+    const description = typeof feature === "string"
+      ? featureEntitlementMessage(feature, FEATURE_MAP[feature]?.label ?? feature)
+      : features.map(key => FEATURE_MAP[key]?.label ?? key).join(" أو ");
     return (
       <RedirectWithToast
         to="/"
         title="ميزة غير متاحة في باقتك الحالية"
-        description={featureEntitlementMessage(feature, label)}
+        description={description}
       />
     );
   }
@@ -242,13 +246,14 @@ export function ProtectedShell({
     );
   }
 
+  const routeLoading = (
+    <div role="status" className="grid min-h-48 place-items-center text-sm text-ink-muted">
+      جاري تجهيز لوحة العمل…
+    </div>
+  );
   return (
     <AppLayout>
-      {firstRouteContentReady ? children : (
-        <div role="status" className="grid min-h-48 place-items-center text-sm text-ink-muted">
-          جاري تجهيز لوحة العمل…
-        </div>
-      )}
+      {firstRouteContentReady ? <Suspense fallback={routeLoading}>{children}</Suspense> : routeLoading}
     </AppLayout>
   );
 }

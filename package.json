@@ -1,7 +1,7 @@
 {
   "name": "autoparts-inventory-system",
   "private": true,
-  "version": "10.5.7",
+  "version": "10.5.8-rc.21",
   "description": "PartFlow — protected desktop auto parts inventory and sales management system. By Helpers Tech.",
   "author": {
     "name": "Helpers Technologies",
@@ -138,21 +138,25 @@
   },
   "dependencies": {
     "argon2": "^0.44.0",
-    "better-sqlite3-multiple-ciphers": "^12.9.0",
+    "better-sqlite3-multiple-ciphers": "13.2.0",
     "clsx": "^2.1.1",
     "electron-updater": "^6.8.9",
     "jsbarcode": "^3.12.3",
     "lucide-react": "^1.8.0",
+    "mysql2": "^3.26.0",
     "node-machine-id": "^1.1.12",
     "qrcode": "^1.5.4",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
     "react-router-dom": "^7.18.2",
     "recharts": "^3.8.1",
+    "saxes": "6.0.0",
     "tailwind-merge": "^3.5.0",
-    "zod": "^4.4.3"
+    "yauzl": "3.4.0",
+    "zod": "4.6.6"
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "@eslint/js": "^9.39.4",
     "@playwright/test": "^1.60.0",
     "@testing-library/jest-dom": "^6.9.1",
@@ -167,7 +171,7 @@
     "autoprefixer": "^10.5.0",
     "concurrently": "^10.0.3",
     "cross-env": "^10.1.0",
-    "electron": "^39.8.10",
+    "electron": "45.5.0",
     "electron-builder": "^26.8.1",
     "eslint": "^9.39.4",
     "eslint-plugin-react-hooks": "^7.1.1",

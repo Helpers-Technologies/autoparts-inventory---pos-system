@@ -1,3 +1,5 @@
+const { splitSalesTender, moneySubtract, moneyMultiply, moneySum } = require("./decimal-money.cjs");
+const { calculateDeliverySettlement } = require("./delivery-settlement.cjs");
 const { assertMoney } = require("./money-safety.cjs");
 const path = require("node:path");
 const fs = require("node:fs");
@@ -13,6 +15,8 @@ const argon2 = require("argon2");
 const { machineIdSync } = require("node-machine-id");
 const { z } = require("zod");
 const queryProjection = require("./query-projection.cjs");
+const { assignedBranchId, branchAccessAllowed, requireBranchAccess, selectPostingShift } = require("./branch-scope.cjs");
+const { scopedNames: scopedStorageCollections, branchStorageView, rebaseBranchStorage, projectCommittedRows, projectProductStock } = require("./branch-storage.cjs");
 const { assertBranchStockIntegrity } = require("./branch-stock-integrity.cjs");
 
 const PHASE9_PROFILE_PATH = process.env.PARTFLOW_PHASE9_PROFILE_PATH || "";
@@ -98,6 +102,7 @@ const {
   parseSignedPayload: verifySignedPayload,
   evaluateLicense: evaluateLicenseCore,
   licenseAllowsFeature,
+  licensedModuleEnabled,
   LICENSE_TOKEN_KEY,
   LICENSE_LAST_SEEN_KEY,
   LICENSE_SERVER_STATUS_KEY,
@@ -167,6 +172,7 @@ const {
 } = require("./storage-security.cjs");
 const {
   describeKey: describeRendererMutationKey,
+  mayWriteKey: mayWriteRendererStorageKey,
   authorizeStorageBatch,
 } = require("./storage-mutation-policy.cjs");
 const { prepareCloudArchiveRestore, commitCloudArchiveRestore, archiveRestoreErrorCode } = require("./cloud-archive-restore.cjs");
@@ -208,6 +214,7 @@ const COMMERCE_SYNC_HASH_KEY = "__commerce_sync_hash";
 const COMMERCE_SYNC_AT_KEY = "__commerce_sync_at";
 const COMMERCE_SYNC_SOURCE_REVISION_KEY = "__commerce_sync_source_revision";
 const COMMERCE_SYNC_ERROR_KEY = "__commerce_sync_error";
+const COMMERCE_PUBLISHER_KEY = "__commerce_publisher";
 const MOBILE_NOTIFY_STATE_KEY = "__mobile_notify_state";
 const BRANCH_ACTIVATIONS_KEY = "__branch_license_activations";
 const BRANCH_LEGACY_SLOTS_KEY = "__branch_license_legacy_slots";
@@ -292,6 +299,7 @@ let isQuitting = false; // set once shutdown starts so late IPC never re-touches
 let projectionUpgradeWorker = null;
 let projectionUpgradeStatus = { state: "NOT_REQUIRED", percent: 100, processedRecords: 0, totalRecords: 0 };
 let projectionUpgradePeakRssBytes = 0;
+let einvoicingController = null;
 const printDocumentNames = new Map();
 const rendererSessions = new Map(); // key: webContents id → { userId, role }
 
@@ -343,6 +351,7 @@ const permissionTemplate = {
   alerts: { view: true },
   cashbox: { view: true, add: true, spend: true, editOpeningBalance: true },
   reports: { view: true },
+  einvoicing: { view: true, configure: true, submit: true, cancel: true },
 };
 
 if (process.platform === "win32") {
@@ -452,13 +461,23 @@ function sessionCanMutateModule(event, module, action = "add") {
   return Boolean(user.permissions?.[module]?.[action]);
 }
 
-// Maps a print route to the permission module that gates it. Quotations and
-// sales are both gated by salesInvoices (matches the renderer guards).
-function printModuleForRoute(route) {
-  const cleanRoute = normalizePrintRoute(route); // throws on unsupported routes
-  return cleanRoute.startsWith("/purchases/")
-    ? "purchaseInvoices"
-    : "salesInvoices";
+// Quotations and sales share the sales permission. Assigned staff also need
+// access to the document's branch before the privileged print window exists.
+function printAccessError(event, route) {
+  const user = getSessionUser(event);
+  if (!user) return "not_authenticated";
+  let cleanRoute;
+  try { cleanRoute = normalizePrintRoute(route); }
+  catch { return "invalid_route"; }
+  const module = cleanRoute.startsWith("/purchases/") ? "purchaseInvoices" : "salesInvoices";
+  if (!sessionCanViewModule(event, module)) return "not_authorized";
+  if (!assignedBranchId(user)) return null;
+  try {
+    const { invoice } = getInvoiceForPrint(cleanRoute);
+    return branchAccessAllowed(user, invoice.branchId) ? null : "branch_access_denied";
+  } catch (error) {
+    return error.message || "print_failed";
+  }
 }
 
 function getMachineMaterial() {
@@ -1129,7 +1148,7 @@ function updateCanonicalRecords(name, updates, rows) {
   }
 }
 
-function updateBranchStockRows(branchId, soldByProduct, rows, updatedAt) {
+function updateBranchStockRows(branchId, soldByProduct, rows, updatedAt, products) {
   const meta = readChunkMeta("branchStocks", rows);
   const apply = (source) => {
     const found = new Set();
@@ -1137,9 +1156,8 @@ function updateBranchStockRows(branchId, soldByProduct, rows, updatedAt) {
       const sold = row?.branchId === branchId ? soldByProduct.get(row.productId) : 0;
       if (!sold) return row;
       found.add(row.productId);
-      if (Number(row.quantity) + 1e-9 < sold) throw new Error("insufficient_branch_stock");
-      const remaining = Number(row.quantity) - sold;
-      return { ...row, quantity: Math.abs(remaining) < 1e-9 ? 0 : remaining, updatedAt };
+      const product=products.get(row.productId);
+      return {...require('./inventory-units.cjs').changeStockBaseUnits(product,row,-sold),updatedAt};
     });
     return { next, found };
   };
@@ -1235,7 +1253,8 @@ function touchesBranchStockIntegrity(rows) {
   )));
 }
 
-function assertPendingBranchStockIntegrity(rows) {
+function assertPendingAccountingIntegrity(rows) {
+  require("./cash-aggregate-safety.cjs").assertCashAggregate(openDatabase(), rows, readEffectiveCollection, readPendingRow);
   if (!touchesBranchStockIntegrity(rows)) return;
   assertBranchStockIntegrity(
     readEffectiveCollection("branchStocks", rows),
@@ -1804,6 +1823,11 @@ function getMfaPolicy() {
 function isFeatureLicensed(featureKey) {
   if (HW_E2E) return true;
   return licenseAllowsFeature(getLicenseStatus(), featureKey);
+}
+
+function isAccountingModuleEnabled(featureKey, legacyDefault) {
+  const settings = readJsonKey(`${STORE_PREFIX}settings`, {});
+  return licensedModuleEnabled(getLicenseStatus(), featureKey, settings?.features?.[featureKey], legacyDefault);
 }
 
 function isMfaFeatureLicensed() {
@@ -3699,6 +3723,24 @@ function buildCommerceSnapshot() {
 }
 
 let commerceSyncInFlight = false;
+function getCommercePublisher() {
+  const stored = readJsonKey(COMMERCE_PUBLISHER_KEY, null);
+  if (stored?.publisherId) return stored;
+  const state = { publisherId: crypto.randomUUID(), revision: 0, datasetHash: null };
+  if (!storageSet(COMMERCE_PUBLISHER_KEY, JSON.stringify(state))) throw new Error("publisher_state_unavailable");
+  return state;
+}
+
+function reserveCommercePublication(datasetHash) {
+  const prior = getCommercePublisher();
+  if (prior.datasetHash === datasetHash) return prior;
+  const revision = prior.revision + 1;
+  if (!Number.isSafeInteger(revision) || revision < 1) throw new Error("publisher_revision_exhausted");
+  const state = { ...prior, revision, datasetHash };
+  if (!storageSet(COMMERCE_PUBLISHER_KEY, JSON.stringify(state))) throw new Error("publisher_state_unavailable");
+  return state;
+}
+
 function commerceSourceRevision() {
   // Matches the base row AND its chunk rows. Watching only the base row was
   // correct while each collection was one blob, but a chunked collection's
@@ -3751,7 +3793,8 @@ async function syncCommerceOnline({ force = false } = {}) {
     // The plain-JSON retry covers the rollout window: a desktop that updates
     // before its portal does would otherwise break sync outright, which is
     // worse than the bug being fixed.
-    const body = JSON.stringify(snapshot);
+    const publication = reserveCommercePublication(snapshot.datasetHash);
+    const body = JSON.stringify({ ...snapshot, publisherId: publication.publisherId, publicationRevision: publication.revision });
     const post = (payload, gzip) =>
       fetch(`${REFERRAL_PORTAL_ORIGIN}/api/v1/sync/snapshot`, {
         method: "POST",
@@ -3781,7 +3824,8 @@ async function syncCommerceOnline({ force = false } = {}) {
         console.error(`[electron] mobile notification failed: ${e?.message || e}`);
       });
     } else {
-      const message = `http_${response.status}`;
+      const error = await response.json().catch(() => null);
+      const message = response.status === 409 && typeof error?.error?.code === "string" ? error.error.code : `http_${response.status}`;
       console.error(`[electron] commerce sync rejected by portal: ${message}`);
       storageSet(COMMERCE_SYNC_ERROR_KEY, JSON.stringify({ message, at: new Date().toISOString() }));
     }
@@ -3827,7 +3871,7 @@ async function verifyPassword(storedHash, password) {
   );
 }
 
-async function createOwner(username, password) {
+async function createOwner(username, password, prepareMigration = false) {
   const cleanUsername = normalizeUsername(username);
   if (!cleanUsername || !isPasswordLengthAllowed(password, 6)) {
     return { ok: false, error: "invalid_input" };
@@ -3851,8 +3895,20 @@ async function createOwner(username, password) {
     createdAt: new Date().toISOString(),
   };
 
-  setUsers([user, ...users]);
-  return { ok: true, user };
+  return openDatabase().transaction(() => {
+    const current = getUsers();
+    if (current.some(row => row.role === "owner" || row.username === cleanUsername)) return { ok: false, error: "owner_exists" };
+    if (prepareMigration) {
+      const names = ["products", "suppliers", "salesInvoices", "purchaseInvoices", "stockMovements", "cashEntries", "branchStocks"];
+      if (names.some(name => readEffectiveCollection(name).length)) return { ok: false, error: "import_destination_has_activity" };
+      writeJsonKey(`${STORE_PREFIX}products`, []);
+      writeJsonKey(`${STORE_PREFIX}suppliers`, []);
+      writeJsonKey(`${STORE_PREFIX}autoPartsStarterCatalogVersion`, Number.MAX_SAFE_INTEGER);
+      writeJsonKey(BRANCHES_STORAGE_KEY, getStoredBranchesForLicense());
+    }
+    setUsers([user, ...current]);
+    return { ok: true, user };
+  }).immediate();
 }
 
 function readLoginLocks() {
@@ -4792,6 +4848,9 @@ function getPrintSettings() {
 }
 
 function isPaidPrintFeatureEnabled(key, settings) {
+  if (key === "quotations") {
+    return licensedModuleEnabled(getLicenseStatus(), key, settings?.features?.[key], false);
+  }
   const status = getLicenseStatus();
   const licenseFeatures = status?.license?.features;
   if (!Array.isArray(licenseFeatures) || !licenseFeatures.includes(key))
@@ -5040,6 +5099,8 @@ function buildInvoicePrintHtml(route) {
     : [];
   const discount = Number(invoice.discount) || 0;
   const shippingFee = isSales ? Number(invoice.shippingFee) || 0 : 0;
+  const vat = isSales ? invoice.vat : undefined;
+  const itemsGross = invoice.total - shippingFee + discount - (vat?.mode === "exclusive" ? vat.amount : 0);
   const paymentLabel = isSales
     ? invoice.paymentType === "cash"
       ? "نقدي"
@@ -5417,16 +5478,11 @@ function buildInvoicePrintHtml(route) {
       <!-- الإجماليات -->
       <div class="totals-wrap">
         <div class="totals-box">
-          ${
-            discount > 0
-              ? `
-          <div class="total-row"><span>إجمالي البنود</span><span class="mono">${escapeHtml(formatCurrency(invoice.total - shippingFee + discount, settings.currency))}</span></div>
-          <div class="total-row discount-row"><span>خصم</span><span class="mono">- ${escapeHtml(formatCurrency(discount, settings.currency))}</span></div>
+          <div class="total-row"><span>إجمالي البنود</span><span class="mono">${escapeHtml(formatCurrency(itemsGross, settings.currency))}</span></div>
+          ${discount > 0 ? `<div class="total-row discount-row"><span>خصم</span><span class="mono">- ${escapeHtml(formatCurrency(discount, settings.currency))}</span></div>` : ""}
           ${shippingFee > 0 ? `<div class="total-row"><span>رسوم التوصيل</span><span class="mono">+ ${escapeHtml(formatCurrency(shippingFee, settings.currency))}</span></div>` : ""}
+          ${vat ? `<div class="total-row"><span>${vat.mode === "inclusive" ? "ضريبة القيمة المضافة المشمولة" : "ضريبة القيمة المضافة"} (${escapeHtml(String(vat.rate))}٪)</span><span class="mono">${escapeHtml(formatCurrency(vat.amount, settings.currency))}</span></div>` : ""}
           <div class="total-row bold-row"><span>إجمالي الفاتورة</span><span class="mono bold">${escapeHtml(formatCurrency(invoice.total, settings.currency))}</span></div>
-          `
-              : `<div class="total-row"><span>إجمالي البنود</span><span class="mono">${escapeHtml(formatCurrency(invoice.total - shippingFee, settings.currency))}</span></div>${shippingFee > 0 ? `<div class="total-row"><span>رسوم التوصيل</span><span class="mono">+ ${escapeHtml(formatCurrency(shippingFee, settings.currency))}</span></div>` : ""}<div class="total-row bold-row"><span>إجمالي الفاتورة</span><span class="mono bold">${escapeHtml(formatCurrency(invoice.total, settings.currency))}</span></div>`
-          }
           ${
             returnsTotal > 0
               ? `
@@ -5570,6 +5626,7 @@ function registerIpc() {
     redactStorageRowForExport,
     storageValueForRenderer,
   } = require("./storage-security.cjs");
+  const importArchiveNames = new Set(["openingBalances", "openingSettlements", "importReceipts"]);
 
   function ownerExistsInStore() {
     return getUsers().some((user) => user.role === "owner");
@@ -5578,7 +5635,7 @@ function registerIpc() {
   function canReadRendererStorage(event) {
     return (
       !ownerExistsInStore() ||
-      Boolean(getSession(event)) ||
+      Boolean(getSessionUser(event)) ||
       internalPrintWebContents.has(event.sender.id)
     );
   }
@@ -5592,23 +5649,51 @@ function registerIpc() {
     return Boolean(describeRendererMutationKey(String(key)));
   }
 
-  let purchaseRevision = 0;
-  const rendererPurchaseRevisions = new Map();
-  ipcMain.handle("storage:adopt-purchase", (event, revision) => {
-    if (!getSessionUser(event) || revision !== purchaseRevision) return false;
-    rendererPurchaseRevisions.set(event.sender.id, revision);
+  let financialRevision = 0;
+  const rendererFinancialRevisions = new Map();
+  ipcMain.handle("storage:adopt-financial-revision", (event, revision) => {
+    if (!getSessionUser(event) || revision !== financialRevision) return false;
+    rendererFinancialRevisions.set(event.sender.id, revision);
     return true;
   });
-  function authorizedRendererRows(event, entries) {
-    const financialNames = ["products", "purchaseInvoices", "branchStocks", "stockMovements", "cashEntries"];
-    if ((rendererPurchaseRevisions.get(event.sender.id) ?? 0) !== purchaseRevision && Object.keys(entries).some(key => financialNames.some(name => key === `${STORE_PREFIX}${name}` || key.startsWith(`${STORE_PREFIX}${name}#`)))) {
-      throw new Error("stale_purchase_snapshot");
+  function authorizedRendererRows(event, entries, { canonical = false } = {}) {
+    const financialNames = ["products", "customers", "suppliers", "purchaseInvoices", "salesInvoices", "branchStocks", "stockMovements", "cashEntries", "stockTransfers", "stocktakes", "deliveryOrders", "quotations", "auditLogs"];
+    if ((rendererFinancialRevisions.get(event.sender.id) ?? 0) !== financialRevision && Object.keys(entries).some(key => financialNames.some(name => key === `${STORE_PREFIX}${name}` || key.startsWith(`${STORE_PREFIX}${name}#`)))) {
+      throw new Error("stale_financial_snapshot");
     }
-    return authorizeStorageBatch(entries, {
-      user: getSessionUser(event),
+    const user = getSessionUser(event);
+    const canonicalEntries = canonical ? entries : rebaseBranchStorage(entries, user, storageGet, writeWholeChunkedRows);
+    const deliveryKey = `${STORE_PREFIX}deliveryOrders`;
+    if (!canonical && Object.hasOwn(canonicalEntries, deliveryKey) && mayWriteRendererStorageKey(user, deliveryKey)) {
+      const { preserveBostaOrders } = require("./bosta-order.cjs");
+      canonicalEntries[deliveryKey] = JSON.stringify(preserveBostaOrders(readEffectiveCollection("deliveryOrders"), JSON.parse(canonicalEntries[deliveryKey])));
+    }
+    const allowed = authorizeStorageBatch(canonicalEntries, {
+      user,
       read: storageGet,
       normalize: normalizeRendererStorageValue,
+      isFiscallyLocked: (invoiceId) => typeof einvoicingController !== "undefined" && Boolean(einvoicingController?.isFiscallyLocked(invoiceId, "salesInvoice")),
+      mayUseSahlPriceTiers: () => isAccountingModuleEnabled("multiSalePrices"),
     });
+    require("./financial-payments.cjs").assertPaymentHistory(openDatabase(), allowed, readEffectiveCollection, STORE_PREFIX);
+    return allowed;
+  }
+
+  function rendererStorageValue(key, value, branchView) {
+    const raw = storageValueForRenderer(key, value);
+    if (!branchView || key !== `${STORE_PREFIX}settings`) return raw;
+    return JSON.stringify({ ...JSON.parse(raw), openingBalance: 0 });
+  }
+
+  function committedRowsForRenderer(user, rows) {
+    return projectCommittedRows(user, rows, storageGet);
+  }
+
+  function productPatchesForRenderer(user, products, branchStockPatches) {
+    const branchId = assignedBranchId(user);
+    if (!branchId) return products;
+    const stocks = new Map(branchStockPatches.filter(row => row.branchId === branchId).map(row => [row.productId, row]));
+    return products.map(product => projectProductStock(product, stocks.get(product.id)));
   }
 
   // isRendererStorageKey, redactStorageRowForExport, storageValueForRenderer
@@ -5688,24 +5773,41 @@ function registerIpc() {
       event.returnValue = null;
       return;
     }
-    if (!isRendererStorageKey(key) || !describeRendererMutationKey(String(key)) || !canReadRendererStorage(event)) {
+    if (typeof key !== "string" || !isRendererStorageKey(key) || !describeRendererMutationKey(key) || !canReadRendererStorage(event)) {
       event.returnValue = null;
       return;
     }
+    const view = branchStorageView(getSessionUser(event), storageGet);
+    const name = describeRendererMutationKey(key).name;
+    if (importArchiveNames.has(name)) {
+      event.returnValue = null;
+      return;
+    }
+    if (view && scopedStorageCollections.has(name)) {
+      event.returnValue = view.rows(name)[key] ?? null;
+      return;
+    }
     const raw = storageGet(String(key));
-    event.returnValue = raw === null ? null : storageValueForRenderer(key, raw);
+    event.returnValue = raw === null ? null : rendererStorageValue(key, raw, view);
   });
   ipcMain.handle("storage:set", (event, key, value) => {
     if (!isRendererStorageKey(key) || !canMutateRendererStorage(event, key)) {
       return false;
     }
     try {
-      const allowed = authorizedRendererRows(event, { [String(key)]: value });
-      const normalized = allowed[String(key)];
-      if (normalized === undefined) return false;
-      assertPendingBranchStockIntegrity(allowed);
-      const saved = storageSet(String(key), normalized);
-      if (String(key) === `${STORE_PREFIX}users`) cleanupMfaForMissingUsers();
+      const db = openDatabase();
+      const saved = db.transaction(() => {
+        const allowed = authorizedRendererRows(event, { [String(key)]: value });
+        if (Object.keys(allowed).length === 0) return false;
+        assertPendingAccountingIntegrity(allowed);
+        const previous = queryProjection.captureChangedEntities(db, allowed);
+        for (const [rowKey, normalized] of Object.entries(allowed)) {
+          if (!storageSet(rowKey, normalized)) throw new Error("storage_write_failed");
+        }
+        queryProjection.syncChangedEntities(db, allowed, previous);
+        return true;
+      }).immediate();
+      if (saved && String(key) === `${STORE_PREFIX}users`) cleanupMfaForMissingUsers();
       return saved;
     } catch (error) {
       if (HW_E2E) console.error("[storage:set] rejected:", error?.message || error);
@@ -5719,13 +5821,28 @@ function registerIpc() {
     if (!hasOwnerSession(event) || !isRendererStorageKey(key) || !describeRendererMutationKey(String(key))) {
       return false;
     }
-    return storageRemove(String(key));
+    try {
+      return openDatabase().transaction(() => {
+        const removed = storageRemove(String(key));
+        queryProjection.invalidateChangedEntities(openDatabase(), { [String(key)]: null });
+        return removed;
+      })();
+    } catch {
+      return false;
+    }
   });
   ipcMain.handle("storage:clear-prefix", (event, prefix) => {
     if (String(prefix) !== STORE_PREFIX || !hasOwnerSession(event)) {
       return false;
     }
-    const cleared = storageClearPrefix(String(prefix));
+    const cleared = openDatabase().transaction(() => {
+      const result = storageClearPrefix(String(prefix));
+      // Explicit owner reset/restore replaces canonical business history.
+      // Canonical payment logs carry their IDs for replay after restoration.
+      openDatabase().exec("DROP TABLE IF EXISTS financial_payment_operations");
+      openDatabase().exec("DROP TABLE IF EXISTS financial_payment_intents");
+      return result;
+    })();
     cleanupMfaForMissingUsers();
     return cleared;
   });
@@ -5762,7 +5879,7 @@ function registerIpc() {
   ipcMain.handle("storage:get-batch", (event) => {
     if (!canReadRendererStorage(event)) return {};
     projectionQueriesAvailable();
-    rendererPurchaseRevisions.set(event.sender.id, purchaseRevision);
+    rendererFinancialRevisions.set(event.sender.id, financialRevision);
     const handlerStarted = performance.now();
     const queryStarted = performance.now();
     const exclusions = STARTUP_DEFERRED_COLLECTIONS.flatMap((name) => [
@@ -5778,17 +5895,25 @@ function registerIpc() {
     phase9Record("storage-batch-sql", queryStarted, { rows: rows.length });
     const buildStarted = performance.now();
     const result = {};
+    const view = branchStorageView(getSessionUser(event), storageGet);
     let valueBytes = 0;
     for (const row of rows) {
-      if (!isRendererStorageKey(row.key) || !describeRendererMutationKey(row.key)) continue;
+      const info = describeRendererMutationKey(row.key);
+      if (!isRendererStorageKey(row.key) || !info || importArchiveNames.has(info.name)) continue;
+      if (view && scopedStorageCollections.has(info.name)) continue;
       // The manifest and the tombstone still travel — they are two small rows
       // and the renderer needs them to know the ledger exists and how big it
       // is. Only the chunks holding the records are held back.
       if (isDeferredStartupValue(row.key)) {
         continue;
       }
-      result[row.key] = storageValueForRenderer(row.key, row.value);
+      result[row.key] = rendererStorageValue(row.key, row.value, view);
       valueBytes += result[row.key].length;
+    }
+    if (view) {
+      for (const name of scopedStorageCollections) {
+        if (!STARTUP_DEFERRED_COLLECTIONS.includes(name)) Object.assign(result, view.rows(name));
+      }
     }
     phase9Record("storage-batch-build", buildStarted, { rows: Object.keys(result).length, valueBytes });
     phase9Record("storage-batch-handler-total", handlerStarted, { valueBytes });
@@ -5800,16 +5925,19 @@ function registerIpc() {
   // per chunk — 633 of them on a five-year shop — which is slower than the
   // startup cost this whole arrangement removes.
   ipcMain.handle("storage:get-collection", (event, name) => {
-    if (!canReadRendererStorage(event)) return {};
-    const base = `${STORE_PREFIX}${String(name || "")}`;
-    if (!isRendererStorageKey(base) || !describeRendererMutationKey(base)) return {};
+    if (typeof name !== "string" || !canReadRendererStorage(event)) return {};
+    const base = `${STORE_PREFIX}${name}`;
+    const info = describeRendererMutationKey(base);
+    if (!isRendererStorageKey(base) || !info || info.suffix !== undefined || importArchiveNames.has(info.name)) return {};
+    const view = branchStorageView(getSessionUser(event), storageGet);
+    if (view && scopedStorageCollections.has(name)) return view.rows(name);
     const rows = openDatabase()
       .prepare("SELECT key, value FROM kv_store WHERE key = ? OR key LIKE ?")
       .all(base, `${base}#%`);
     const result = {};
     for (const row of rows) {
       if (!isRendererStorageKey(row.key) || !describeRendererMutationKey(row.key)) continue;
-      result[row.key] = storageValueForRenderer(row.key, row.value);
+      result[row.key] = rendererStorageValue(row.key, row.value, view);
     }
     return result;
   });
@@ -5822,11 +5950,13 @@ function registerIpc() {
     if (!projectionQueriesAvailable()) return null;
     const started = performance.now();
     const permissions = {
+      branchId: assignedBranchId(getSessionUser(event)),
       sales: sessionCanViewModule(event, "salesInvoices"),
       purchases: sessionCanViewModule(event, "purchaseInvoices"),
       cash: sessionCanViewModule(event, "cashbox"),
       customers: sessionCanViewModule(event, "customers"),
       suppliers: sessionCanViewModule(event, "suppliers"),
+      inventory: sessionCanViewModule(event, "inventory"),
     };
     try {
       const result = queryProjection.dashboard(openDatabase(), permissions);
@@ -5857,6 +5987,7 @@ function registerIpc() {
     const moduleName = QUERY_ENTITY_PERMISSIONS[entity];
     return Boolean(moduleName && sessionCanViewModule(event, moduleName));
   };
+  const branchQueryEntities = new Set(["salesInvoices", "purchaseInvoices", "quotations", "salesReturns", "purchaseReturns", "stockMovements"]);
   const cleanQueryInput = (payload) => ({
     page: Number(payload?.page) || 0,
     pageSize: Number(payload?.pageSize) || 30,
@@ -5875,6 +6006,8 @@ function registerIpc() {
     maxAmount: payload?.maxAmount,
     sort: String(payload?.sort || "").slice(0, 40),
     outstanding: Boolean(payload?.outstanding),
+    salesNet: payload?.salesNet === true,
+    salesMetric: ["total", "received", "remaining", "returns"].includes(payload?.salesMetric) ? payload.salesMetric : "",
   });
   ipcMain.handle("query:page", (event, entity, payload) => {
     const cleanEntity = String(entity || "");
@@ -5882,7 +6015,13 @@ function registerIpc() {
     if (!projectionQueriesAvailable()) return { ok: false, error: "projection_upgrade_required" };
     const started = performance.now();
     try {
-      const result = queryProjection.queryPage(openDatabase(), cleanEntity, cleanQueryInput(payload));
+      const filter = cleanQueryInput(payload);
+      const branchId = assignedBranchId(getSessionUser(event));
+      if (branchId && branchQueryEntities.has(cleanEntity)) {
+        if (filter.branchId && filter.branchId !== branchId) return { ok: false, error: "branch_access_denied" };
+        filter.branchId = branchId;
+      }
+      const result = queryProjection.queryPage(openDatabase(), cleanEntity, filter);
       return { ok: true, ...result, queryMs: Number((performance.now() - started).toFixed(3)), payloadBytes: Buffer.byteLength(JSON.stringify(result)) };
     } catch (error) {
       if (HW_E2E) console.error("[query:page]", error);
@@ -5896,15 +6035,32 @@ function registerIpc() {
     if (!projectionQueriesAvailable()) return { ok: false, error: "projection_upgrade_required" };
     const started = performance.now();
     try {
-      const row = queryProjection.recordDetail(openDatabase(), cleanEntity, cleanId);
-      return { ok: true, row, queryMs: Number((performance.now() - started).toFixed(3)), payloadBytes: row ? Buffer.byteLength(JSON.stringify(row)) : 0 };
+      const db = openDatabase();
+      const row = queryProjection.recordDetail(db, cleanEntity, cleanId);
+      const user = getSessionUser(event);
+      if (row && assignedBranchId(user) && branchQueryEntities.has(cleanEntity)) {
+        if (cleanEntity === "stockMovements") {
+          if (!branchStorageView(user, storageGet).visible(cleanEntity, row)) {
+            return { ok: false, error: "branch_access_denied" };
+          }
+        } else {
+          const originalEntity = cleanEntity === "salesReturns" ? "salesInvoices"
+            : cleanEntity === "purchaseReturns" ? "purchaseInvoices" : undefined;
+          const original = originalEntity ? queryProjection.recordDetail(db, originalEntity, row.originalInvoiceId) : row;
+          if (!branchAccessAllowed(user, original?.branchId)) return { ok: false, error: "branch_access_denied" };
+        }
+      }
+      const visibleRow = row && cleanEntity === "products" && assignedBranchId(user)
+        ? projectProductStock(row, readBranchStockRow(assignedBranchId(user), cleanId)) : row;
+      return { ok: true, row: visibleRow, queryMs: Number((performance.now() - started).toFixed(3)), payloadBytes: visibleRow ? Buffer.byteLength(JSON.stringify(visibleRow)) : 0 };
     } catch (error) {
       if (HW_E2E) console.error("[query:detail]", error);
       return { ok: false, error: "query_failed" };
     }
   });
   ipcMain.handle("query:global-search", (event, payload) => {
-    if (!getSessionUser(event)) return { ok: false, error: "not_authorized" };
+    const user = getSessionUser(event);
+    if (!user) return { ok: false, error: "not_authorized" };
     if (!projectionQueriesAvailable()) return { ok: false, error: "projection_upgrade_required", rows: [] };
     const started = performance.now();
     const permissions = {
@@ -5916,7 +6072,9 @@ function registerIpc() {
       quotations: sessionCanViewModule(event, "salesInvoices") && isPaidPrintFeatureEnabled("quotations", getPrintSettings()),
     };
     try {
-      const rows = queryProjection.search(openDatabase(), { q: String(payload?.q || "").slice(0, 200), limit: 30 }, permissions);
+      const rows = queryProjection.search(openDatabase(), {
+        q: String(payload?.q || "").slice(0, 200), limit: 30, branchId: assignedBranchId(user),
+      }, permissions);
       return { ok: true, rows, queryMs: Number((performance.now() - started).toFixed(3)), payloadBytes: Buffer.byteLength(JSON.stringify(rows)) };
     } catch (error) {
       if (HW_E2E) console.error("[query:global-search]", error);
@@ -5930,7 +6088,12 @@ function registerIpc() {
     if (!projectionQueriesAvailable()) return { ok: false, error: "projection_upgrade_required" };
     const started = performance.now();
     try {
-      const result = queryProjection.statement(openDatabase(), cleanKind, String(partyId || "").slice(0, 160), cleanQueryInput(payload));
+      const filter = cleanQueryInput(payload);
+      const branchId = assignedBranchId(getSessionUser(event));
+      if (branchId && filter.branchId && filter.branchId !== branchId) return { ok: false, error: "branch_access_denied" };
+      const result = queryProjection.statement(openDatabase(), cleanKind, String(partyId || "").slice(0, 160), {
+        ...filter, branchId: branchId || filter.branchId,
+      });
       return { ok: true, ...result, queryMs: Number((performance.now() - started).toFixed(3)), payloadBytes: Buffer.byteLength(JSON.stringify(result)) };
     } catch (error) {
       if (HW_E2E) console.error("[query:statement]", error);
@@ -5942,7 +6105,7 @@ function registerIpc() {
     const canSales=sessionCanViewModule(event,"salesInvoices");const canPurchases=sessionCanViewModule(event,"purchaseInvoices");
     if((kind==="customer"&&!canSales)||(kind==="supplier"&&!canPurchases)||(kind==="all"&&(!canSales||!canPurchases)))return {ok:false,error:"not_authorized"};
     if(!projectionQueriesAvailable())return {ok:false,error:"projection_upgrade_required"};
-    try{return {ok:true,...queryProjection.duesParties(openDatabase(),{kind,q:String(payload?.q||"").slice(0,200),direction:String(payload?.direction||""),page:payload?.page,pageSize:payload?.pageSize})};}
+    try{return {ok:true,...queryProjection.duesParties(openDatabase(),{kind,q:String(payload?.q||"").slice(0,200),direction:String(payload?.direction||""),page:payload?.page,pageSize:payload?.pageSize,branchId:assignedBranchId(getSessionUser(event))})};}
     catch(error){if(HW_E2E)console.error("[query:dues-parties]",error);return {ok:false,error:"query_failed"};}
   });
   ipcMain.handle("query:catalog-search", (event, entity, payload) => {
@@ -5954,6 +6117,7 @@ function registerIpc() {
       const rows = queryProjection.catalogSearch(openDatabase(), cleanEntity, {
         q: String(payload?.q || "").slice(0, 200),
         limit: Number(payload?.limit) || 20,
+        branchId: assignedBranchId(getSessionUser(event)),
       });
       return { ok: true, rows, queryMs: Number((performance.now() - started).toFixed(3)), payloadBytes: Buffer.byteLength(JSON.stringify(rows)) };
     } catch (error) {
@@ -5968,7 +6132,9 @@ function registerIpc() {
     if (!projectionQueriesAvailable()) return { ok: false, error: "projection_upgrade_required" };
     const started = performance.now();
     try {
-      const row = queryProjection.catalogDetail(openDatabase(), cleanEntity, cleanId);
+      const branchId = assignedBranchId(getSessionUser(event));
+      const detail = queryProjection.catalogDetail(openDatabase(), cleanEntity, cleanId, branchId);
+      const row = detail && branchId && cleanEntity === "products" ? projectProductStock(detail, readBranchStockRow(branchId, cleanId)) : detail;
       return { ok: true, row, queryMs: Number((performance.now() - started).toFixed(3)), payloadBytes: row ? Buffer.byteLength(JSON.stringify(row)) : 0 };
     } catch (error) {
       if (HW_E2E) console.error("[query:catalog-detail]", error);
@@ -5980,6 +6146,7 @@ function registerIpc() {
     const cleanBranchId = String(branchId || "").slice(0, 200);
     const cleanProductId = String(productId || "").slice(0, 200);
     if (!cleanBranchId || !cleanProductId) return { ok: false, error: "invalid_query" };
+    if (!branchAccessAllowed(getSessionUser(event), cleanBranchId)) return { ok: false, error: "branch_access_denied" };
     try {
       return { ok: true, row: readBranchStockRow(cleanBranchId, cleanProductId) };
     } catch (error) {
@@ -5991,7 +6158,7 @@ function registerIpc() {
   // Kept as a directly comparable profiler during Phase 11; not exposed by
   // preload. Production dashboard traffic uses the worker-backed handler.
   ipcMain.handle("storage:get-dashboard-summary-sync-profile", (event) => {
-    if (!canReadRendererStorage(event)) return null;
+    if (!canReadRendererStorage(event) || assignedBranchId(getSessionUser(event))) return null;
     const canSales = sessionCanViewModule(event, "salesInvoices");
     const canPurchases = sessionCanViewModule(event, "purchaseInvoices");
     const canCash = sessionCanViewModule(event, "cashbox");
@@ -6071,12 +6238,16 @@ function registerIpc() {
     const deadStockValue = activeProducts
       .filter((product) => Number(product.quantity || 0) > 0 && !soldRecently.has(product.id))
       .reduce((sum, product) => sum + Number(product.quantity || 0) * Number(product.avgCost ?? product.purchasePrice ?? 0), 0);
-    const receivables = sales.reduce((sum, invoice) => sum + (
-      !invoice.cancelled && !invoice.collectOnDelivery
-        ? Number(invoice.remaining || 0) - Number(invoice.overpayment || 0) : 0
-    ), 0);
-    const payables = purchases.reduce((sum, invoice) =>
-      sum + Number(invoice.remaining || 0) - Number(invoice.overpayment || 0), 0);
+    const partyObligations = (invoices, partyKey) => {
+      const balances = new Map();
+      for (const invoice of invoices) {
+        const party = invoice[partyKey];
+        balances.set(party, (balances.get(party) || 0) + Number(invoice.remaining || 0) - Number(invoice.overpayment || 0));
+      }
+      return [...balances.values()].reduce((sum, balance) => sum + Math.max(0, balance), 0);
+    };
+    const receivables = partyObligations(sales.filter((invoice) => !invoice.cancelled && !invoice.collectOnDelivery), "customerId");
+    const payables = partyObligations(purchases, "supplierId");
     const account = validSales.filter((invoice) => Number(invoice.remaining || 0) > 0);
     const overdue = account.filter((invoice) => invoice.paymentDueDate && dateKey(invoice.paymentDueDate) < today)
       .sort((left, right) => String(left.paymentDueDate).localeCompare(String(right.paymentDueDate)));
@@ -6104,7 +6275,7 @@ function registerIpc() {
         deadStockValue,
         receivables: canCustomers ? receivables : 0,
         payables: canSuppliers ? payables : 0,
-        cashBalance: canCash ? Number(settings.openingBalance || 0) + cash.reduce((sum, row) => sum + Number(row.amount || 0), 0) : 0,
+        cashBalance: canCash ? moneySum([Number(settings.openingBalance || 0), ...cash.map((row) => Number(row.amount || 0))]) : 0,
       },
       accounts: { total: account.reduce((sum, row) => sum + Number(row.remaining || 0), 0), count: account.length, overdueCount: overdue.length, overdueTotal: overdue.reduce((sum, row) => sum + Number(row.remaining || 0), 0), overdue: overdue.slice(0, 8) },
       chartData,
@@ -6116,26 +6287,104 @@ function registerIpc() {
     return result;
   });
 
-  ipcMain.handle("storage:set-batch", (event, entries) => {
+  const FINANCIAL_MUTATION_KIND = "financial-mutation";
+  function financialMutationDocument(receipt, user) {
+    const document = readEffectiveCollection(receipt.entity).find(row => row.id === receipt.documentId);
+    const view = branchStorageView(user, storageGet);
+    if (document && view && !view.visible(receipt.entity, document)) throw new Error("branch_access_denied");
+    return document;
+  }
+  ipcMain.handle("storage:set-batch", (event, entries, mutation) => {
     if (!entries || typeof entries !== "object") return false;
     try {
+      const db = openDatabase();
       let usersWereUpdated = false;
-      const allowed = authorizedRendererRows(event, entries);
-      assertPendingBranchStockIntegrity(allowed);
-      const tx = openDatabase().transaction(() => {
-        const previousProjectionRows = queryProjection.captureChangedEntities(openDatabase(), allowed);
+      const saved = db.transaction(() => {
+        let operation, receipt, mutationUser;
+        if (mutation !== undefined) {
+          mutationUser = getSessionUser(event);
+          const { operationId, entity, documentId } = mutation ?? {};
+          if (!mutationUser || typeof operationId !== "string" || typeof documentId !== "string" ||
+              !["salesInvoices", "purchaseInvoices", "salesReturns", "purchaseReturns", "cashEntries"].includes(entity)) return false;
+          operation = invoiceOperation(db, FINANCIAL_MUTATION_KIND, mutationUser.id, {
+            operationId, invoice: { entity, documentId, entries },
+          });
+          const recovered = operation.read();
+          if (recovered) {
+            financialMutationDocument(recovered, mutationUser);
+            return true;
+          }
+        }
+        const allowed = authorizedRendererRows(event, entries);
+        assertPendingAccountingIntegrity(allowed);
+        if (operation) {
+          const { entity, documentId } = mutation;
+          const document = readEffectiveCollection(entity, allowed).find(row => row.id === documentId);
+          if (!document) return false;
+          if (entity === "cashEntries") {
+            const previousCash = readEffectiveCollection("cashEntries");
+            const action = document.type === "manual-add" && document.amount > 0 ? "cash_manual_add"
+              : document.type === "manual-remove" && document.amount < 0 ? "cash_manual_remove"
+              : document.type === "adjustment" && !document.referenceId
+                ? document.amount >= 0 ? "cash_manual_add" : "cash_manual_remove"
+                : undefined;
+            const alreadyAudited = readEffectiveCollection("auditLogs").some(row => row.cashEntryId === documentId);
+            const audits = readEffectiveCollection("auditLogs", allowed).filter(row => row.cashEntryId === documentId);
+            if (previousCash.some(row => row.id === documentId) || alreadyAudited || !action || audits.length !== 1 ||
+                audits[0].action !== action || audits[0].entityLabel !== document.description ||
+                audits[0].details !== `المبلغ ${Math.abs(document.amount)}` ||
+                audits[0].userId !== mutationUser.id || document.createdByUserId !== mutationUser.id) {
+              throw new Error("invalid_manual_cash_audit");
+            }
+            requireBranchAccess(mutationUser, document.branchId);
+          } else if (assignedBranchId(mutationUser)) {
+            const invoiceEntity = entity.startsWith("sales") ? "salesInvoices" : "purchaseInvoices";
+            const original = readEffectiveCollection(invoiceEntity).find(row => row.id === (document.originalInvoiceId || documentId));
+            requireBranchAccess(mutationUser, original?.branchId);
+            if (entity === invoiceEntity) requireBranchAccess(mutationUser, document.branchId);
+          }
+          if (entity === "salesReturns") {
+            const original = readEffectiveCollection("salesInvoices").find(row => row.id === document.originalInvoiceId);
+            const settled = readEffectiveCollection("salesInvoices", allowed).find(row => row.id === document.originalInvoiceId);
+            const previousReturns = readEffectiveCollection("salesReturns");
+            if (previousReturns.some(row => row.id === documentId)) throw new Error("sales_return_already_recorded");
+            require("./sales-return-settlement.cjs").validateSalesReturnSettlement({
+              original, settled, returned: document, previousReturns,
+              cashEntries: readEffectiveCollection("cashEntries"),
+              postedEntries: readEffectiveCollection("cashEntries", allowed),
+            });
+          }
+          receipt = { entity, documentId };
+        }
+        const previousProjectionRows = queryProjection.captureChangedEntities(db, allowed);
         for (const [key, value] of Object.entries(allowed)) {
           getStmtSet().run(String(key), value, new Date().toISOString());
           if (String(key) === `${STORE_PREFIX}users`) usersWereUpdated = true;
         }
-        queryProjection.syncChangedEntities(openDatabase(), allowed, previousProjectionRows);
-      });
-      tx();
+        queryProjection.syncChangedEntities(db, allowed, previousProjectionRows);
+        operation?.record(receipt);
+        return true;
+      }).immediate();
       if (usersWereUpdated) cleanupMfaForMissingUsers();
-      return true;
+      return saved;
     } catch (error) {
       if (HW_E2E) console.error("[storage:set-batch] rejected:", error?.message || error);
       return false;
+    }
+  });
+
+  ipcMain.handle("storage:financial-mutation-receipt", (event, operationId) => {
+    const user = getSessionUser(event);
+    if (!user) return { ok: false };
+    try {
+      const db = openDatabase();
+      const receipt = recoverInvoiceOperation(db, FINANCIAL_MUTATION_KIND, user.id, operationId);
+      if (!receipt) return { ok: true };
+      const document = financialMutationDocument(receipt, user);
+      return { ok: true, document: document ?? null };
+    } catch (error) {
+      if (HW_E2E) console.error("[storage:financial-mutation-receipt]", error.message);
+      return { ok: false };
     }
   });
 
@@ -6156,14 +6405,40 @@ function registerIpc() {
     `${STORE_PREFIX}quotations`,
   ];
 
+  const { invoiceOperation, recoverInvoiceOperation, durableOperation } = require("./invoice-operations.cjs");
+  function replayInvoiceCreate(kind, db, invoice, user) {
+    const entity = kind === "sale" ? "salesInvoices" : "purchaseInvoices";
+    queryProjection.ensureEntity(db, entity);
+    const current = queryProjection.recordDetail(db, entity, invoice.id);
+    if (!current) {
+      return { ok: false, error: "invoice_receipt_unavailable" };
+    }
+    requireBranchAccess(user, current.branchId);
+    requireBranchAccess(user, invoice.branchId);
+    return { ok: true, invoice, replayed: true, revision: financialRevision };
+  }
+  function recoverInvoiceCreate(event, kind, operationId) {
+    const db = openDatabase();
+    const user = getSessionUser(event);
+    const invoice = recoverInvoiceOperation(db, kind, user.id, operationId);
+    return invoice ? replayInvoiceCreate(kind, db, invoice, user) : { ok: false, error: "invoice_operation_not_found" };
+  }
+  function postingShift(user, branchId, requestedId) {
+    return selectPostingShift(readEffectiveCollection("shifts"), user, branchId, requestedId);
+  }
+
   ipcMain.handle("purchases:create", (event, command) => {
     if (!sessionCanMutateModule(event, "purchaseInvoices", "add")) return { ok: false, error: "not_authorized" };
     try {
+      if (command?.recoverOperationId !== undefined) return recoverInvoiceCreate(event, "purchase", command.recoverOperationId);
       const input = command?.invoice;
       if (!input || !Array.isArray(input.lines) || !input.lines.length || input.lines.length > 500) throw new Error("invalid_purchase");
       assertMoney(command);
       if (!Number.isFinite(input.total) || input.total < 0 || !Number.isFinite(input.amountPaid) || input.amountPaid < 0) throw new Error("invalid_purchase_money");
       const db = openDatabase(), user = getSessionUser(event);
+      const operation = invoiceOperation(db, "purchase", user.id, command);
+      const previousReceipt = operation?.read();
+      if (previousReceipt) return replayInvoiceCreate("purchase", db, previousReceipt, user);
       const createdAt = new Date().toISOString(), rows = {};
       let invoice, productPatches, branchStockPatches, movements, cashEntries, auditEntries;
       // Test hooks are disabled outside the isolated hardening runtime.
@@ -6191,13 +6466,17 @@ function registerIpc() {
           const product = products.get(raw.productId) || queryProjection.catalogDetail(db, "products", raw.productId);
           if (!product || product.archived) throw new Error("product_not_found");
           products.set(product.id, product);
-          return { ...raw, productName: product.name, subtotal: raw.quantity * raw.price };
+          return { ...raw, productName: product.name, subtotal: moneyMultiply(raw.quantity, raw.price) };
         });
-        const total = lines.reduce((sum, line) => sum + line.subtotal, 0);
+        const total = moneySum(lines.map((line) => line.subtotal));
         if (!Number.isFinite(total) || Math.abs(total - input.total) > 0.01) throw new Error("invalid_total");
-        const paid = Math.min(input.amountPaid, total), remaining = Math.max(0, total - paid);
-        invoice = { ...input, id, lines, total, supplierName: supplier.name, amountPaid: paid, remaining,
-          overpayment: Math.max(0, input.amountPaid - total) || undefined,
+        const paid = Math.min(input.amountPaid, total), remaining = Math.max(0, moneySubtract(total, paid));
+        const branches = readJsonKey(`${STORE_PREFIX}branches`, []).filter(row => row.active !== false);
+        const branchId = input.branchId || user.branchId || branches.find(row => row.isMain)?.id || branches[0]?.id;
+        if (branchId && !branches.some(row => row.id === branchId)) throw new Error("branch_not_found");
+        requireBranchAccess(user, branchId);
+        invoice = { ...input, branchId, id, lines, total, supplierName: supplier.name, amountPaid: paid, remaining,
+          overpayment: Math.max(0, moneySubtract(input.amountPaid, total)) || undefined,
           status: total <= 0 ? "paid" : paid <= 0 ? "unpaid" : paid >= total ? "paid" : "partial", createdAt };
         assertMoney(invoice);
         appendChunkedRows("purchaseInvoices", [invoice], rows);
@@ -6224,9 +6503,6 @@ function registerIpc() {
         }
         assertMoney([...products.values()]);
         updateCatalogProducts(products, rows);
-        const branches = readJsonKey(`${STORE_PREFIX}branches`, []).filter(row => row.active !== false);
-        const branchId = input.branchId || branches.find(row => row.isMain)?.id || branches[0]?.id;
-        if (branches.length && !branches.some(row => row.id === branchId)) throw new Error("branch_not_found");
         branchStockPatches = [];
         if (branchId) {
           const stock = readJsonKey(`${STORE_PREFIX}branchStocks`, []);
@@ -6238,7 +6514,7 @@ function registerIpc() {
           }
           writeWholeChunkedRows("branchStocks", stock, rows);
         }
-        movements = lines.map(line => ({ id: `mov_p_${crypto.randomUUID()}`, productId: line.productId, productName: line.productName, type: "purchase", quantity: line.quantity, reason: `Purchase ${input.invoiceNumber}`, referenceId: id, referenceType: "purchase", date: input.date }));
+        movements = lines.map(line => ({ id: `mov_p_${crypto.randomUUID()}`, productId: line.productId, productName: line.productName, type: "purchase", quantity: line.quantity, reason: `Purchase ${input.invoiceNumber}`, referenceId: id, referenceType: "purchase", branchId, date: input.date }));
         appendChunkedRows("stockMovements", movements, rows);
         Object.assign(previous, queryProjection.captureChangedEntities(db, Object.fromEntries(Object.entries(rows).filter(([key]) => !key.includes("purchaseInvoices")))));
         write(["products"]);
@@ -6246,11 +6522,12 @@ function registerIpc() {
         write(["branchStocks", "stockMovements"]);
         checkpoint("after_stock");
         checkpoint("before_cash");
-        const shiftId = readJsonKey(`${STORE_PREFIX}shifts`, []).find(row => row.status === "open" && row.cashierId === user.id)?.id;
+        const shiftId = postingShift(user, branchId);
         cashEntries = input.amountPaid > 0 ? [{ id: `cash_p_${crypto.randomUUID()}`, type: "purchase-payment", amount: -input.amountPaid, description: `Purchase ${input.invoiceNumber} ? ${supplier.name}`, referenceId: id, date: input.date, createdByUserId: user.id, shiftId, createdAt }] : [];
         if (cashEntries.length) appendChunkedRows("cashEntries", cashEntries, rows);
         const cashPrevious = queryProjection.captureChangedEntities(db, Object.fromEntries(Object.entries(rows).filter(([key]) => key.includes("cashEntries"))));
         Object.assign(previous, cashPrevious);
+        assertPendingAccountingIntegrity(rows);
         write(["cashEntries"]);
         checkpoint("after_cash");
         checkpoint("before_supplier_balance");
@@ -6258,7 +6535,6 @@ function registerIpc() {
         auditEntries = [{ id: `audit_${crypto.randomUUID()}`, action: "invoice_purchase_created", entityLabel: invoice.invoiceNumber, userId: user.id, userName: user.name, timestamp: createdAt }];
         writeWholeChunkedRows("auditLogs", [...auditEntries, ...readJsonKey(`${STORE_PREFIX}auditLogs`, [])].slice(0, 1000), rows);
         write(["auditLogs"]);
-        assertPendingBranchStockIntegrity(rows);
         queryProjection.syncChangedEntities(db, rows, previous);
         // Legacy/empty manifests may have invalidated owned projections before
         // this command. Rebuild only this purchase's entities within its commit.
@@ -6271,16 +6547,972 @@ function registerIpc() {
           try { queryProjection.ensureEntity(db, entity); } catch { queryProjection.rebuildEntity(db, entity); }
         }
         queryProjection.adoptCurrentProjection(db);
+        operation?.record(invoice);
         checkpoint("before_commit");
         productPatches = [...products.values()].map(({ id, quantity, avgCost, purchasePrice, expiryDate }) => ({ id, quantity, avgCost, purchasePrice, expiryDate }));
       }).immediate();
-      purchaseRevision += 1;
+      financialRevision += 1;
+      if (HW_E2E && (command.failureStage === "after_commit_before_response" || process.env.PARTFLOW_FIN02_FAIL_STAGE === "after_commit_before_response")) {
+        return { ok: false, error: "invoice_reply_lost" };
+      }
       checkpoint("after_commit_before_response");
-      return { ok: true, revision: purchaseRevision, invoice, productPatches, branchStockPatches, movements, cashEntries, auditEntries, committedRows: rows };
+      return { ok: true, revision: financialRevision, invoice, productPatches: productPatchesForRenderer(user, productPatches, branchStockPatches), branchStockPatches, movements, cashEntries, auditEntries, committedRows: committedRowsForRenderer(user, rows) };
     } catch (error) {
       if (HW_E2E) console.error("[purchases:create] rejected:", error.message);
       return { ok: false, error: error.message || "purchase_failed" };
     }
+  });
+
+  ipcMain.handle("payments:record", (event, command) => {
+    let effectiveCommand = command;
+    const kind = command?.kind;
+    if (!["sale", "purchase"].includes(kind)) return { ok: false, error: "invalid_payment_request" };
+    const entity = kind === "sale" ? "salesInvoices" : "purchaseInvoices";
+    if (!sessionCanMutateModule(event, entity, kind === "sale" ? "receive" : "pay")) return { ok: false, error: "not_authorized" };
+    const user = getSessionUser(event);
+    if (!user) return { ok: false, error: "not_authorized" };
+    try {
+      const db = openDatabase();
+      const invoice = readEffectiveCollection(entity).find(row => row.id === command?.invoiceId);
+      if (!invoice) throw new Error("invoice_not_found");
+      if (!branchAccessAllowed(user, invoice.branchId)) return { ok: false, committed: false, error: "branch_access_denied" };
+      effectiveCommand = require("./financial-payments.cjs").reservePayment(db, command, user);
+      const timestamp = new Date().toISOString();
+      const checkpoint = stage => {
+        if (!HW_E2E) return;
+        if (command.failureStage === stage) throw new Error(`Injected payment failure: ${stage}`);
+        if (process.env.PARTFLOW_PAYMENT_KILL_STAGE === stage) {
+          if (process.env.PARTFLOW_PAYMENT_MARKER) fs.writeFileSync(process.env.PARTFLOW_PAYMENT_MARKER, stage);
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);
+          throw new Error("termination_hook_timeout");
+        }
+      };
+      return require("./financial-payments.cjs").commitPayment(db, effectiveCommand, {
+        actor: user, timestamp, shiftId: postingShift(user, invoice.branchId), checkpoint,
+        readCash: id => readEffectiveCollection("cashEntries").find(entry => entry.id === id),
+        readAudit: id => readEffectiveCollection("auditLogs").find(entry => entry.id === id),
+        readInvoice: (paymentKind, id) => {
+          const name = paymentKind === "sale" ? "salesInvoices" : "purchaseInvoices";
+          try { queryProjection.ensureEntity(db, name); } catch { queryProjection.rebuildEntity(db, name); }
+          return readEffectiveCollection(name).find(item => item.id === id);
+        },
+        validateInvoice: (invoice, request) => {
+          if (request.kind === "sale" && invoice.collectOnDelivery && invoice.deliveryMethod === "branch_driver" && request.amount >= invoice.remaining && readEffectiveCollection("deliveryOrders").some(order => order.invoiceId === invoice.id && order.method === "branch_driver" && order.shippingFee > 0 && !order.driverFeePaidAt)) throw new Error("driver_delivery_settlement_required");
+        },
+        snapshot: paymentKind => {
+          const names = [paymentKind === "sale" ? "salesInvoices" : "purchaseInvoices", "cashEntries", "auditLogs"];
+          return Object.fromEntries(db.prepare("SELECT key,value FROM kv_store").all().filter(row => names.some(name => row.key === STORE_PREFIX + name || row.key.startsWith(STORE_PREFIX + name + "#"))).map(row => [row.key, row.value]));
+        },
+        write: (paymentKind, invoice, cash, audit, point) => {
+          const name = paymentKind === "sale" ? "salesInvoices" : "purchaseInvoices";
+          const rows = {};
+          updateCanonicalRecords(name, new Map([[invoice.id, invoice]]), rows);
+          appendChunkedRows("cashEntries", [cash], rows);
+          appendChunkedRows("auditLogs", [audit], rows);
+          // These rows were constructed from canonical data inside this command,
+          // not supplied by a renderer snapshot or a renderer revision.
+          const allowed = authorizeStorageBatch(rows, { user, read: storageGet, normalize: normalizeRendererStorageValue });
+          require("./financial-payments.cjs").assertPaymentHistory(db, allowed, readEffectiveCollection, STORE_PREFIX);
+          assertPendingAccountingIntegrity(allowed);
+          const previous = queryProjection.captureChangedEntities(db, allowed);
+          for (const [collection, stage] of [[name, "after_invoice"], ["cashEntries", "after_cash"], ["auditLogs", "after_audit"]]) {
+            for (const [key, value] of Object.entries(allowed)) if (key === STORE_PREFIX + collection || key.startsWith(STORE_PREFIX + collection + "#")) getStmtSet().run(key, value, timestamp);
+            point(stage);
+          }
+          queryProjection.syncChangedEntities(db, allowed, previous);
+          for (const collection of [name, "cashEntries"]) {
+            try { queryProjection.ensureEntity(db, collection); } catch { queryProjection.rebuildEntity(db, collection); }
+          }
+          queryProjection.adoptCurrentProjection(db);
+          point("after_projection");
+          return allowed;
+        },
+      });
+    } catch (error) {
+      if (HW_E2E) console.error("[payments:record] rejected:", error.message);
+      let committed;
+      try {
+        const hasLog = readEffectiveCollection(entity).some(invoice => invoice.paymentLog?.some(log => log.operationId === effectiveCommand.operationId));
+        committed = require("./financial-payments.cjs").rejectUncommittedIntent(openDatabase(), effectiveCommand, user, hasLog);
+      } catch { /* Unknown outcome must retain the recovery intent. */ }
+      return { ok: false, committed, error: error.message || "payment_failed" };
+    }
+  });
+
+  ipcMain.handle("payments:acknowledge-visible", (event, input) => {
+    const user = getSessionUser(event);
+    if (!user || typeof input?.operationId !== "string") return { ok: false };
+    try { return require("./financial-payments.cjs").acknowledgePayment(openDatabase(), input.operationId, user); }
+    catch { return { ok: false }; }
+  });
+
+  ipcMain.handle("shipping:settle-cod", (event, command) => {
+    if (!sessionCanMutateModule(event, "salesInvoices", "receive")) return { ok: false, error: "not_authorized" };
+    if (!projectionQueriesAvailable()) return { ok: false, error: "projection_upgrade_required" };
+    const user = getSessionUser(event);
+    if (!user) return { ok: false, error: "not_authorized" };
+    const paymentMethod = command?.paymentMethod || "cash";
+    if (!["cash", "card", "instapay", "vodafone"].includes(paymentMethod)) return { ok: false, error: "payment_method_unavailable" };
+    try {
+      const db = openDatabase();
+      return db.transaction(() => {
+        const orders = readEffectiveCollection("deliveryOrders");
+        const order = orders.find((item) => item.id === command?.orderId);
+        if (!order) throw new Error("order_not_found");
+        const invoice = queryProjection.recordDetail(db, "salesInvoices", order.invoiceId);
+        if (invoice) requireBranchAccess(user, invoice.branchId);
+        if (order.branchId) requireBranchAccess(user, order.branchId);
+        queryProjection.ensureEntity(db, "cashEntries");
+        const cashSource = readChunkMeta("cashEntries");
+        let payoutEntry;
+        if (order.driverFeePaidAt || order.driverFeeCashEntryId) {
+          const recordedCash = cashSource.legacy || (Number.isInteger(order.driverFeeCashChunkIndex)
+            ? JSON.parse(storageGet(businessChunkKey("cashEntries", order.driverFeeCashChunkIndex)) || "[]")
+            : readEffectiveCollection("cashEntries"));
+          payoutEntry = recordedCash.find((entry) => entry.referenceId === `driver-delivery:${order.id}` && entry.amount < 0);
+          if (!payoutEntry && !cashSource.legacy && Number.isInteger(order.driverFeeCashChunkIndex)) {
+            // Legacy renderer rewrites can relocate an older cash row.
+            payoutEntry = readEffectiveCollection("cashEntries").find((entry) => entry.referenceId === `driver-delivery:${order.id}` && entry.amount < 0);
+          }
+        }
+        const timestamp = new Date().toISOString();
+        const result = calculateDeliverySettlement({ order, invoice, payoutEntry, paymentMethod, timestamp, makeId: (prefix) => `${prefix}_${crypto.randomUUID()}` });
+        if (result.driverFeePaid > 0) {
+          if (!sessionCanMutateModule(event, "cashbox", "spend")) throw new Error("driver_payout_not_authorized");
+          if (!readEffectiveCollection("drivers").some((driver) => driver.id === order.driverId)) throw new Error("driver_not_found");
+        }
+        const shiftId = postingShift(user, invoice?.branchId || order.branchId);
+        const cashEntries = result.cashEntries.map((entry) => ({ ...entry, createdAt: timestamp, createdByUserId: user.id, ...(shiftId ? { shiftId } : {}) }));
+        const rows = {};
+        if (result.amount > 0) {
+          const salesSource = readChunkMeta("salesInvoices");
+          if (salesSource.legacy) rows[`${STORE_PREFIX}salesInvoices`] = JSON.stringify(salesSource.legacy.map((item) => item.id === invoice.id ? result.invoice : item));
+          else updateCanonicalRecords("salesInvoices", new Map([[invoice.id, result.invoice]]), rows);
+        }
+        if (cashSource.legacy) rows[`${STORE_PREFIX}cashEntries`] = JSON.stringify([...cashSource.legacy, ...cashEntries]);
+        else appendChunkedRows("cashEntries", cashEntries, rows);
+        const settledOrder = result.driverFeePaid > 0 ? { ...result.order, driverFeeCashChunkIndex: cashSource.legacy ? 0 : Math.floor((cashSource.total + cashEntries.length - 1) / BUSINESS_CHUNK_SIZE) } : result.order;
+        rows[`${STORE_PREFIX}deliveryOrders`] = JSON.stringify(orders.map((item) => item.id === order.id ? settledOrder : item));
+        const audit = { id: `audit_${crypto.randomUUID()}`, action: "invoice_sale_updated", entityLabel: invoice.invoiceNumber,
+          details: `توريد ${order.orderNumber}: ${result.amount} — صرف أجر السائق: ${result.driverFeePaid}`, timestamp, userId: user.id, userName: user.name || user.username };
+        appendChunkedRows("auditLogs", [audit], rows);
+        const allowed = authorizedRendererRows(event, rows, { canonical: true });
+        assertPendingAccountingIntegrity(allowed);
+        const previous = queryProjection.captureChangedEntities(db, allowed);
+        for (const [key, value] of Object.entries(allowed)) getStmtSet().run(key, value, timestamp);
+        queryProjection.syncChangedEntities(db, allowed, previous);
+        return { ok: true, ...result, order: settledOrder, cashEntries, auditEntries: [audit], committedRows: committedRowsForRenderer(user, allowed) };
+      })();
+    } catch (error) {
+      if (HW_E2E) console.error("[shipping:settle-cod] rejected:", error.message);
+      return { ok: false, error: error.message || "delivery_settlement_failed" };
+    }
+  });
+
+  function stockAdjustmentRecovery(db, user) {
+    db.exec(`CREATE TABLE IF NOT EXISTS pending_stock_adjustments (
+      actor_id TEXT NOT NULL, branch_scope TEXT NOT NULL, operation_id TEXT NOT NULL, intent TEXT NOT NULL,
+      PRIMARY KEY (actor_id, branch_scope)
+    )`);
+    const scope = [user.id, assignedBranchId(user) || ""];
+    return {
+      read: () => db.prepare("SELECT intent FROM pending_stock_adjustments WHERE actor_id = ? AND branch_scope = ?").get(...scope),
+      record: intent => db.prepare("INSERT INTO pending_stock_adjustments VALUES (?, ?, ?, ?)").run(...scope, intent.operationId, JSON.stringify(intent)),
+      acknowledge: id => db.prepare("DELETE FROM pending_stock_adjustments WHERE actor_id = ? AND branch_scope = ? AND operation_id = ?").run(...scope, id),
+    };
+  }
+
+  ipcMain.handle("inventory:pending-adjustment", event => {
+    if (!sessionCanMutateModule(event, "inventory", "adjust")) return { ok: false, error: "not_authorized" };
+    const row = stockAdjustmentRecovery(openDatabase(), getSessionUser(event)).read();
+    return { ok: true, intent: row ? JSON.parse(row.intent) : undefined };
+  });
+
+  ipcMain.handle("inventory:acknowledge-adjustment", (event, operationId) => {
+    if (!sessionCanMutateModule(event, "inventory", "adjust") || typeof operationId !== "string") return false;
+    stockAdjustmentRecovery(openDatabase(), getSessionUser(event)).acknowledge(operationId);
+    return true;
+  });
+
+  ipcMain.handle("inventory:adjust", (event, command) => {
+    if (!sessionCanMutateModule(event, "inventory", "adjust")) return {ok:false,error:"not_authorized"};
+    const user = getSessionUser(event);
+    if (!user || !command || typeof command.productId !== "string" || typeof command.reason !== "string" || !command.reason.trim()) return {ok:false,error:"invalid_stock_adjustment"};
+    if (typeof command.delta !== "number" || !Number.isFinite(command.delta) ||
+        (command.looseDelta !== undefined && (typeof command.looseDelta !== "number" || !Number.isFinite(command.looseDelta)))) {
+      return { ok: false, error: "invalid_stock_adjustment" };
+    }
+    try {
+      const db = openDatabase();
+      const branchId = assignedBranchId(user);
+      const result = db.transaction(() => {
+        const intent = {
+          operationId: command.operationId, productId: command.productId, delta: command.delta,
+          looseDelta: command.looseDelta ?? 0, reason: command.reason.trim(),
+        };
+        const operation = durableOperation(db, "stock-adjustment", user.id, command.operationId, { branchId, ...intent });
+        const receipt = operation?.read();
+        if (receipt) {
+          const movement = readEffectiveCollection("stockMovements").find(row => row.id === receipt.movementId);
+          if (!movement || movement.productId !== command.productId) throw new Error("stock_adjustment_receipt_unavailable");
+          requireBranchAccess(user, movement.branchId);
+          return { ok: true, replayed: true, movement };
+        }
+        if (command.recoverOnly === true) return { ok: false, error: "stock_adjustment_not_found" };
+        const pending = command.retainForRecovery === true && operation ? stockAdjustmentRecovery(db, user) : null;
+        if (pending?.read()) return { ok: false, error: "stock_adjustment_pending" };
+        const units = require("./inventory-units.cjs");
+        const product = readEffectiveCollection("products").find(p => p.id === command.productId);
+        if (!product || product.archived) throw new Error("product_not_found");
+        const plan = units.stockAdjustment(product, command.delta, command.looseDelta);
+        const now = new Date(), timestamp = now.toISOString();
+        const branchList = readEffectiveCollection("branches");
+        const allocations = readEffectiveCollection("branchStocks");
+        let branches, movementPlan = plan;
+        if (branchId) {
+          if (!branchList.some(row => row.id === branchId && row.active !== false)) throw new Error("branch_not_found");
+          const index = allocations.findIndex(row => row.branchId === branchId && row.productId === product.id);
+          const prior = allocations[index] ?? { branchId, productId: product.id, quantity: 0 };
+          movementPlan = units.stockAdjustment({ ...product, quantity: prior.quantity, looseQuantity: prior.looseQuantity ?? 0 }, command.delta, command.looseDelta);
+          const allocation = { ...prior, quantity: movementPlan.product.quantity, looseQuantity: movementPlan.product.looseQuantity, updatedAt: timestamp };
+          if (index === -1) allocations.push(allocation);
+          else allocations[index] = allocation;
+          branches = allocations;
+        } else {
+          branches = units.adjustmentBranches(allocations, branchList, plan.product, product);
+        }
+        const date = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
+        const movement = {id:`mov_${crypto.randomUUID()}`,productId:product.id,productName:product.name,type:(command.delta*(product.piecesPerUnit||1)+(command.looseDelta||0))>=0?"adjustment-in":"adjustment-out",quantity:movementPlan.quantity,looseDelta:movementPlan.looseDelta,piecesPerUnit:movementPlan.piecesPerUnit,reason:command.reason.trim(),referenceType:"manual",branchId:branchId || undefined,date};
+        const audit = {id:`audit_${crypto.randomUUID()}`,action:"stock_adjusted",entityLabel:product.name,details:command.reason.trim(),timestamp,userId:user.id,userName:user.name||user.username};
+        queryProjection.ensureEntity(db,"products");
+        const rows = {};
+        updateCatalogProducts(new Map([[product.id,plan.product]]), rows);
+        writeWholeChunkedRows("branchStocks", branches, rows);
+        appendChunkedRows("stockMovements", [movement], rows);
+        appendChunkedRows("auditLogs", [audit], rows);
+        const allowed = authorizeStorageBatch(rows,{user,read:storageGet,normalize:normalizeRendererStorageValue});
+        assertPendingAccountingIntegrity(allowed);
+        const previous = queryProjection.captureChangedEntities(db,allowed);
+        for (const [key,value] of Object.entries(allowed)) {
+          getStmtSet().run(key,value,timestamp);
+          if (HW_E2E && command.failureStage === "after_write") throw new Error("injected_stock_adjustment_failure");
+        }
+        queryProjection.syncChangedEntities(db,allowed,previous);
+        operation?.record({ movementId: movement.id });
+        pending?.record(intent);
+        if (HW_E2E && command.failureStage === "after_projection") throw new Error("injected_stock_adjustment_projection_failure");
+        return {ok:true,product:branchId ? projectProductStock(plan.product, movementPlan.product) : plan.product,movement,audit,committedRows:committedRowsForRenderer(user,allowed)};
+      }).immediate();
+      if (!result.ok) return result;
+      if (!result.replayed) financialRevision += 1;
+      return { ...result, revision: financialRevision };
+    } catch (error) { return {ok:false,error:error.message||"stock_adjustment_failed"}; }
+  });
+
+  function persistStockOperation(db, rows, timestamp, command) {
+    assertPendingAccountingIntegrity(rows);
+    const previous = queryProjection.captureChangedEntities(db, rows);
+    for (const [key, value] of Object.entries(rows)) {
+      getStmtSet().run(key, value, timestamp);
+      if (HW_E2E && command?.failureStage === "after_stock" && key.startsWith(`${STORE_PREFIX}branchStocks`)) {
+        throw new Error("injected_stock_operation_failure");
+      }
+      if (HW_E2E && command?.failureStage === "after_document" && /^autoparts_inventory_v1::(?:stocktakes|stockTransfers)$/.test(key)) {
+        throw new Error("injected_stock_operation_failure");
+      }
+    }
+    queryProjection.syncChangedEntities(db, rows, previous);
+    for (const entity of ["products", "stockMovements"]) {
+      try { queryProjection.ensureEntity(db, entity); } catch { queryProjection.rebuildEntity(db, entity); }
+    }
+  }
+
+  const importInputs = new Map();
+  const importReaders = new Set();
+  const discoveredSahlExports = new Map();
+  const importCollections = ["products", "customers", "suppliers", "branches", "branchStocks", "openingBalances",
+    "stockMovements", "stocktakes", "stockTransfers", "cashEntries", "salesInvoices", "salesReturns",
+    "purchaseInvoices", "purchaseReturns", "shifts", "quotations", "deliveryOrders"];
+  const importCanRun = event => hasOwnerSession(event) && isFeatureLicensed("dataImport") &&
+    readJsonKey(`${STORE_PREFIX}settings`, {}).features?.dataImport !== false;
+  const importState = () => Object.fromEntries(importCollections.map(name => [name, readEffectiveCollection(name)]));
+  const importFingerprint = (data, settings) => sha256(JSON.stringify([data, settings.currency, settings.openingBalance]));
+
+  const summarizeImportSheets = sheets => sheets.map(sheet => ({
+    id: sheet.id,
+    name: sheet.name,
+    headers: sheet.rows[0]?.cells ?? [],
+    sample: sheet.rows.slice(1, 6),
+    count: Math.max(0, sheet.rows.length - 1),
+    suggestedKind: sheet.suggestedKind,
+  }));
+
+  ipcMain.handle("data-import:read", async (event, files, source, options) => {
+    if (!importCanRun(event)) return { ok: false, error: "not_authorized" };
+    if ((source !== undefined && source !== "sahl") || !Array.isArray(files) || files.length < 1 || files.length > 20 ||
+        files.some(file => !(file?.bytes instanceof Uint8Array) || typeof file.name !== "string") ||
+        files.reduce((sum, file) => sum + file.bytes.byteLength, 0) > 25 * 1024 * 1024) {
+      return { ok: false, error: "import_invalid_files" };
+    }
+    const ownerId = getSession(event).userId;
+    if (importReaders.has(event.sender.id)) return { ok: false, error: "import_read_in_progress" };
+    const senderId = event.sender.id;
+    importInputs.delete(event.sender.id);
+    const workerPayload = source === "sahl" ? { files, options: { allowCachedFormulaValues: true } } : files;
+    const worker = new Worker(path.join(__dirname, "import-file-worker.cjs"), { workerData: workerPayload });
+    importReaders.add(senderId);
+    const result = await new Promise(resolve => {
+      const timer = setTimeout(() => {
+        void worker.terminate();
+        resolve({ ok: false, error: "import_read_timeout" });
+      }, 30_000);
+      const finish = result => { clearTimeout(timer); resolve(result); };
+      worker.once("message", finish);
+      worker.once("error", () => finish({ ok: false, error: "import_invalid_file" }));
+      worker.once("exit", () => finish({ ok: false, error: "import_invalid_file" }));
+    });
+    importReaders.delete(senderId);
+    if (!importCanRun(event) || getSession(event).userId !== ownerId) return { ok: false, error: "not_authorized" };
+    if (!result.ok) return result;
+    const inputId = crypto.randomUUID();
+    const activeBranches = readEffectiveCollection("branches").filter(row => row.active !== false);
+    const mainBranch = activeBranches.find(b => b.isMain) ?? activeBranches[0];
+    const mainBranchName = mainBranch?.name || "المخزن الرئيسي";
+    const sahlOptions = source === "sahl"
+      ? { extractDues: Boolean(options?.extractDues), defaultBranch: mainBranchName }
+      : undefined;
+    const prepared = source === "sahl"
+      ? require("./sahl-import.cjs").prepareSahlReports(result.sheets, sahlOptions)
+      : { sheets: result.sheets };
+    importInputs.set(event.sender.id, { inputId, ownerId, sheets: prepared.sheets });
+    event.sender.once("destroyed", () => importInputs.delete(event.sender.id));
+
+    let suggestedBranchMapping;
+    let branches;
+    if (source === "sahl") {
+      branches = activeBranches.map(({ id, name, isMain }) => ({ id, name, isMain: !!isMain }));
+      const normName = value => String(value ?? "").trim().normalize("NFKC").toLowerCase();
+      suggestedBranchMapping = {};
+      for (const sheet of prepared.sheets) {
+        const bCol = (sheet.rows[0]?.cells ?? []).indexOf("branch");
+        if (bCol < 0) continue;
+        for (const row of sheet.rows.slice(1)) {
+          const labelVal = String(row.cells[bCol] ?? "").trim();
+          if (!labelVal || suggestedBranchMapping[labelVal]) continue;
+          const exact = branches.find(b => normName(b.name) === normName(labelVal));
+          if (exact) suggestedBranchMapping[labelVal] = exact.id;
+          else if (mainBranch) suggestedBranchMapping[labelVal] = mainBranch.id;
+        }
+      }
+    }
+    return {
+      ok: true,
+      inputId,
+      reports: prepared.reports,
+      sheets: summarizeImportSheets(prepared.sheets),
+      ...(suggestedBranchMapping ? { suggestedBranchMapping, branches } : {}),
+    };
+  });
+
+  ipcMain.handle("data-import:sahl-find-exports", (event) => {
+    if (!importCanRun(event)) return { ok: false, error: "not_authorized" };
+    try {
+      const { findSahlExportFiles } = require("./sahl-import.cjs");
+      const roots = ["downloads", "desktop", "documents"]
+        .map(name => { try { return app.getPath(name); } catch { return null; } })
+        .filter(Boolean);
+      const files = findSahlExportFiles(roots, { maxDepth: 2, maxFiles: 10 });
+      const senderId = event.sender.id;
+      discoveredSahlExports.set(senderId, new Map(files.map(f => [f.path, f])));
+      event.sender.once("destroyed", () => discoveredSahlExports.delete(senderId));
+      return { ok: true, files };
+    } catch {
+      return { ok: false, error: "sahl_detect_failed" };
+    }
+  });
+
+  ipcMain.handle("data-import:sahl-load-discovered", async (event, command) => {
+    if (!importCanRun(event)) return { ok: false, error: "not_authorized" };
+    const senderId = event.sender.id;
+    const ownerId = getSession(event).userId;
+    const allowedMap = discoveredSahlExports.get(senderId);
+    const requestedPaths = Array.isArray(command?.paths) ? command.paths : [];
+    if (!allowedMap || requestedPaths.length < 1 || requestedPaths.length > 20) {
+      return { ok: false, error: "import_invalid_files" };
+    }
+    const files = [];
+    let totalBytes = 0;
+    for (const filePath of requestedPaths) {
+      const meta = allowedMap.get(filePath);
+      if (!meta) return { ok: false, error: "import_invalid_files" };
+      const buf = fs.readFileSync(meta.path);
+      totalBytes += buf.byteLength;
+      if (totalBytes > 25 * 1024 * 1024) return { ok: false, error: "import_files_too_large" };
+      files.push({ name: meta.name, bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) });
+    }
+    if (importReaders.has(senderId)) return { ok: false, error: "import_read_in_progress" };
+    importInputs.delete(senderId);
+    const worker = new Worker(path.join(__dirname, "import-file-worker.cjs"), {
+      workerData: { files, options: { allowCachedFormulaValues: true } },
+    });
+    importReaders.add(senderId);
+    const result = await new Promise(resolve => {
+      const timer = setTimeout(() => {
+        void worker.terminate();
+        resolve({ ok: false, error: "import_read_timeout" });
+      }, 30_000);
+      const finish = res => { clearTimeout(timer); resolve(res); };
+      worker.once("message", finish);
+      worker.once("error", () => finish({ ok: false, error: "import_invalid_file" }));
+      worker.once("exit", () => finish({ ok: false, error: "import_invalid_file" }));
+    });
+    importReaders.delete(senderId);
+    if (!importCanRun(event) || getSession(event).userId !== ownerId) return { ok: false, error: "not_authorized" };
+    if (!result.ok) return result;
+    const inputId = crypto.randomUUID();
+    const activeBranches = readEffectiveCollection("branches").filter(row => row.active !== false);
+    const mainBranch = activeBranches.find(b => b.isMain) ?? activeBranches[0];
+    const mainBranchName = mainBranch?.name || "المخزن الرئيسي";
+    const prepared = require("./sahl-import.cjs").prepareSahlReports(result.sheets, {
+      extractDues: command?.extractDues !== false,
+      defaultBranch: mainBranchName,
+    });
+    importInputs.set(senderId, { inputId, ownerId, sheets: prepared.sheets });
+    event.sender.once("destroyed", () => importInputs.delete(senderId));
+
+    const branches = activeBranches.map(({ id, name, isMain }) => ({ id, name, isMain: !!isMain }));
+    const normName = value => String(value ?? "").trim().normalize("NFKC").toLowerCase();
+    const suggestedBranchMapping = {};
+    for (const sheet of prepared.sheets) {
+      const bCol = (sheet.rows[0]?.cells ?? []).indexOf("branch");
+      if (bCol < 0) continue;
+      for (const row of sheet.rows.slice(1)) {
+        const labelVal = String(row.cells[bCol] ?? "").trim();
+        if (!labelVal || suggestedBranchMapping[labelVal]) continue;
+        const exact = branches.find(b => normName(b.name) === normName(labelVal));
+        if (exact) suggestedBranchMapping[labelVal] = exact.id;
+        else if (mainBranch) suggestedBranchMapping[labelVal] = mainBranch.id;
+      }
+    }
+    return {
+      ok: true,
+      inputId,
+      reports: prepared.reports,
+      sheets: summarizeImportSheets(prepared.sheets),
+      suggestedBranchMapping,
+      branches,
+      fileNames: files.map(f => f.name),
+    };
+  });
+
+  const sahlProfileOptions = () => ({
+    file: path.join(app.getPath("userData"), "sahl-read-profile"),
+    safeStorage: process.platform === "win32" ? safeStorage : undefined,
+    localAppData: process.platform === "win32" ? process.env.LOCALAPPDATA : undefined,
+  });
+  let provisioningSahlReader = false;
+
+  ipcMain.handle("data-import:sahl-provision-reader", async (event, credentials) => {
+    if (!importCanRun(event)) return { ok: false, error: "not_authorized" };
+    const options = sahlProfileOptions();
+    if (!options.safeStorage?.isEncryptionAvailable()) return { ok: false, error: "sahl_mysql_profile_save_failed" };
+    if (provisioningSahlReader) return { ok: false, error: "import_read_in_progress" };
+    const ownerId = getSession(event).userId;
+    provisioningSahlReader = true;
+    try {
+      const { readOptionsIniHints, loadSahlReadProfile, provisionSahlReadAccount, saveSahlReadProfile } = require("./sahl-mysql.cjs");
+      const target = readOptionsIniHints();
+      const result = await provisionSahlReadAccount(credentials, {
+        target,
+        existing: loadSahlReadProfile({ ...options, target }),
+        saveProfile(profile) {
+          if (getSession(event)?.userId !== ownerId || !importCanRun(event)) throw new Error("not_authorized");
+          saveSahlReadProfile(options.file, options.safeStorage, profile);
+        },
+      });
+      return { ok: true, ...result };
+    } catch (error) {
+      return { ok: false, error: /^sahl_(?:mysql|read_account)_[a-z_]+$/.test(error?.message ?? "") ? error.message : "sahl_mysql_connection_failed" };
+    } finally {
+      provisioningSahlReader = false;
+    }
+  });
+
+  ipcMain.handle("data-import:sahl-detect", async (event) => {
+    if (!importCanRun(event)) return { ok: false, error: "not_authorized" };
+    try {
+      const { detectSahlInstallation, loadSahlReadProfile } = require("./sahl-mysql.cjs");
+      const detected = await detectSahlInstallation();
+      const options = sahlProfileOptions();
+      const branches = readEffectiveCollection("branches")
+        .filter(row => row.active !== false)
+        .map(({ id, name, isMain }) => ({ id, name, isMain: !!isMain }));
+      return {
+        ok: true,
+        ...detected,
+        directConnectionAvailable: !!loadSahlReadProfile({ ...options, target: detected }),
+        canSaveDirectConnection: !!options.safeStorage?.isEncryptionAvailable(),
+        branches,
+      };
+    } catch {
+      return { ok: false, error: "sahl_detect_failed" };
+    }
+  });
+
+  ipcMain.handle("data-import:sahl-mysql-read", async (event, command) => {
+    if (!importCanRun(event)) return { ok: false, error: "not_authorized" };
+    const ownerId = getSession(event).userId;
+    if (importReaders.has(event.sender.id)) return { ok: false, error: "import_read_in_progress" };
+    const senderId = event.sender.id;
+    importInputs.delete(senderId);
+    importReaders.add(senderId);
+    try {
+      const {
+        readSahlMysqlDatabase, readOptionsIniHints, loadSahlReadProfile, normalizeSahlReadProfile, saveSahlReadProfile,
+      } = require("./sahl-mysql.cjs");
+      const automatic = command?.connection === "automatic";
+      const remember = !automatic && command?.rememberConnection === true;
+      const profileOptions = sahlProfileOptions();
+      const target = automatic || remember ? readOptionsIniHints() : undefined;
+      const config = automatic
+        ? loadSahlReadProfile({ ...profileOptions, target })
+        : remember ? normalizeSahlReadProfile(command, target) : command;
+      if (!config && automatic) return { ok: false, error: "sahl_mysql_profile_missing" };
+      if (remember && !config) return { ok: false, error: "sahl_mysql_read_account_required" };
+      if (remember && !profileOptions.safeStorage?.isEncryptionAvailable()) {
+        return { ok: false, error: "sahl_mysql_profile_save_failed" };
+      }
+      const pulled = await readSahlMysqlDatabase(
+        {
+          host: config?.host,
+          port: config?.port,
+          user: config?.user,
+          password: config?.password,
+          database: config?.database,
+        },
+        {
+          includeInactive: command?.includeInactive === true,
+          includeOpeningBalances: command?.includeOpeningBalances !== false,
+          requireReadOnlyAccount: automatic || remember,
+        },
+      );
+      if (!importCanRun(event) || getSession(event).userId !== ownerId) return { ok: false, error: "not_authorized" };
+      if (!pulled.sheets.length) return { ok: false, error: "import_empty" };
+      if (remember) {
+        try {
+          saveSahlReadProfile(profileOptions.file, profileOptions.safeStorage, config);
+        } catch {
+          return { ok: false, error: "sahl_mysql_profile_save_failed" };
+        }
+      }
+      const inputId = crypto.randomUUID();
+      importInputs.set(senderId, { inputId, ownerId, sheets: pulled.sheets, source: "sahl-mysql" });
+      event.sender.once("destroyed", () => importInputs.delete(senderId));
+
+      const branches = readEffectiveCollection("branches")
+        .filter(row => row.active !== false)
+        .map(({ id, name, isMain }) => ({ id, name, isMain: !!isMain }));
+      const mainBranch = branches.find(b => b.isMain) ?? branches[0];
+      const normName = value => String(value ?? "").trim().normalize("NFKC").toLowerCase();
+      const suggestedBranchMapping = {};
+      for (const storeName of pulled.diagnostics.storeNames) {
+        const exact = branches.find(b => normName(b.name) === normName(storeName));
+        if (exact) suggestedBranchMapping[storeName] = exact.id;
+        else if (mainBranch && pulled.diagnostics.storeNames.length === 1) suggestedBranchMapping[storeName] = mainBranch.id;
+      }
+
+      return {
+        ok: true,
+        inputId,
+        sheets: summarizeImportSheets(pulled.sheets),
+        suggestedMappings: pulled.suggestedMappings,
+        suggestedBranchMapping,
+        branches,
+        diagnostics: pulled.diagnostics,
+        serverVersion: pulled.serverVersion,
+        database: pulled.database,
+        directConnectionSaved: remember,
+      };
+    } catch (error) {
+      return { ok: false, error: error?.message || "sahl_mysql_connection_failed" };
+    } finally {
+      importReaders.delete(senderId);
+    }
+  });
+
+  ipcMain.handle("data-import:sheet-rows", (event, command) => {
+    if (!importCanRun(event)) return { ok: false, error: "not_authorized" };
+    const input = importInputs.get(event.sender.id);
+    if (!input || input.ownerId !== getSession(event).userId || input.inputId !== command?.inputId) {
+      return { ok: false, error: "import_preview_expired" };
+    }
+    try {
+      const { getSheetRowsPage } = require("./sahl-staging.cjs");
+      const sheet = input.sheets.find(s => s.id === command?.sheetId);
+      const previewErrors = input.preview?.plan?.errors ?? [];
+      const errorRowNumbers = sheet
+        ? previewErrors.filter(e => e.sheet === sheet.name).map(e => e.row)
+        : [];
+      const page = getSheetRowsPage(input.sheets, {
+        sheetId: command?.sheetId,
+        offset: command?.offset,
+        limit: command?.limit,
+        onlyErrorRows: command?.onlyErrorRows === true,
+        errorRowNumbers,
+      });
+      return { ok: true, ...page };
+    } catch (error) {
+      return { ok: false, error: error?.message || "import_invalid_plan" };
+    }
+  });
+
+  ipcMain.handle("data-import:edit-rows", (event, command) => {
+    if (!importCanRun(event)) return { ok: false, error: "not_authorized" };
+    const input = importInputs.get(event.sender.id);
+    if (!input || input.ownerId !== getSession(event).userId || input.inputId !== command?.inputId) {
+      return { ok: false, error: "import_preview_expired" };
+    }
+    try {
+      const { applyStagingEdits } = require("./sahl-staging.cjs");
+      const previewErrors = input.preview?.plan?.errors ?? [];
+      const result = applyStagingEdits(
+        input.sheets,
+        command?.operations,
+        previewErrors,
+        Array.isArray(command?.mappings) ? command.mappings : [],
+      );
+      input.preview = undefined;
+      return { ok: true, ...result, sheets: summarizeImportSheets(input.sheets) };
+    } catch (error) {
+      return { ok: false, error: error?.message || "import_invalid_plan" };
+    }
+  });
+
+  ipcMain.handle("data-import:preview", (event, command) => {
+    if (!importCanRun(event)) return { ok: false, error: "not_authorized" };
+    const input = importInputs.get(event.sender.id);
+    if (!input || input.ownerId !== getSession(event).userId || input.inputId !== command?.inputId) {
+      return { ok: false, error: "import_preview_expired" };
+    }
+    try {
+      const { buildImportPlan } = require("./import-plan.cjs");
+      const state = importState();
+      const settings = readJsonKey(`${STORE_PREFIX}settings`, {});
+      if (command.mode === "migration" && (Number(settings.openingBalance ?? 0) !== 0 ||
+          importCollections.slice(4).some(name => state[name].length))) return { ok: false, error: "import_destination_has_activity" };
+      const previewId = crypto.randomUUID(), now = new Date().toISOString();
+      const mergeSahlOpeningStock = input.source === "sahl-mysql" && command.mergeSahlOpeningStock === true;
+      const plan = buildImportPlan({
+        ...command, mergeSahlOpeningStock, sheets: input.sheets, currency: settings.currency, batchId: previewId,
+      }, state, now);
+      const branchLabels = [...new Set(command.mappings.filter(mapping => Number.isInteger(mapping.columns.branch)).flatMap(mapping =>
+        input.sheets.find(sheet => sheet.id === mapping.sheetId).rows.slice(1)
+          .map(row => String(row.cells[mapping.columns.branch] ?? "").trim()).filter(Boolean)))];
+      const fingerprint = sha256(JSON.stringify([command.mode, command.date, command.mappings, command.branchMapping, mergeSahlOpeningStock, input.sheets]));
+      input.preview = { previewId, fingerprint, mode: command.mode, plan, stateHash: importFingerprint(state, settings) };
+      return { ok: true, previewId, fingerprint, summary: plan.summary, errors: plan.errors, branchLabels, branches: state.branches.filter(row => row.active !== false).map(({ id, name }) => ({ id, name })) };
+    } catch (error) { return { ok: false, error: error.message || "import_preview_failed" }; }
+  });
+
+  ipcMain.handle("data-import:commit", (event, command) => {
+    if (!importCanRun(event)) return { ok: false, error: "not_authorized" };
+    const session = getSession(event);
+    const input = importInputs.get(event.sender.id);
+    const preview = input?.ownerId === session.userId ? input.preview : null;
+    if (typeof command?.previewId !== "string" || typeof command.fingerprint !== "string") return { ok: false, error: "import_invalid_plan" };
+    try {
+      const db = openDatabase();
+      const recorded = readEffectiveCollection("importReceipts").find(receipt => receipt.id === command.previewId);
+      if (recorded) {
+        if (recorded.fingerprint !== command.fingerprint || recorded.actorId !== session.userId) return { ok: false, error: "import_operation_conflict" };
+        return { ok: true, receipt: recorded, replayed: true };
+      }
+      if (!preview || preview.previewId !== command.previewId || preview.fingerprint !== command.fingerprint) {
+        return { ok: false, error: "import_preview_expired" };
+      }
+      if (!Object.values(preview.plan.changes).some(rows => rows.length) ||
+          (preview.plan.errors.length && (preview.mode === "migration" || command.confirmSkipped !== true))) {
+        return { ok: false, error: "import_unresolved_rows" };
+      }
+      const receipt = db.transaction(() => {
+        const state = importState();
+        const settings = readJsonKey(`${STORE_PREFIX}settings`, {});
+        if (preview.stateHash !== importFingerprint(state, settings)) throw new Error("import_preview_stale");
+        if (preview.mode === "migration" && readEffectiveCollection("importReceipts").some(row => row.mode === "migration")) {
+          throw new Error("import_destination_has_activity");
+        }
+        const backupDir = path.join(app.getPath("userData"), "migration-backups");
+        fs.mkdirSync(backupDir, { recursive: true });
+        const backupName = `before-import-${preview.previewId}-${crypto.randomUUID()}.hwbak`;
+        const backupState = JSON.parse(buildCloudArchivePayload().plaintext).state;
+        const decoded = {};
+        for (const [name, raw] of Object.entries(backupState)) {
+          const collection = name.slice(STORE_PREFIX.length);
+          if (collection.includes("#") || collection === "users") continue;
+          decoded[collection] = raw === BUSINESS_CHUNK_TOMBSTONE ? readEffectiveCollection(collection) : JSON.parse(raw);
+        }
+        const backupPath = path.join(backupDir, backupName);
+        const backupContent = JSON.stringify({ version: 2, state: decoded });
+        const temporary = `${backupPath}.tmp`;
+        try {
+          fs.writeFileSync(temporary, encryptBackup(backupContent), { flag: "wx", flush: true });
+          fs.renameSync(temporary, backupPath);
+        } finally {
+          fs.rmSync(temporary, { force: true });
+        }
+        const timestamp = new Date().toISOString(), rows = {};
+        const flat = new Set(["suppliers", "openingBalances"]);
+        for (const [name, additions] of Object.entries(preview.plan.changes)) {
+          if (!additions.length) continue;
+          if (flat.has(name)) rows[`${STORE_PREFIX}${name}`] = JSON.stringify([...state[name], ...additions]);
+          else appendChunkedRows(name, additions, rows);
+        }
+        const receipt = { id: preview.previewId, fingerprint: preview.fingerprint, mode: preview.mode, actorId: session.userId,
+          summary: preview.plan.summary, skipped: preview.plan.errors.length, backupName, committedAt: timestamp };
+        rows[`${STORE_PREFIX}importReceipts`] = JSON.stringify([...readEffectiveCollection("importReceipts"), receipt]);
+        assertPendingAccountingIntegrity(rows);
+        const previous = queryProjection.captureChangedEntities(db, rows);
+        for (const [key, value] of Object.entries(rows)) {
+          getStmtSet().run(key, value, timestamp);
+          if (HW_E2E && command.failureStage === "after_write") throw new Error("injected_import_write");
+        }
+        queryProjection.syncChangedEntities(db, rows, previous);
+        if (HW_E2E && command.failureStage === "before_commit") throw new Error("injected_import_commit");
+        return receipt;
+      }).immediate();
+      financialRevision += 1;
+      importInputs.delete(event.sender.id);
+      return { ok: true, receipt };
+    } catch (error) { return { ok: false, error: error.message || "import_commit_failed" }; }
+  });
+
+  ipcMain.handle("data-import:status", (event, id) => {
+    if (!importCanRun(event)) return { ok: false, error: "not_authorized" };
+    return { ok: true, receipt: readEffectiveCollection("importReceipts").find(row => row.id === id && row.actorId === getSession(event).userId) ?? null };
+  });
+  ipcMain.handle("data-import:archive", (event) => {
+    if (!hasOwnerSession(event)) return {};
+    return Object.fromEntries([...importArchiveNames].map(name => [name, readEffectiveCollection(name)]));
+  });
+
+  ipcMain.handle("opening-balances:list", (event, filter) => {
+    const user = getSessionUser(event);
+    if (!user) return { ok: false, error: "not_authorized" };
+    const scope = assignedBranchId(user);
+    const allowed = new Set(["customers", "suppliers"].filter(kind => sessionCanViewModule(event, kind)));
+    const labels = new Map();
+    for (const kind of allowed) {
+      for (const party of readEffectiveCollection(kind)) labels.set(`${kind}:${party.id}`, party.name);
+    }
+    const branches = new Map(readEffectiveCollection("branches").map(branch => [branch.id, branch.name]));
+    const balances = readEffectiveCollection("openingBalances").filter(row =>
+      allowed.has(row.partyType) && (!scope || row.branchId === scope) &&
+      (!filter?.partyId || row.partyId === filter.partyId) && (!filter?.partyType || row.partyType === filter.partyType))
+      .map(row => ({ ...row, partyName: labels.get(`${row.partyType}:${row.partyId}`) ?? "", branchName: branches.get(row.branchId) ?? "" }));
+    const ids = new Set(balances.map(row => row.id));
+    return { ok: true, balances, settlements: readEffectiveCollection("openingSettlements").filter(row => ids.has(row.balanceId)) };
+  });
+
+  ipcMain.handle("opening-balances:settle", (event, command) => {
+    const user = getSessionUser(event);
+    if (!user || typeof command?.balanceId !== "string" || typeof command.operationId !== "string" ||
+        !/^[a-z0-9_-]{1,128}$/i.test(command.operationId) || !Number.isFinite(command.amount) || command.amount <= 0 ||
+        !["cash", "card", "vodafone", "instapay"].includes(command.method)) return { ok: false, error: "invalid_opening_settlement" };
+    try {
+      const db = openDatabase();
+      const result = db.transaction(() => {
+        const balances = readEffectiveCollection("openingBalances");
+        const balance = balances.find(row => row.id === command.balanceId);
+        if (!balance) throw new Error("opening_balance_not_found");
+        requireBranchAccess(user, balance.branchId);
+        const customer = balance.partyType === "customers";
+        if (!sessionCanViewModule(event, balance.partyType) ||
+            !sessionCanMutateModule(event, customer ? "salesInvoices" : "purchaseInvoices", customer ? "receive" : "pay")) {
+          throw new Error("not_authorized");
+        }
+        const settlements = readEffectiveCollection("openingSettlements");
+        const prior = settlements.find(row => row.id === command.operationId);
+        if (prior) {
+          if (prior.balanceId !== balance.id || prior.method !== command.method || prior.amount !== command.amount || prior.actorId !== user.id) {
+            throw new Error("import_operation_conflict");
+          }
+          return { ok: true, replayed: true, settlement: prior };
+        }
+        if (command.amount > Math.abs(balance.remaining)) throw new Error("opening_amount_exceeds_balance");
+        const timestamp = new Date().toISOString();
+        const sign = Math.sign(balance.remaining);
+        balance.remaining = moneySubtract(balance.remaining, sign * command.amount);
+        const signedAmount = (customer ? sign : -sign) * command.amount;
+        const now = new Date(), date = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
+        if (date < balance.date) throw new Error("opening_settlement_before_cutoff");
+        const settlement = { id: command.operationId, balanceId: balance.id, branchId: balance.branchId,
+          amount: command.amount, signedAmount, remaining: balance.remaining, method: command.method, actorId: user.id, date };
+        const rows = {
+          [`${STORE_PREFIX}openingBalances`]: JSON.stringify(balances),
+          [`${STORE_PREFIX}openingSettlements`]: JSON.stringify([...settlements, settlement]),
+        };
+        appendChunkedRows("cashEntries", [{
+          id: crypto.randomUUID(), amount: signedAmount, type: "adjustment", date, createdAt: timestamp,
+          description: "تسوية رصيد افتتاحي", branchId: balance.branchId, referenceId: settlement.id,
+          createdByUserId: user.id, paymentMethod: command.method,
+        }], rows);
+        persistStockOperation(db, rows, timestamp);
+        return { ok: true, settlement };
+      }).immediate();
+      if (!result.replayed) financialRevision += 1;
+      return { ...result, revision: financialRevision };
+    } catch (error) { return { ok: false, error: error.message || "opening_settlement_failed" }; }
+  });
+
+  function persistedStockRows(db, names) {
+    const select = db.prepare("SELECT key, value FROM kv_store WHERE key = ? OR substr(key, 1, ?) = ?");
+    return Object.fromEntries(names.flatMap(name => {
+      const key = `${STORE_PREFIX}${name}`;
+      return select.all(key, key.length + 1, `${key}#`).map(row => [row.key, row.value]);
+    }));
+  }
+
+  ipcMain.handle("stock:transfer", (event, command) => {
+    if (!sessionCanMutateModule(event, "inventory", "transfers")) return { ok: false, error: "not_authorized" };
+    if (!isAccountingModuleEnabled("inventory", true)) return { ok: false, error: "feature_not_licensed" };
+    try {
+      const db = openDatabase();
+      const user = getSessionUser(event);
+      const { operationId, fromBranchId, toBranchId, productId, quantity, date, notes } = command ?? {};
+      if (typeof operationId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(operationId) ||
+          typeof productId !== "string" || typeof fromBranchId !== "string" || typeof toBranchId !== "string" ||
+          fromBranchId === toBranchId || !Number.isFinite(quantity) || quantity <= 0 ||
+          !require("./calendar-date.cjs").isCalendarDate(date) || (notes !== undefined && typeof notes !== "string")) throw new Error("invalid_stock_transfer");
+      requireBranchAccess(user, fromBranchId);
+      requireBranchAccess(user, toBranchId);
+      const result = db.transaction(() => {
+        const transfers = readEffectiveCollection("stockTransfers");
+        const stock = readEffectiveCollection("branchStocks");
+        const previous = transfers.find(row => row.id === operationId);
+        if (previous) {
+          if (previous.createdByUserId !== user.id || previous.fromBranchId !== fromBranchId || previous.toBranchId !== toBranchId ||
+              previous.productId !== productId || previous.quantity !== quantity || previous.date !== date || previous.notes !== notes) throw new Error("stock_transfer_conflict");
+          return { ok: true, transfer: previous, replayed: true,
+            committedRows: persistedStockRows(db, ["stockTransfers", "branchStocks", "auditLogs", "stockMovements"]), branchStocks: stock };
+        }
+        const branches = readEffectiveCollection("branches");
+        if (![fromBranchId, toBranchId].every(id => branches.some(branch => branch.id === id && branch.active !== false))) throw new Error("branch_not_found");
+        const product = readEffectiveCollection("products").find(row => row.id === productId && !row.archived);
+        if (!product) throw new Error("product_not_found");
+        const units = require("./inventory-units.cjs");
+        const timestamp = new Date().toISOString();
+        const delta = units.lineBaseUnits(product, { quantity });
+        for (const [branchId, direction] of [[fromBranchId, -1], [toBranchId, 1]]) {
+          const index = stock.findIndex(row => row.productId === productId && row.branchId === branchId);
+          const previous = index < 0 ? { branchId, productId, quantity: 0 } : stock[index];
+          const next = { ...units.changeStockBaseUnits(product, previous, direction * delta), updatedAt: timestamp };
+          if (index < 0) stock.push(next);
+          else stock[index] = next;
+        }
+        const sequence = transfers.reduce((max, row) => Math.max(max, Number(/^TR-(\d+)$/.exec(row.transferNumber)?.[1] || 0)), 0) + 1;
+        const transfer = { id: operationId, transferNumber: `TR-${String(sequence).padStart(5, "0")}`, fromBranchId, toBranchId,
+          productId, productName: product.name, quantity, date, notes, status: "completed", createdAt: timestamp, createdByUserId: user.id };
+        const rows = { [`${STORE_PREFIX}stockTransfers`]: JSON.stringify([transfer, ...transfers]) };
+        writeWholeChunkedRows("branchStocks", stock, rows);
+        appendChunkedRows("stockMovements", [fromBranchId, toBranchId].map((branchId, index) => ({
+          id: `mov_${crypto.randomUUID()}`, productId, productName: product.name, branchId,
+          referenceId: transfer.id, referenceType: "transfer", quantity: index ? quantity : -quantity, date,
+          type: index ? "adjustment-in" : "adjustment-out", reason: transfer.transferNumber,
+        })), rows);
+        writeWholeChunkedRows("auditLogs", [{ id: `audit_${crypto.randomUUID()}`, action: "stock_transfer_created", entityLabel: transfer.transferNumber,
+          timestamp, userId: user.id, userName: user.name }, ...readEffectiveCollection("auditLogs")].slice(0, 1000), rows);
+        persistStockOperation(db, rows, timestamp, command);
+        return { ok: true, transfer, committedRows: rows, branchStocks: stock };
+      }).immediate();
+      if (!result.replayed) financialRevision += 1;
+      return { ...result, revision: financialRevision };
+    } catch (error) { return { ok: false, error: error.message || "stock_transfer_failed" }; }
+  });
+
+  ipcMain.handle("stock:apply-take", (event, command) => {
+    if (!sessionCanMutateModule(event, "inventory", "stocktakes")) return { ok: false, error: "not_authorized" };
+    if (!isAccountingModuleEnabled("stocktakes", false)) return { ok: false, error: "feature_not_licensed" };
+    try {
+      const db = openDatabase();
+      const user = getSessionUser(event);
+      const { id, counts } = command ?? {};
+      if (typeof id !== "string" || !Array.isArray(counts)) throw new Error("invalid_stocktake");
+      const result = db.transaction(() => {
+        const takes = readEffectiveCollection("stocktakes");
+        const take = takes.find(row => row.id === id);
+        if (!take) throw new Error("stocktake_not_found");
+        const branches = readEffectiveCollection("branches");
+        const branchId = take.branchId || branches.find(branch => branch.isMain)?.id;
+        if (!branches.some(branch => branch.id === branchId && branch.active !== false)) throw new Error("branch_not_found");
+        requireBranchAccess(user, branchId);
+        const countsById = new Map(counts.map(item => [item.productId, item]));
+        if (countsById.size !== counts.length || counts.length !== take.items.length || take.items.some(item => !countsById.has(item.productId))) throw new Error("invalid_stocktake");
+        const items = take.items.map(item => {
+          const count = countsById.get(item.productId);
+          const { countedQty, countedLoose } = count;
+          if (![countedQty, countedLoose].every(value => value == null || (Number.isFinite(value) && value >= 0))) throw new Error("invalid_stocktake");
+          return { ...item, countedQty: countedQty ?? null, ...(countedLoose === undefined ? {} : { countedLoose }) };
+        });
+        const stock = readEffectiveCollection("branchStocks");
+        const products = new Map(readEffectiveCollection("products").map(row => [row.id, row]));
+        const currentProducts = itemList => itemList.flatMap(item => {
+          const product = products.get(item.productId);
+          return product ? [{ id: product.id, quantity: product.quantity, looseQuantity: product.looseQuantity }] : [];
+        });
+        if (take.status === "applied") {
+          if (JSON.stringify(take.items) !== JSON.stringify(items)) throw new Error("stocktake_already_applied");
+          return { ok: true, stocktakes: takes, branchStocks: stock, productPatches: currentProducts(items),
+            committedRows: persistedStockRows(db, ["stocktakes", "products", "branchStocks", "stockMovements"]), replayed: true };
+        }
+        const units = require("./inventory-units.cjs");
+        const timestamp = new Date().toISOString();
+        const updates = new Map(), movements = [];
+        const stockIndices = new Map(stock.flatMap((row, index) => row.branchId === branchId ? [[row.productId, index]] : []));
+        for (const item of items) {
+          if (item.countedQty === null && item.countedLoose == null) continue;
+          const product = products.get(item.productId);
+          if (!product || product.archived) throw new Error("product_not_found");
+          const index = stockIndices.get(product.id);
+          const before = stock[index] || { branchId, productId: product.id, quantity: 0 };
+          const pieces = units.pieceCount(product);
+          if (before.quantity !== item.systemQty || (before.looseQuantity ?? 0) !== (item.systemLoose ?? 0) ||
+              (product.piecesPerUnit ?? 0) !== (item.piecesPerUnit ?? 0)) throw new Error("stocktake_stock_changed");
+          const after = { ...before, quantity: item.countedQty ?? before.quantity, looseQuantity: item.countedLoose ?? before.looseQuantity ?? 0, updatedAt: timestamp };
+          if (product.piecesPerUnit && !Number.isSafeInteger(after.quantity)) throw new Error("invalid_piece_quantity");
+          const delta = moneySubtract(units.stockBaseUnits(product, after), units.stockBaseUnits(product, before));
+          if (delta === 0) continue;
+          const patched = units.changeStockBaseUnits(product, product, delta);
+          products.set(product.id, patched);
+          updates.set(product.id, patched);
+          if (index === undefined) stock.push(after);
+          else stock[index] = after;
+          movements.push({ id: `mov_${crypto.randomUUID()}`, productId: product.id, productName: product.name, branchId,
+            type: delta > 0 ? "adjustment-in" : "adjustment-out", quantity: moneySubtract(after.quantity, before.quantity),
+            ...(product.piecesPerUnit ? { looseDelta: moneySubtract(after.looseQuantity, before.looseQuantity ?? 0), piecesPerUnit: pieces } : {}),
+            referenceType: "stocktake", referenceId: id, date: take.date, reason: "Stocktake",
+          });
+        }
+        const stocktakes = takes.map(row => row.id === id ? { ...take, branchId, items, status: "applied", appliedAt: timestamp } : row);
+        const rows = { [`${STORE_PREFIX}stocktakes`]: JSON.stringify(stocktakes) };
+        if (updates.size) {
+          try { queryProjection.ensureEntity(db, "products"); } catch { queryProjection.rebuildEntity(db, "products"); }
+          updateCatalogProducts(updates, rows);
+          writeWholeChunkedRows("branchStocks", stock, rows);
+          appendChunkedRows("stockMovements", movements, rows);
+        }
+        persistStockOperation(db, rows, timestamp, command);
+        return { ok: true, stocktakes, branchStocks: stock, productPatches: currentProducts([...updates.values()].map(product => ({ productId: product.id }))), movements, committedRows: rows };
+      }).immediate();
+      if (!result.replayed) financialRevision += 1;
+      const view = branchStorageView(user, storageGet);
+      if (view) {
+        result.stocktakes = result.stocktakes.filter(row => view.visible("stocktakes", row));
+        result.branchStocks = result.branchStocks.filter(row => view.visible("branchStocks", row));
+        result.productPatches = productPatchesForRenderer(user, result.productPatches, result.branchStocks);
+        result.committedRows = committedRowsForRenderer(user, result.committedRows);
+      }
+      return { ...result, revision: financialRevision };
+    } catch (error) { return { ok: false, error: error.message || "stocktake_apply_failed" }; }
   });
 
   ipcMain.handle("sales:create", (event, command) => {
@@ -6294,6 +7526,10 @@ function registerIpc() {
     };
     if (!sessionCanMutateModule(event, "salesInvoices", "add")) return { ok: false, error: "not_authorized" };
     if (!projectionQueriesAvailable()) return { ok: false, error: "projection_upgrade_required" };
+    if (command?.recoverOperationId !== undefined) {
+      try { return recoverInvoiceCreate(event, "sale", command.recoverOperationId); }
+      catch { return { ok: false, error: "invoice_recovery_failed" }; }
+    }
     const user = getSessionUser(event);
     const input = command?.invoice;
     if (!user || !input || typeof input !== "object") return { ok: false, error: "invalid_sale" };
@@ -6304,16 +7540,25 @@ function registerIpc() {
     if (!["cash", "card", "instapay", "vodafone"].includes(input.paymentMethod || "cash")) return { ok: false, error: "payment_method_unavailable" };
     const requestedLines = Array.isArray(input.lines) ? input.lines : [];
     if (!requestedLines.length || requestedLines.length > 500) return { ok: false, error: "invalid_lines" };
+    if (requestedLines.some(line => line?.sahlPriceTier !== undefined) && !isAccountingModuleEnabled("multiSalePrices")) {
+      return { ok: false, error: "feature_not_licensed" };
+    }
 
     try {
       assertMoney(command);
       const db = openDatabase();
+      const operation = invoiceOperation(db, "sale", user.id, command);
+      const previousReceipt = operation?.read();
+      if (previousReceipt) return replayInvoiceCreate("sale", db, previousReceipt, user);
       queryProjection.ensureEntity(db, "products");
       queryProjection.ensureEntity(db, "customers");
       queryProjection.ensureEntity(db, "salesInvoices");
-      const customer = queryProjection.catalogDetail(db, "customers", String(input.customerId || ""));
+      const { assertWalkInSale, WALK_IN_CUSTOMER } = require("./pos-walk-in.cjs");
+      const walkIn = input.customerId === WALK_IN_CUSTOMER.id;
+      const customer = walkIn ? WALK_IN_CUSTOMER : queryProjection.catalogDetail(db, "customers", String(input.customerId || ""));
       if (!customer || customer.archived) return { ok: false, error: "customer_not_found" };
       const quotationId = String(command?.quotationId || "");
+      if (quotationId && !isAccountingModuleEnabled("quotations", false)) return { ok: false, error: "feature_not_licensed" };
       const quotations = quotationId ? readJsonKey(`${STORE_PREFIX}quotations`, []) : [];
       const quotation = quotationId ? quotations.find(row => row.id === quotationId) : null;
       if (quotationId && (!quotation || quotation.status === "converted")) return { ok: false, error: "quotation_unavailable" };
@@ -6328,6 +7573,7 @@ function registerIpc() {
         if (!product || product.archived || !Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(price) || price < 0) {
           throw new Error("invalid_sale_line");
         }
+        require("./sahl-sale-price.cjs").assertSahlPriceTier(raw, product);
         return {
           ...raw,
           id: String(raw?.id || `line_${crypto.randomUUID()}`),
@@ -6338,21 +7584,25 @@ function registerIpc() {
           warrantyMonths: product.warrantyMonths,
           quantity,
           price,
-          costPrice: raw?.costPrice === undefined ? Number(product.avgCost ?? product.purchasePrice) || 0 : Number(raw.costPrice),
-          subtotal: quantity * price,
+          costPrice: require("./inventory-units.cjs").saleLineCost(product, raw),
+          subtotal: moneyMultiply(quantity, price),
           priceType: raw?.priceType === "retail" ? "retail" : "wholesale",
           isRetailUnit: Boolean(raw?.isRetailUnit) || undefined,
         };
       });
       const discount = Number(input.discount) || 0;
       const shippingFee = Number(input.shippingFee) || 0;
-      const calculatedTotal = lines.reduce((sum, line) => sum + line.subtotal, 0) - discount + shippingFee;
-      if (!Number.isFinite(calculatedTotal) || !Number.isFinite(input.total) || !Number.isFinite(input.amountReceived) || discount < 0 || calculatedTotal < 0 || Math.abs(calculatedTotal - Number(input.total)) > 0.01) {
+      const taxTotals = input.vat === undefined ? undefined
+        : require("./sales-totals.cjs").calculateSalesTotals(lines, discount, shippingFee, input.vat);
+      const calculatedTotal = taxTotals?.invoiceNet ?? moneySum([...lines.map((line) => line.subtotal), -discount, shippingFee]);
+      if (!Number.isFinite(calculatedTotal) || !Number.isFinite(input.total) || !Number.isFinite(input.amountReceived) || input.amountReceived < 0 || Number(input.overpayment ?? 0) < 0 || discount < 0 || shippingFee < 0 || calculatedTotal < 0 || calculatedTotal !== input.total) {
         return { ok: false, error: "invalid_total" };
       }
 
       const createdAt = new Date().toISOString();
-      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(input.date || "")) ? String(input.date) : createdAt.slice(0, 10);
+      const date = input.date === undefined ? createdAt.slice(0, 10) : input.date;
+      const { isCalendarDate } = require("./calendar-date.cjs");
+      if (!isCalendarDate(date)) throw new Error("invalid_sale_date");
       if (input.discountCodeId) {
         const discountSettings = readJsonKey(`${STORE_PREFIX}settings`, {});
         const codes = Array.isArray(discountSettings?.discountCodes) ? discountSettings.discountCodes : [];
@@ -6364,7 +7614,7 @@ function registerIpc() {
         if ((code.startsAt && date < code.startsAt) || (code.expiresAt && date > code.expiresAt)) {
           throw new Error("discount_code_unavailable");
         }
-        const subtotal = lines.reduce((sum, line) => sum + line.subtotal, 0);
+        const subtotal = moneySum(lines.map(line=>line.subtotal));
         if (Number(code.minOrderTotal) > 0 && subtotal < Number(code.minOrderTotal)) {
           throw new Error("discount_code_unavailable");
         }
@@ -6372,8 +7622,8 @@ function registerIpc() {
         if (Array.isArray(code.allowedPriceTypes) && code.allowedPriceTypes.length > 0 && !code.allowedPriceTypes.includes(salePriceType)) {
           throw new Error("discount_code_unavailable");
         }
-        const rawDiscount = code.type === "percentage" ? subtotal * Number(code.value || 0) / 100 : Number(code.value || 0);
-        const expectedDiscount = Math.round(Math.min(subtotal, Math.max(0, Number(code.maxDiscount) > 0 ? Math.min(rawDiscount, Number(code.maxDiscount)) : rawDiscount)) * 100) / 100;
+        const rawDiscount = code.type === "percentage" ? require("./decimal-money.cjs").moneyProportion(subtotal,Number(code.value || 0),100) : Number(code.value || 0);
+        const expectedDiscount = Math.min(subtotal, Math.max(0, Number(code.maxDiscount) > 0 ? Math.min(rawDiscount, Number(code.maxDiscount)) : rawDiscount));
         if (Math.abs(expectedDiscount - discount) > 0.01) throw new Error("discount_code_value_changed");
 
         const usedInvoices = db.prepare("SELECT id FROM pf_query_records WHERE entity='salesInvoices' AND cancelled=0").all();
@@ -6393,7 +7643,21 @@ function registerIpc() {
       if (existingId) return { ok: false, error: "duplicate_sale" };
       const amountReceivedInput = input.collectOnDelivery ? 0 : Math.max(0, Number(input.amountReceived) || 0);
       const overpaymentInput = input.collectOnDelivery ? 0 : Math.max(0, Number(input.overpayment) || 0);
-      const initialPaid = amountReceivedInput + overpaymentInput;
+      const tender = splitSalesTender(calculatedTotal, amountReceivedInput, overpaymentInput, input.collectOnDelivery);
+      assertWalkInSale(input, tender);
+      if (walkIn && (command.deliveryOrder || command.quotationId)) throw new Error("walk_in_requires_paid_pickup");
+      const initialPaid = tender.collected;
+      const hasDeferredBalance = !input.collectOnDelivery && tender.remaining > 0;
+      const expectedCollectionMethod = hasDeferredBalance ? input.expectedCollectionMethod : undefined;
+      const paymentDueDate = hasDeferredBalance || input.expectedCollectionMethod === undefined ? input.paymentDueDate : undefined;
+      if (expectedCollectionMethod !== undefined) {
+        if (input.paymentType !== "account" || !["cash", "card", "instapay", "vodafone"].includes(expectedCollectionMethod)) {
+          return { ok: false, error: "payment_method_unavailable" };
+        }
+        if (!isCalendarDate(paymentDueDate) || paymentDueDate < date) {
+          return { ok: false, error: "invalid_sale_due_date" };
+        }
+      }
       markSaleStage("validationAndCatalogMs");
 
       const rows = {};
@@ -6402,25 +7666,12 @@ function registerIpc() {
       for (const line of lines) {
         const product = productDetails.get(line.productId);
         const previous = productUpdates.get(line.productId) || product;
-        const requestedBase = product.piecesPerUnit && line.isRetailUnit ? line.quantity : line.quantity * (product.piecesPerUnit || 1);
-        const availableBase = Number(previous.quantity || 0) * (product.piecesPerUnit || 1) + Number(previous.looseQuantity || 0);
-        if (requestedBase > availableBase + 1e-9) throw new Error("insufficient_stock");
-        let next;
-        if (product.piecesPerUnit) {
-          if (line.isRetailUnit) {
-            const left = availableBase - line.quantity;
-            const normalizedLeft = Math.abs(left) < 1e-9 ? 0 : left;
-            next = { ...previous, quantity: Math.floor(normalizedLeft / product.piecesPerUnit), looseQuantity: normalizedLeft % product.piecesPerUnit };
-          } else {
-            const remaining = Number(previous.quantity || 0) - line.quantity;
-            next = { ...previous, quantity: Math.abs(remaining) < 1e-9 ? 0 : remaining };
-          }
-        } else {
-          const remaining = Number(previous.quantity || 0) - line.quantity;
-          next = { ...previous, quantity: Math.abs(remaining) < 1e-9 ? 0 : remaining };
-        }
-        productUpdates.set(line.productId, next);
-        soldByProduct.set(line.productId, (soldByProduct.get(line.productId) || 0) + line.quantity);
+        const units=require('./inventory-units.cjs');
+        const requestedBase=units.lineBaseUnits(product,line);
+        if(requestedBase>units.stockBaseUnits(product,previous))throw new Error('insufficient_stock');
+        const next=units.changeStockBaseUnits(product,previous,-requestedBase);
+        productUpdates.set(line.productId,next);
+        soldByProduct.set(line.productId,(soldByProduct.get(line.productId)||0)+requestedBase);
       }
       updateCatalogProducts(productUpdates, rows);
       markSaleStage("productStockMs");
@@ -6430,8 +7681,12 @@ function registerIpc() {
         || branches.find(branch => branch.isMain && branch.active !== false)
         || branches.find(branch => branch.active !== false);
       const branchId = String(input.branchId || defaultBranch?.id || "");
+      requireBranchAccess(user, branchId);
+      if (branchId && !branches.some(branch => branch.id === branchId && branch.active !== false)) throw new Error("branch_not_found");
+      const shiftId = postingShift(user, branchId, command?.shiftId || input.shiftId);
+      if (walkIn && !shiftId) throw new Error("shift_not_open");
       const branchStockPatches = branchId
-        ? updateBranchStockRows(branchId, soldByProduct, rows, createdAt)
+        ? updateBranchStockRows(branchId, soldByProduct, rows, createdAt, productDetails)
         : [];
       markSaleStage("branchStockMs");
 
@@ -6446,8 +7701,8 @@ function registerIpc() {
         invoiceNumber = require("./sales-numbering.cjs").allocateSalesNumber(db, createdAt);
         markSaleStage("invoiceSequenceMs");
 
-        const paid = Math.min(calculatedTotal, amountReceivedInput);
-        const remaining = Math.max(0, calculatedTotal - paid);
+        const paid = tender.paid;
+        const remaining = tender.remaining;
         invoice = {
           ...input,
           id: invoiceId,
@@ -6459,12 +7714,15 @@ function registerIpc() {
           customerName: customer.name,
           lines,
           total: calculatedTotal,
+          vat: taxTotals?.vat,
           amountReceived: paid,
-          overpayment: overpaymentInput || undefined,
-          status: remaining <= 0.005 ? "paid" : paid > 0 ? "partial" : "unpaid",
+          expectedCollectionMethod,
+          paymentDueDate,
+          overpayment: tender.overpayment || undefined,
+          status: remaining === 0 ? "paid" : paid > 0 ? "partial" : "unpaid",
           remaining,
           createdByUserId: user.id,
-          shiftId: command?.shiftId || input.shiftId,
+          shiftId,
           createdAt,
           paymentLog: [
             ...(initialPaid > 0 ? [{ id: `slog_${crypto.randomUUID()}`, date, amount: initialPaid, paymentMethod: input.paymentMethod || "cash" }] : []),
@@ -6474,12 +7732,12 @@ function registerIpc() {
         markSaleStage("canonicalInvoiceAppendMs");
         for (let index = 0; index < lines.length; index += 1) {
           const line = lines[index];
-          movements.push({ id: `mov_s_${crypto.randomUUID()}`, productId: line.productId, productName: line.productName, type: "sale", quantity: -line.quantity, reason: `فاتورة مبيعات ${invoiceNumber}`, referenceId: invoiceId, referenceType: "sale", date });
+          movements.push({ id: `mov_s_${crypto.randomUUID()}`, productId: line.productId, productName: line.productName, type: "sale", quantity: -line.quantity, isRetailUnit:line.isRetailUnit, piecesPerUnit:productDetails.get(line.productId)?.piecesPerUnit, reason: `فاتورة مبيعات ${invoiceNumber}`, referenceId: invoiceId, referenceType: "sale", branchId, date });
         }
         appendChunkedRows("stockMovements", movements, rows);
         markSaleStage("stockMovementAppendMs");
         if (initialPaid > 0) {
-          cashEntries.push({ id: `cash_s_${crypto.randomUUID()}`, type: "sales-receipt", amount: initialPaid, description: `تحصيل فاتورة مبيعات ${invoiceNumber} — ${customer.name}`, referenceId: invoiceId, date, paymentMethod: input.paymentMethod, createdByUserId: user.id, shiftId: command?.shiftId || input.shiftId, createdAt });
+          cashEntries.push({ id: `cash_s_${crypto.randomUUID()}`, type: "sales-receipt", amount: initialPaid, description: `تحصيل فاتورة مبيعات ${invoiceNumber} — ${customer.name}`, referenceId: invoiceId, date, paymentMethod: input.paymentMethod, createdByUserId: user.id, shiftId, createdAt });
           appendChunkedRows("cashEntries", cashEntries, rows);
         }
         markSaleStage("cashAppendMs");
@@ -6496,7 +7754,7 @@ function registerIpc() {
         assertMoney(invoice);
         assertMoney([...productUpdates.values()]);
         assertMoney(cashEntries);
-        assertPendingBranchStockIntegrity(rows);
+        assertPendingAccountingIntegrity(rows);
         markSaleStage("auditAndDeliveryMs");
         const previousProjectionRows = queryProjection.captureChangedEntities(db, rows);
         markSaleStage("projectionCaptureMs");
@@ -6531,11 +7789,16 @@ function registerIpc() {
           catch { queryProjection.rebuildEntity(db, entity); saleProjectionRebuilt = true; }
         }
         if (saleProjectionRebuilt) queryProjection.adoptCurrentProjection(db);
+        operation?.record(invoice);
         markSaleStage("projectionAndDashboardSyncMs");
         inject("before_commit");
       });
       const transactionStarted = performance.now();
       tx.immediate();
+      financialRevision += 1;
+      if (HW_E2E && command.failureStage === "after_commit_before_response") {
+        return { ok: false, error: "invoice_reply_lost" };
+      }
       saleTimings.transactionAndCommitMs = Number((performance.now() - transactionStarted).toFixed(3));
       saleTimings.mainTotalMs = Number((performance.now() - saleTraceStarted).toFixed(3));
       if (HW_E2E && process.env.PARTFLOW_PHASE14A_TRACE === "1") {
@@ -6563,10 +7826,17 @@ function registerIpc() {
         quantity: product.quantity,
         ...(product.looseQuantity === undefined ? {} : { looseQuantity: product.looseQuantity }),
       }));
-      return { ok: true, invoice, productPatches, branchStockPatches, cashEntries, movements, auditEntries, committedRows, timings: HW_E2E ? saleTimings : undefined };
+      if (typeof einvoicingController !== "undefined") einvoicingController?.enqueueSaleIfEnabled(invoice);
+      return { ok: true, revision: financialRevision, invoice, productPatches: productPatchesForRenderer(user, productPatches, branchStockPatches), branchStockPatches, cashEntries, movements, auditEntries, committedRows: committedRowsForRenderer(user, committedRows), timings: HW_E2E ? saleTimings : undefined };
     } catch (error) {
       if (HW_E2E) console.error("[sales:create] rejected:", error?.message || error);
-      const known = new Set(["invalid_sale_line", "invalid_total", "insufficient_stock", "insufficient_branch_stock", "branch_stock_missing", "product_not_found", "customer_not_found", "discount_code_unavailable", "discount_code_value_changed", "discount_code_limit_reached", "discount_code_customer_limit_reached"]);
+      const known = new Set([
+        "invalid_sale_line", "invalid_total", "invalid_sales_vat", "invalid_sahl_price_tier", "insufficient_stock", "insufficient_branch_stock",
+        "branch_stock_missing", "branch_not_found", "shift_access_denied", "shift_not_open",
+        "product_not_found", "customer_not_found", "walk_in_requires_paid_pickup",
+        "discount_code_unavailable", "discount_code_value_changed", "discount_code_limit_reached",
+        "discount_code_customer_limit_reached", "invalid_invoice_operation", "invoice_operation_conflict", "branch_access_denied",
+      ]);
       return { ok: false, error: known.has(error?.message) ? error.message : "sale_failed" };
     }
   });
@@ -6574,6 +7844,7 @@ function registerIpc() {
   ipcMain.handle("sales:commit", (event, entries) => {
     if (!sessionCanMutateModule(event, "salesInvoices", "add")) return false;
     if (!entries || typeof entries !== "object") return false;
+    const user = getSessionUser(event);
     const rows = Object.entries(entries);
     if (rows.length === 0) return false;
     if (
@@ -6589,15 +7860,13 @@ function registerIpc() {
             (prefix) => key === prefix || key.startsWith(`${prefix}#`),
           ) ||
           !isRendererStorageKey(key) ||
-          !canMutateRendererStorage(event, key),
+          !canMutateRendererStorage(event, key) ||
+          !mayWriteRendererStorageKey(user, key),
       )
     ) {
       return false;
     }
     try {
-      const allowed = authorizedRendererRows(event, entries);
-      if (Object.keys(allowed).length !== rows.length) return false;
-      assertPendingBranchStockIntegrity(allowed);
       const failAfter = Number.parseInt(
         HW_E2E
           ? process.env.PARTFLOW_HARDENING_FAIL_SALE_COMMIT_AFTER_WRITES || "0"
@@ -6608,8 +7877,12 @@ function registerIpc() {
         ? process.env.PARTFLOW_HARDENING_FAIL_SALE_COMMIT_AFTER_COLLECTION
         : undefined;
       let writes = 0;
-      const tx = openDatabase().transaction(() => {
-        const previousProjectionRows = queryProjection.captureChangedEntities(openDatabase(), allowed);
+      const db = openDatabase();
+      return db.transaction(() => {
+        const allowed = authorizedRendererRows(event, entries);
+        if (!assignedBranchId(user) && Object.keys(allowed).length !== rows.length) return false;
+        assertPendingAccountingIntegrity(allowed);
+        const previousProjectionRows = queryProjection.captureChangedEntities(db, allowed);
         for (const [key, value] of Object.entries(allowed)) {
           getStmtSet().run(
             String(key),
@@ -6627,10 +7900,9 @@ function registerIpc() {
             throw new Error("Injected sale commit failure");
           }
         }
-        queryProjection.syncChangedEntities(openDatabase(), allowed, previousProjectionRows);
-      });
-      tx();
-      return true;
+        queryProjection.syncChangedEntities(db, allowed, previousProjectionRows);
+        return true;
+      }).immediate();
     } catch (error) {
       if (HW_E2E) console.error("[sales:commit] rejected:", error?.message || error);
       return false;
@@ -6664,7 +7936,7 @@ function registerIpc() {
       }
       const allowed = authorizedRendererRows(event, entries);
       if (Object.keys(allowed).length !== payload.rows.length) return { ok: false, error: "not_authorized" };
-      assertPendingBranchStockIntegrity(allowed);
+      assertPendingAccountingIntegrity(allowed);
       const insert = openDatabase().prepare(
         "INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
       );
@@ -6697,6 +7969,7 @@ function registerIpc() {
       ok: true,
       lastSyncedAt: storageGet(COMMERCE_SYNC_AT_KEY),
       lastError: lastError ? JSON.parse(lastError) : null,
+      publisherId: getCommercePublisher().publisherId,
     };
   });
   ipcMain.handle("license:get-mobile-link-status", (event) => {
@@ -6811,13 +8084,14 @@ function registerIpc() {
       }
       commitCloudArchiveRestore(openDatabase(), allowed, (database, changed) => {
         queryProjection.invalidateChangedEntities(database, changed);
+        database.exec("DROP TABLE IF EXISTS pending_stock_adjustments");
         cleanupMfaForMissingUsers();
       });
       // Beforeunload and provider debounce timers still hold the old shop.
       // Revoke their write authority before returning success/reloading.
       rendererSessions.clear();
-      rendererPurchaseRevisions.clear();
-      purchaseRevision += 1;
+      rendererFinancialRevisions.clear();
+      financialRevision += 1;
       const restored = Object.keys(allowed).length;
       console.log(JSON.stringify({ event: "cloud_archive_restored", keyCount: restored, capturedAt: archive.capturedAt }));
       return { ok: true, keyCount: restored, capturedAt: archive.capturedAt, requiresReload: true };
@@ -6982,82 +8256,184 @@ function registerIpc() {
       ? { ok: true, pickupLocations: bostaPickupLocations(result.data) }
       : { ok: false, error: result.error };
   });
-  ipcMain.handle("integrations:bosta:webhook-events", async (event) => {
-    if (!sessionCanViewModule(event, "salesInvoices"))
-      return { ok: false, error: "not_authorized" };
-    if (!isBostaFeatureLicensed()) return { ok: false, error: "feature_not_licensed" };
-    return bostaWebhookRelayRequest("events");
-  });
   ipcMain.handle("integrations:bosta:test-webhook", async (event, payload) => {
     if (!hasOwnerSession(event)) return { ok: false, error: "not_authorized" };
     if (!isBostaFeatureLicensed()) return { ok: false, error: "feature_not_licensed" };
     return testBostaWebhookRelay(payload);
   });
-  ipcMain.handle("integrations:bosta:ack-webhook-events", async (event, ids) => {
-    if (!sessionCanViewModule(event, "salesInvoices"))
-      return { ok: false, error: "not_authorized" };
-    if (!isBostaFeatureLicensed()) return { ok: false, error: "feature_not_licensed" };
-    const cleanIds = Array.isArray(ids)
-      ? ids
-          .map((id) => String(id || "").trim())
-          .filter((id) => /^[a-f0-9]{64}$/.test(id))
-          .slice(0, 100)
-      : [];
-    if (!cleanIds.length) return { ok: false, error: "invalid_payload" };
-    return bostaWebhookRelayRequest("ack", cleanIds);
-  });
-  ipcMain.handle(
-    "integrations:bosta:create-delivery",
-    async (event, payload) => {
-      if (!sessionCanMutateModule(event, "salesInvoices", "add")) {
-        return { ok: false, error: "not_authorized" };
+  const { isBostaOrder, shipmentReference, shipmentData, findBostaOrder, mergeBostaShipment } = require("./bosta-order.cjs");
+  function saveBostaOrders(orders, timestamp) {
+    getStmtSet().run(`${STORE_PREFIX}deliveryOrders`, JSON.stringify(orders), timestamp);
+  }
+
+  function readBostaOrder(user, orderId) {
+    const order = readEffectiveCollection("deliveryOrders").find(row => row.id === orderId);
+    if (!order || !isBostaOrder(order)) throw new Error("order_not_found");
+    const invoice = queryProjection.recordDetail(openDatabase(), "salesInvoices", order.invoiceId);
+    if (!invoice) throw new Error("invoice_not_found");
+    requireBranchAccess(user, invoice.branchId);
+    if (order.branchId) requireBranchAccess(user, order.branchId);
+    return { order, invoice };
+  }
+
+  function updateBostaOrder(orderId, apply) {
+    return openDatabase().transaction(() => {
+      const orders = readEffectiveCollection("deliveryOrders");
+      const index = orders.findIndex(row => row.id === orderId);
+      if (index < 0) throw new Error("order_not_found");
+      const timestamp = new Date().toISOString();
+      const current = orders[index];
+      const next = apply(current, timestamp);
+      if (next && next !== current) {
+        orders[index] = next;
+        saveBostaOrders(orders, timestamp);
       }
-      if (!isBostaFeatureLicensed()) return { ok: false, error: "feature_not_licensed" };
-      if (!cleanBostaConfig().enabled)
-        return { ok: false, error: "integration_disabled" };
-      let clean;
-      try {
-        clean = cleanBostaDeliveryPayload(payload);
-      } catch (error) {
-        return { ok: false, error: error?.message || "invalid_payload" };
-      }
-      const result = await bostaRequest("/deliveries?apiVersion=1", {
-        method: "POST",
-        body: clean,
-      });
-      return result.ok
-        ? { ok: true, data: result.data }
-        : { ok: false, error: result.error, data: result.data };
-    },
-  );
-  ipcMain.handle(
-    "integrations:bosta:track-delivery",
-    async (event, reference) => {
-      if (!sessionCanViewModule(event, "salesInvoices"))
-        return { ok: false, error: "not_authorized" };
-      if (!isBostaFeatureLicensed()) return { ok: false, error: "feature_not_licensed" };
-      const clean = String(reference || "").trim();
-      if (!/^[A-Za-z0-9_-]{3,120}$/.test(clean))
-        return { ok: false, error: "invalid_tracking_reference" };
-      let result;
-      if (/^\d{6,}$/.test(clean)) {
-        result = await bostaPublicTrackingRequest(clean);
-      } else {
-        result = await bostaRequest(
-          `/deliveries/business/${encodeURIComponent(clean)}`,
-        );
-        if (!result.ok) {
-          result = await bostaRequest(`/deliveries/${encodeURIComponent(clean)}`);
+      return next ?? current;
+    }).immediate();
+  }
+
+  async function syncBostaEvents(event, user) {
+    const response = await bostaWebhookRelayRequest("events");
+    if (!response.ok) return response;
+    if (getSessionUser(event)?.id !== user.id) return { ok: false, error: "not_authorized" };
+    const entries = (Array.isArray(response.data?.events) ? response.data.events.slice(0, 100) : [])
+      .filter(envelope => /^[a-f0-9]{64}$/.test(envelope?.id ?? ""))
+      .map(envelope => ({ id: envelope.id, snapshot: shipmentData(envelope.payload) }))
+      .sort((a, b) => (a.snapshot.eventAt ?? 0) - (b.snapshot.eventAt ?? 0));
+    if (!entries.length) return { ok: true, orders: [] };
+    const result = openDatabase().transaction(() => {
+      const orders = readEffectiveCollection("deliveryOrders");
+      const view = branchStorageView(user, storageGet);
+      const matched = new Map(), ids = [];
+      let changed = false;
+      const timestamp = new Date().toISOString();
+      for (const { id, snapshot } of entries) {
+        if (!snapshot.externalShipmentId && !snapshot.trackingNumber) continue;
+        const order = findBostaOrder(orders, snapshot);
+        if (!order || (view && !view.visible("deliveryOrders", order))) continue;
+        const updated = mergeBostaShipment(order, snapshot, timestamp);
+        if (!updated) continue;
+        if (updated !== order) {
+          orders[orders.indexOf(order)] = updated;
+          changed = true;
         }
+        matched.set(updated.id, updated);
+        ids.push(id);
       }
-      if (!result.ok && result.status === 404) {
-        result = await bostaPublicTrackingRequest(clean);
+      if (changed) saveBostaOrders(orders, timestamp);
+      return { orders: [...matched.values()], ids };
+    }).immediate();
+    // Leaving an event in the relay after a failed acknowledgment is safe.
+    // The committed timestamp and IDs make redelivery a no-op locally.
+    if (result.ids.length) await bostaWebhookRelayRequest("ack", result.ids);
+    return getSessionUser(event)?.id === user.id ? { ok: true, orders: result.orders } : { ok: false, error: "not_authorized" };
+  }
+
+  ipcMain.handle("integrations:bosta:sync-webhook-events", async (event) => {
+    if (!sessionCanViewModule(event, "salesInvoices")) return { ok: false, error: "not_authorized" };
+    if (!isBostaFeatureLicensed()) return { ok: false, error: "feature_not_licensed" };
+    try { return await syncBostaEvents(event, getSessionUser(event)); }
+    catch { return { ok: false, error: "bosta_event_save_failed" }; }
+  });
+
+  ipcMain.handle("integrations:bosta:create-delivery", async (event, orderId) => {
+    if (!sessionCanMutateModule(event, "salesInvoices", "add")) return { ok: false, error: "not_authorized" };
+    if (!isBostaFeatureLicensed()) return { ok: false, error: "feature_not_licensed" };
+    const config = cleanBostaConfig();
+    if (!config.enabled) return { ok: false, error: "integration_disabled" };
+    const user = getSessionUser(event);
+    try {
+      const initial = readBostaOrder(user, orderId).order;
+      if (initial.externalShipmentId || initial.trackingNumber) return { ok: true, order: initial, replayed: true };
+      if (config.webhookRelayReady) await syncBostaEvents(event, user);
+      if (getSessionUser(event)?.id !== user.id) return { ok: false, error: "not_authorized" };
+      let body;
+      const reserved = updateBostaOrder(orderId, (order, timestamp) => {
+        const { invoice } = readBostaOrder(user, orderId);
+        if (order.bostaSubmission || order.externalShipmentId || order.trackingNumber) return order;
+        if (invoice.cancelled || ["returned", "cancelled"].includes(order.status)) throw new Error("order_not_sendable");
+        if (!config.configured) throw new Error("api_key_missing");
+        if (!config.businessLocationId) throw new Error("bosta_pickup_location_missing");
+        if (!order.address?.bosta?.cityId) throw new Error("bosta_city_mapping_required");
+        const reference = shipmentReference(order);
+        body = cleanBostaDeliveryPayload({ businessReference: reference, businessLocationId: config.businessLocationId,
+          cod: order.codAmount, goodsValue: Math.max(0, invoice.total - order.shippingFee),
+          receiver: { fullName: order.address.recipientName, phone: order.address.phone, email: order.address.recipientEmail },
+          dropOffAddress: order.address, specs: { packageType: order.packageType ?? config.defaultPackageType,
+            itemsCount: order.itemsCount ?? invoice.lines.reduce((sum, line) => sum + line.quantity, 0),
+            description: order.packageDescription?.trim() || invoice.lines.map(line => line.productName).join("، ") },
+          notes: order.notes, allowOpenPackage: order.allowOpenPackage ?? config.allowOpenPackage });
+        return { ...order, bostaSubmission: { reference, state: "pending" }, updatedAt: timestamp };
+      });
+      if (!body) {
+        if (reserved.bostaSubmission?.state !== "pending") return { ok: true, order: reserved, replayed: true };
+        const reference = reserved.bostaSubmission.reference;
+        const lookup = await bostaRequest(`/deliveries/business/${encodeURIComponent(reference)}`);
+        const snapshot = lookup.ok && lookup.data?.success !== false ? shipmentData(lookup.data) : null;
+        const order = snapshot?.reference === reference
+          ? updateBostaOrder(orderId, (current, timestamp) => mergeBostaShipment(current, snapshot, timestamp))
+          : readBostaOrder(user, orderId).order;
+        if (getSessionUser(event)?.id !== user.id) return { ok: false, error: "not_authorized" };
+        return order.bostaSubmission?.state === "confirmed" ? { ok: true, order, replayed: true }
+          : { ok: false, error: "bosta_pending_confirmation", order };
       }
-      return result.ok
-        ? { ok: true, data: result.data }
-        : { ok: false, error: result.error };
-    },
-  );
+      const response = await bostaRequest("/deliveries?apiVersion=1", { method: "POST", body });
+      const rejected = [401, 403].includes(response.status) ||
+        ([400, 422].includes(response.status) && Number.isInteger(response.data?.errorCode));
+      const snapshot = response.ok && response.data?.success !== false ? shipmentData(response.data) : null;
+      const order = updateBostaOrder(orderId, (current, timestamp) => {
+        if (snapshot && (!snapshot.reference || snapshot.reference === body.businessReference)) return mergeBostaShipment(current, snapshot, timestamp);
+        if (!rejected || current.bostaSubmission?.state !== "pending") return current;
+        const { bostaSubmission: _pending, ...retryable } = current;
+        return { ...retryable, updatedAt: timestamp };
+      });
+      if (getSessionUser(event)?.id !== user.id) return { ok: false, error: "not_authorized" };
+      if (order.bostaSubmission?.state === "confirmed") return { ok: true, order };
+      return { ok: false, error: order.bostaSubmission?.state === "pending" ? "bosta_pending_confirmation" : response.error, order };
+    } catch (error) {
+      if (getSessionUser(event)?.id === user.id) {
+        try {
+          const { order } = readBostaOrder(user, orderId);
+          if (order.bostaSubmission?.state === "pending") return { ok: false, error: "bosta_pending_confirmation", order };
+        } catch { /* No authorized persisted order to return. */ }
+      }
+      return { ok: false, error: error.message || "bosta_request_failed" };
+    }
+  });
+  async function trackBostaReference(reference) {
+    const clean = String(reference || "").trim();
+    if (!/^[A-Za-z0-9_-]{3,120}$/.test(clean)) return { ok: false, error: "invalid_tracking_reference" };
+    if (/^\d{6,}$/.test(clean)) return bostaPublicTrackingRequest(clean);
+    let result = await bostaRequest(`/deliveries/business/${encodeURIComponent(clean)}`);
+    if (!result.ok) result = await bostaRequest(`/deliveries/${encodeURIComponent(clean)}`);
+    if (!result.ok && result.status === 404) return bostaPublicTrackingRequest(clean);
+    return result;
+  }
+
+  ipcMain.handle("integrations:bosta:track-delivery", async (event, reference) => {
+    if (!sessionCanViewModule(event, "salesInvoices")) return { ok: false, error: "not_authorized" };
+    if (!isBostaFeatureLicensed()) return { ok: false, error: "feature_not_licensed" };
+    const result = await trackBostaReference(reference);
+    return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
+  });
+
+  ipcMain.handle("integrations:bosta:refresh-order", async (event, orderId) => {
+    if (!sessionCanViewModule(event, "salesInvoices")) return { ok: false, error: "not_authorized" };
+    if (!isBostaFeatureLicensed()) return { ok: false, error: "feature_not_licensed" };
+    const user = getSessionUser(event);
+    try {
+      const initial = readBostaOrder(user, orderId).order;
+      const reference = initial.externalShipmentId || initial.trackingNumber;
+      if (!reference) return { ok: false, error: "tracking_number_missing" };
+      const result = await trackBostaReference(reference);
+      if (!result.ok) return { ok: false, error: result.error };
+      if (getSessionUser(event)?.id !== user.id) return { ok: false, error: "not_authorized" };
+      const snapshot = shipmentData(result.data);
+      if (snapshot.code === undefined) return { ok: false, error: "tracking_state_unavailable" };
+      const order = updateBostaOrder(orderId, (current, timestamp) => mergeBostaShipment(current, snapshot, timestamp));
+      return { ok: true, order };
+    } catch (error) { return { ok: false, error: error.message || "tracking_request_failed" }; }
+  });
   ipcMain.handle("integrations:bosta:cities", async (event) => {
     if (!getSession(event)) return { ok: false, error: "not_authorized" };
     if (!isBostaFeatureLicensed()) return { ok: false, error: "feature_not_licensed" };
@@ -7141,7 +8517,7 @@ function registerIpc() {
     getUsers().some((user) => user.role === "owner"),
   );
   ipcMain.handle("setup:create-owner", async (event, payload) => {
-    const result = await createOwner(payload?.username, payload?.password);
+    const result = await createOwner(payload?.username, payload?.password, payload?.prepareMigration === true);
     if (result.ok && result.user) {
       setSession(event, result.user);
       return { ...result, user: safeUserForRenderer(result.user) };
@@ -7316,7 +8692,9 @@ function registerIpc() {
     return result;
   });
   const { commitMobileStockOperations, receiptKey } = require("./mobile-stock-transaction.cjs");
-  const canApplyMobileStock = event => sessionCanMutateModule(event, "inventory", "adjust") && isMobileCompanionFeatureLicensed();
+  // The mobile queue belongs to the whole installation and contains no branch assignment.
+  const canApplyMobileStock = event => sessionCanMutateModule(event, "inventory", "adjust") &&
+    !assignedBranchId(getSessionUser(event)) && isMobileCompanionFeatureLicensed();
   ipcMain.handle("mobile-stock-ops:fetch", (event) =>
     canApplyMobileStock(event) ? fetchMobileStockOps() : { ok: false, error: "not_authorized" });
   ipcMain.handle("mobile-stock-ops:commit", (event, ops) => {
@@ -7352,15 +8730,8 @@ function registerIpc() {
   });
 
   ipcMain.handle("print:route", (event, route) => {
-    if (!getSession(event)) return { ok: false, error: "not_authenticated" };
-    let module;
-    try {
-      module = printModuleForRoute(route);
-    } catch {
-      return { ok: false, error: "invalid_route" };
-    }
-    if (!sessionCanViewModule(event, module))
-      return { ok: false, error: "not_authorized" };
+    const error = printAccessError(event, route);
+    if (error) return { ok: false, error };
     return printRoute(route);
   });
   ipcMain.handle("print:current-window", async (event) => {
@@ -7405,18 +8776,9 @@ function registerIpc() {
     return { ok: true, path: pdfPath };
   });
   ipcMain.handle("print:save-pdf-route", async (event, route) => {
-    // SECURITY: same session + module authorization as print:route — this
-    // handler spawns an internal renderer that can read storage without a
-    // session, so the check MUST live here at the trust boundary.
-    if (!getSession(event)) return { ok: false, error: "not_authenticated" };
-    let printModule;
-    try {
-      printModule = printModuleForRoute(route);
-    } catch {
-      return { ok: false, error: "invalid_route" };
-    }
-    if (!sessionCanViewModule(event, printModule))
-      return { ok: false, error: "not_authorized" };
+    // Authorize the document before creating the privileged print window.
+    const accessError = printAccessError(event, route);
+    if (accessError) return { ok: false, error: accessError };
     let pdfWin = null;
     try {
       const ownerWindow = BrowserWindow.fromWebContents(event.sender);
@@ -7565,6 +8927,36 @@ function registerIpc() {
     }
   });
 
+  ipcMain.handle("backup:restore-snapshot", (event, rows) => {
+    if (!hasOwnerSession(event)) return { ok: false, error: "not_authorized" };
+    if (cloudArchiveRestoreInFlight || cloudArchiveInFlight) return { ok: false, error: "restore_in_progress" };
+    try {
+      // Share the validated snapshot path with cloud recovery. Normal storage
+      // writes must still enforce authoritative purchase/payment commands.
+      if (!rows || typeof rows !== "object" || Array.isArray(rows)) throw new Error("invalid_archive");
+      // Local exports redact credentials. The provider deliberately omits
+      // redacted users, so keep this installation's accounts in that case.
+      const snapshot = { ...rows };
+      const usersKey = `${STORE_PREFIX}users`;
+      if (!Object.hasOwn(snapshot, usersKey)) snapshot[usersKey] = storageGet(usersKey);
+      const allowed = prepareOwnerCloudRestore(event, snapshot);
+      commitCloudArchiveRestore(openDatabase(), allowed, (database, changed) => {
+        queryProjection.invalidateChangedEntities(database, changed);
+        // A snapshot replaces the local pending operations with its history.
+        database.exec("DROP TABLE IF EXISTS financial_payment_operations; DROP TABLE IF EXISTS financial_payment_intents; DROP TABLE IF EXISTS pending_stock_adjustments");
+        cleanupMfaForMissingUsers();
+      });
+      // Debounced writes and beforeunload still reference the previous shop.
+      // Revoke their authority before the restore UI reloads.
+      rendererSessions.clear();
+      rendererFinancialRevisions.clear();
+      financialRevision += 1;
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: archiveRestoreErrorCode(error) };
+    }
+  });
+
   ipcMain.handle("backup:decrypt-content", (event, content, passphrase) => {
     if (!hasOwnerSession(event)) return { ok: false, error: "not_authorized" };
     if (typeof content !== "string")
@@ -7637,6 +9029,69 @@ function registerIpc() {
   ipcMain.handle("updates:set-preferences", (event, prefs) => {
     if (!hasOwnerSession(event)) return { ok: false, error: "not_authorized" };
     return { ok: true, preferences: setUpdatePreferencesStore(prefs) };
+  });
+
+  // ── E-Invoicing Module (Egypt ETA + Saudi ZATCA Phase 1 & 2) ───────────
+  einvoicingController = require("./einvoicing/ipc.cjs").registerEInvoicingIpc({
+    ipcMain,
+    openDatabase,
+    getSessionUser,
+    storeIntegrationSecret,
+    readIntegrationSecret,
+    deleteIntegrationSecret: storageRemove,
+    resolveSource: (sourceType, sourceId) => {
+      const database = openDatabase();
+      let source = null;
+      let originalInvoice = null;
+      if (sourceType === "salesReturn") {
+        const returns = readEffectiveCollection("salesReturns");
+        source = returns.find((item) => item.id === sourceId) || null;
+        if (source?.originalInvoiceId) {
+          originalInvoice = queryProjection.recordDetail(database, "salesInvoices", source.originalInvoiceId)
+            || readEffectiveCollection("salesInvoices").find((inv) => inv.id === source.originalInvoiceId)
+            || null;
+        }
+      } else {
+        source = queryProjection.recordDetail(database, "salesInvoices", sourceId)
+          || readEffectiveCollection("salesInvoices").find((inv) => inv.id === sourceId)
+          || null;
+      }
+      if (!source) return null;
+      const customer = source.customerId
+        ? (queryProjection.catalogDetail(database, "customers", source.customerId)
+            || readEffectiveCollection("customers").find((c) => c.id === source.customerId)
+            || { id: source.customerId, name: source.customerName || "Customer" })
+        : { name: source.customerName || "Customer" };
+      const productsById = {};
+      for (const line of Array.isArray(source.lines) ? source.lines : []) {
+        if (!line?.productId || productsById[line.productId]) continue;
+        const prod = queryProjection.catalogDetail(database, "products", line.productId);
+        if (prod) productsById[line.productId] = prod;
+      }
+      return { source, customer, productsById, originalInvoice };
+    },
+    appendAudit: ({ action, entityLabel, userId, userName }) => {
+      try {
+        const rows = {};
+        const entry = {
+          id: `audit_${crypto.randomUUID()}`,
+          action,
+          entityLabel: String(entityLabel || ""),
+          userId: String(userId || "system"),
+          userName: String(userName || "System"),
+          timestamp: new Date().toISOString(),
+        };
+        const existing = readJsonKey(`${STORE_PREFIX}auditLogs`, []);
+        writeWholeChunkedRows("auditLogs", [entry, ...existing].slice(0, 1000), rows);
+        const put = openDatabase().prepare("INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at");
+        const now = new Date().toISOString();
+        openDatabase().transaction(() => {
+          for (const [k, v] of Object.entries(rows)) put.run(k, v, now);
+        })();
+      } catch {
+        // Never fail an e-invoicing operation due to audit append error.
+      }
+    },
   });
 }
 

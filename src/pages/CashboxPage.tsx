@@ -1,3 +1,4 @@
+import { employeeMonthlyCommission } from "../store/_pure";
 import { useEffect, useMemo, useState } from "react";
 import { Plus, Minus, Wallet, HandCoins, Factory, NotebookPen, Search, ChevronDown, ChevronUp, PieChart, Banknote, CreditCard, Landmark, Smartphone, MoreHorizontal, SlidersHorizontal } from "lucide-react";
 import { PageHeader } from "../components/layout/AppLayout";
@@ -20,6 +21,7 @@ import { todayISO, uid } from "../lib/utils";
 import type { CashEntryType, PaymentMethod } from "../types";
 import { formatCurrency, formatDate, PAYMENT_METHOD_LABELS, PAYMENT_METHOD_OPTIONS } from "../lib/format";
 import { cashBalanceByMethod, drawerCashFrom } from "../lib/cashBalance";
+import { financialErrorMessage } from "../lib/moneySafety";
 import { hasPermission } from "../lib/permissions";
 import { useFeatures } from "../lib/useFeatures";
 
@@ -32,17 +34,19 @@ function monthValue(d: Date | string): string {
 export function CashboxPage() {
   const { suppliers, drivers, offlineEmployees, offlineTransactions, addOfflineTransaction } = useCatalog();
   const { users } = useUsers();
-  const { cashEntries, salesInvoices, purchaseInvoices, addCashEntry, currentCashBalance } = useInvoicing();
+  const { cashEntries, salesInvoices, salesReturns = [], purchaseInvoices, addCashEntry, addCashEntryAwait, currentCashBalance } = useInvoicing();
   const { supplierBalance } = useReporting();
   const { currentUser } = useAuth();
   const { settings, updateSettings } = useSettings();
   const toast = useToast();
+  const assignedBranch = currentUser?.role !== "owner" && Boolean(currentUser?.branchId);
   const canAddCash = hasPermission(currentUser, "cashbox", "add");
   const canSpendCash = hasPermission(currentUser, "cashbox", "spend");
-  const canEditOpeningBalance = hasPermission(currentUser, "cashbox", "editOpeningBalance");
+  const canEditOpeningBalance = !assignedBranch && hasPermission(currentUser, "cashbox", "editOpeningBalance");
   const driversEnabled = useFeatures().isEnabled("drivers");
 
   const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [balanceBreakdownOpen, setBalanceBreakdownOpen] = useState(false);
   const [receivedDetailsOpen, setReceivedDetailsOpen] = useState(false);
   const [supplierPaymentsDetailsOpen, setSupplierPaymentsDetailsOpen] = useState(false);
@@ -111,21 +115,16 @@ export function CashboxPage() {
 
   const employeeMonthlyStats = useMemo(() => {
     if (!selectedEmployee) return null;
-    const totalSalesMonth = salesInvoices
-      .filter((inv) => inv.createdByUserId === selectedEmployee.id && monthValue(inv.date) === payoutMonth)
-      .reduce((sum, inv) => sum + inv.total, 0);
-
     const currentConfig = selectedEmployee.monthlyConfigs?.[payoutMonth] || {};
-    const commissionPct = currentConfig.commissionPct ?? selectedEmployee.salesCommissionPct ?? 0;
     const baseSalary = selectedEmployee.monthlySalary ?? 0;
     const bonus = currentConfig.bonus ?? 0;
     const penalty = currentConfig.penalty ?? 0;
     const advance = currentConfig.advance ?? 0;
-    const commission = Math.round(((totalSalesMonth * commissionPct) / 100) * 100) / 100;
+    const commission = employeeMonthlyCommission(selectedEmployee,payoutMonth,salesInvoices,salesReturns,cashEntries).commission;
     const netPayable = Math.max(0, baseSalary + bonus + commission - penalty - advance - alreadyPaid);
 
     return { baseSalary, bonus, penalty, advance, commission, netPayable };
-  }, [selectedEmployee, salesInvoices, payoutMonth, alreadyPaid]);
+  }, [selectedEmployee, salesInvoices, salesReturns, cashEntries, payoutMonth, alreadyPaid]);
 
   const driverMonthlyStats = useMemo(() => {
     if (!selectedDriver) return null;
@@ -306,7 +305,8 @@ export function CashboxPage() {
   );
   const drawerCash = drawerCashFrom(balanceByMethod);
 
-  function submit() {
+  async function submit() {
+    if (saving) return;
     if (entryType === "manual-remove" && payoutTarget !== "general" && !payrollReference) {
       toast.error("اختر الموظف أولًا");
       return;
@@ -332,7 +332,7 @@ export function CashboxPage() {
       return;
     }
     const signed = entryType === "manual-add" ? amount : -amount;
-    addCashEntry({
+    const entry = {
       id: uid("cash_m"),
       type: entryType,
       amount: signed,
@@ -340,16 +340,30 @@ export function CashboxPage() {
       referenceId: payrollReference,
       date: todayISO(),
       paymentMethod,
-    });
-    if (payoutTarget === "offline" && selectedOfflineId) {
-      addOfflineTransaction({ employeeId: selectedOfflineId, type: "salary", amount, month: payoutMonth, date: todayISO(), notes: desc.trim() });
+    };
+    setSaving(true);
+    try {
+      const saved = addCashEntryAwait ? await addCashEntryAwait(entry) : addCashEntry(entry);
+      if (saved && saved.id !== entry.id && (saved.amount !== entry.amount || saved.type !== entry.type ||
+          saved.description !== entry.description || saved.referenceId !== entry.referenceId ||
+          saved.paymentMethod !== entry.paymentMethod || saved.date !== entry.date)) {
+        toast.info("تم تأكيد حركة خزنة سابقة", saved.description);
+        return;
+      }
+      if (payoutTarget === "offline" && selectedOfflineId) {
+        addOfflineTransaction({ employeeId: selectedOfflineId, type: "salary", amount, month: payoutMonth, date: todayISO(), notes: desc.trim() });
+      }
+      toast.success(entryType === "manual-add" ? "تم إضافة نقدية" : "تم خصم نقدية");
+      setOpen(false);
+      setAmount(0);
+      setDesc("");
+      setPaymentMethod("cash");
+      resetPayoutForm();
+    } catch (error) {
+      toast.error("تعذّر حفظ حركة الخزنة", financialErrorMessage(error));
+    } finally {
+      setSaving(false);
     }
-    toast.success(entryType === "manual-add" ? "تم إضافة نقدية" : "تم خصم نقدية");
-    setOpen(false);
-    setAmount(0);
-    setDesc("");
-    setPaymentMethod("cash");
-    resetPayoutForm();
   }
 
   return (
@@ -404,10 +418,12 @@ export function CashboxPage() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <Stat
           icon={<Wallet className="w-5 h-5" />}
-          label="الرصيد الحالي"
+          label={assignedBranch ? "صافي حركة الفرع" : "الرصيد الحالي"}
           value={formatCurrency(currentCashBalance(), settings.currency)}
           tone="green"
-          hint={`منها ${formatCurrency(drawerCash, settings.currency)} في الدرج`}
+          hint={assignedBranch
+            ? `صافي الحركة النقدية ${formatCurrency(drawerCash, settings.currency)}`
+            : `منها ${formatCurrency(drawerCash, settings.currency)} في الدرج`}
           onDetails={() => setBalanceBreakdownOpen(true)}
           detailsLabel="تفاصيل الرصيد حسب طريقة الدفع"
         />
@@ -431,8 +447,10 @@ export function CashboxPage() {
 
       <Card>
         <CardHeader
-          title="دفتر الخزينة"
-          subtitle={`الرصيد الافتتاحي: ${formatCurrency(settings.openingBalance, settings.currency)} • مستحقات على الموردين: ${formatCurrency(payables, settings.currency)}`}
+          title={assignedBranch ? "دفتر خزينة الفرع" : "دفتر الخزينة"}
+          subtitle={assignedBranch
+            ? `مستحقات الفرع على الموردين: ${formatCurrency(payables, settings.currency)}`
+            : `الرصيد الافتتاحي: ${formatCurrency(settings.openingBalance, settings.currency)} • مستحقات على الموردين: ${formatCurrency(payables, settings.currency)}`}
           actions={
             <div className="flex items-center gap-2">
               <span className="text-xs text-ink-muted hidden sm:inline">عدد العرض:</span>
@@ -488,11 +506,11 @@ export function CashboxPage() {
             </div>
             <div className="flex items-center gap-1 bg-surface-muted px-3 py-1.5 rounded-lg">
               <span className="text-xs text-ink-faint select-none">من:</span>
-              <input type="date" value={cashFrom} onChange={(e) => setCashFrom(e.target.value)} className="bg-transparent text-xs text-ink outline-none w-28" />
+              <Input type="date" value={cashFrom} onChange={(e) => setCashFrom(e.target.value)} className="h-auto w-28 rounded-none border-0 bg-transparent p-0 text-xs" />
             </div>
             <div className="flex items-center gap-1 bg-surface-muted px-3 py-1.5 rounded-lg">
               <span className="text-xs text-ink-faint select-none">إلى:</span>
-              <input type="date" value={cashTo} onChange={(e) => setCashTo(e.target.value)} className="bg-transparent text-xs text-ink outline-none w-28" />
+              <Input type="date" value={cashTo} onChange={(e) => setCashTo(e.target.value)} className="h-auto w-28 rounded-none border-0 bg-transparent p-0 text-xs" />
             </div>
             {(cashFrom || cashTo || cashQ || cashType !== "all") && (
               <button
@@ -577,12 +595,12 @@ export function CashboxPage() {
 
       <Dialog
         open={open}
-        onClose={() => setOpen(false)}
-        title={entryType === "manual-add" ? "إضافة نقدية" : "صرف نقدية / مرتبات"}
+        onClose={() => { if (!saving) setOpen(false); }}
+        title={entryType === "manual-add" ? "إضافة نقدية" : assignedBranch ? "صرف نقدية" : "صرف نقدية / مرتبات"}
         footer={
           <>
-            <Button variant="outline" onClick={() => setOpen(false)}>إلغاء</Button>
-            <Button onClick={submit}>حفظ</Button>
+            <Button variant="outline" disabled={saving} onClick={() => setOpen(false)}>إلغاء</Button>
+            <Button disabled={saving} onClick={() => void submit()}>حفظ</Button>
           </>
         }
       >
@@ -595,7 +613,7 @@ export function CashboxPage() {
             </Select>
           </Field>
 
-          {entryType === "manual-remove" && (
+          {entryType === "manual-remove" && !assignedBranch && (
             <Field label="الغرض من الصرف">
               <Select
                 value={payoutTarget}
@@ -718,8 +736,8 @@ export function CashboxPage() {
       <Dialog
         open={balanceBreakdownOpen}
         onClose={() => setBalanceBreakdownOpen(false)}
-        title="تفاصيل الرصيد الحالي"
-        subtitle="الرصيد موزّع على طرق الدفع اللي دخلت أو خرجت بيها الفلوس"
+        title={assignedBranch ? "حركة الفرع حسب طريقة الدفع" : "تفاصيل الرصيد الحالي"}
+        subtitle={assignedBranch ? undefined : "الرصيد موزّع على طرق الدفع اللي دخلت أو خرجت بيها الفلوس"}
         width="2xl"
         footer={<Button variant="outline" onClick={() => setBalanceBreakdownOpen(false)}>إغلاق</Button>}
       >
@@ -747,7 +765,7 @@ export function CashboxPage() {
                               {PAYMENT_METHOD_ICONS[row.method] ?? <MoreHorizontal className="h-3.5 w-3.5" />}
                             </span>
                             {PAYMENT_METHOD_LABELS[row.method] ?? row.method}
-                            {row.method === "cash" ? (
+                            {row.method === "cash" && !assignedBranch ? (
                               <span className="text-[10px] text-ink-faint">(شامل الرصيد الافتتاحي)</span>
                             ) : null}
                           </span>
@@ -767,15 +785,15 @@ export function CashboxPage() {
                 </Table>
               </div>
               <StatRow
-                label="إجمالي الرصيد الحالي"
+                label={assignedBranch ? "صافي حركة الفرع" : "إجمالي الرصيد الحالي"}
                 value={currentCashBalance()}
                 tone="total"
                 settings={settings}
               />
-              <p className="text-[11px] leading-relaxed text-ink-faint">
+              {!assignedBranch && <p className="text-[11px] leading-relaxed text-ink-faint">
                 الدرج هو الكاش اللي المفروض يتعدّ فعليًا؛ باقي الطرق أرصدة عند
                 البنك أو المحفظة أو ماكينة الفيزا لحد ما تتسوّى.
-              </p>
+              </p>}
             </>
           )}
         </div>

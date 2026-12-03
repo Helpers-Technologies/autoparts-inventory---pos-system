@@ -1,3 +1,8 @@
+import { employeeCommission } from "../store/_pure";
+import { inventoryValue } from "@partflow/inventory-units";
+import { merchandiseLineRevenue, merchandiseReportTotals, merchandiseRevenue, merchandiseReturnRevenue, merchandiseReturnLineRevenue } from "../lib/merchandiseReporting";
+import { branchInventoryProducts } from "../lib/branchInventoryProducts";
+import { useAutoPartsPro } from "../store/AutoPartsProContext";
 import { useMemo, useState } from "react";
 import {
   Download,
@@ -83,7 +88,11 @@ export function ReportsPage() {
   const expiryTrackingEnabled = isEnabled("expiryTracking");
   const excelExportEnabled = isEnabled("excelExport");
   const supplierCommissionsEnabled = isEnabled("supplierCommissions");
-  const { products, customers, suppliers } = useCatalog();
+  const { products: catalogProducts, customers, suppliers } = useCatalog();
+  const { currentUser } = useAuth();
+  const { branchStocks } = useAutoPartsPro();
+  const branchId = currentUser?.role !== "owner" ? currentUser?.branchId : undefined;
+  const products = useMemo(() => branchInventoryProducts(catalogProducts, branchStocks, branchId), [catalogProducts, branchStocks, branchId]);
 
   // Products looked up by id, indexed once.
   //
@@ -105,7 +114,6 @@ export function ReportsPage() {
     calculateSupplierCommission,
     exportToExcel,
   } = useReporting();
-  const { currentUser } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
 
@@ -154,32 +162,21 @@ export function ReportsPage() {
     return origLine?.costPrice ?? prod?.avgCost ?? prod?.purchasePrice ?? 0;
   };
 
-  const returnsTotalInRange = salesReturnsInRange.reduce((a, r) => a + r.total, 0);
-  const returnsByPriceType = salesReturnsInRange.reduce(
-    (acc, r) => {
-      const type = invoiceById.get(r.originalInvoiceId)?.priceType === "retail" ? "retail" : "wholesale";
-      acc[type] += r.total;
-      return acc;
-    },
-    { wholesale: 0, retail: 0 }
-  );
-
-  // Gross sales = sum of invoice totals (already net of invoice-level discounts).
-  const grossSalesInRange = salesInRange.reduce((a, s) => a + s.total, 0);
-  // Net sales: returns in the period are deducted.
-  const totalSales = grossSalesInRange - returnsTotalInRange;
+  const {
+    gross: grossSalesInRange, net: totalSales, shipping: shippingFeesInRange, refunded: returnsTotalInRange,
+  } = merchandiseReportTotals(salesInRange, salesReturnsInRange);
+  const retailReturns = salesReturnsInRange.filter(item => invoiceById.get(item.originalInvoiceId)?.priceType === "retail");
+  const wholesaleReturns = salesReturnsInRange.filter(item => invoiceById.get(item.originalInvoiceId)?.priceType !== "retail");
   const totalPurchases = purchasesInRange.reduce((a, p) => a + p.total, 0);
   // Cash collected and still outstanding for invoices in the period.
   const collectedInRange = salesInRange.reduce((a, s) => a + s.amountReceived, 0);
   const remainingInRange = salesInRange.reduce((a, s) => a + s.remaining, 0);
-  const wholesaleSalesTotal =
-    salesInRange
-      .filter((s) => s.priceType === "wholesale")
-      .reduce((a, s) => a + s.total, 0) - returnsByPriceType.wholesale;
-  const retailSalesTotal =
-    salesInRange
-      .filter((s) => s.priceType === "retail")
-      .reduce((a, s) => a + s.total, 0) - returnsByPriceType.retail;
+  const wholesaleSalesTotal = merchandiseReportTotals(
+    salesInRange.filter(sale => sale.priceType === "wholesale"), wholesaleReturns,
+  ).net;
+  const retailSalesTotal = merchandiseReportTotals(
+    salesInRange.filter(sale => sale.priceType === "retail"), retailReturns,
+  ).net;
 
   const totalCommissions = useMemo(() => {
     if (!supplierCommissionsEnabled) return 0;
@@ -194,16 +191,16 @@ export function ReportsPage() {
   const estimatedProfit = useMemo(() => {
     let p = 0;
     salesInRange.forEach((inv) => {
+      p += merchandiseRevenue(inv);
       inv.lines.forEach((l) => {
         const costProd = productById.get(l.productId);
         const cost = l.costPrice ?? costProd?.avgCost ?? costProd?.purchasePrice ?? 0;
-        p += (l.price - cost) * l.quantity;
+        p -= cost * l.quantity;
       });
-      p -= inv.discount ?? 0;
     });
     salesReturnsInRange.forEach((r) => {
       r.lines.forEach((rl) => {
-        p -= (rl.price - returnLineCost(r.originalInvoiceId, rl)) * rl.quantity;
+        p -= merchandiseReturnLineRevenue(rl) - returnLineCost(r.originalInvoiceId, rl) * rl.quantity;
       });
     });
     return p;
@@ -216,12 +213,12 @@ export function ReportsPage() {
       map.get(key) ?? { month: key, sales: 0, purchases: 0, profit: 0 };
     salesInvoices.filter((s) => !s.cancelled).forEach((s) => {
       const entry = entryOf(s.date.slice(0, 7));
-      entry.sales += s.total;
-      let invProfit = -(s.discount ?? 0);
+      entry.sales += merchandiseRevenue(s);
+      let invProfit = merchandiseRevenue(s);
       s.lines.forEach((l) => {
         const costProd = productById.get(l.productId);
         const cost = l.costPrice ?? costProd?.avgCost ?? costProd?.purchasePrice ?? 0;
-        invProfit += (l.price - cost) * l.quantity;
+        invProfit -= cost * l.quantity;
       });
       entry.profit += invProfit;
       map.set(entry.month, entry);
@@ -229,9 +226,9 @@ export function ReportsPage() {
     salesReturns.forEach((r) => {
       if (invoiceById.get(r.originalInvoiceId)?.cancelled) return;
       const entry = entryOf(r.date.slice(0, 7));
-      entry.sales -= r.total;
+      entry.sales -= merchandiseReturnRevenue(r);
       r.lines.forEach((rl) => {
-        entry.profit -= (rl.price - returnLineCost(r.originalInvoiceId, rl)) * rl.quantity;
+        entry.profit -= merchandiseReturnLineRevenue(rl) - returnLineCost(r.originalInvoiceId, rl) * rl.quantity;
       });
       map.set(entry.month, entry);
     });
@@ -282,12 +279,12 @@ export function ReportsPage() {
             const mPct = cfg?.commissionPct ?? employee.salesCommissionPct ?? 0;
             const mTarget = cfg?.target ?? employee.monthlySalesTarget ?? 0;
             const mCollected = employeeCollectedCash(salesInvoices, salesReturns, cashEntries, employee.id, mFrom, mTo);
-            bonus += (mCollected * mPct) / 100;
+            bonus += employeeCommission(mCollected, mPct);
             totalTarget += mTarget;
           });
         } else {
           const commissionPct = employee.salesCommissionPct ?? 0;
-          bonus = (collected * commissionPct) / 100;
+          bonus = employeeCommission(collected, commissionPct);
           totalTarget = (employee.monthlySalesTarget ?? 0) * months.length;
         }
 
@@ -402,7 +399,7 @@ export function ReportsPage() {
     salesInRange.forEach((s) => {
       const key = s.date.slice(0, 10);
       const e = map.get(key);
-      if (e) e.sales += s.total;
+      if (e) e.sales += merchandiseRevenue(s);
     });
     purchasesInRange.forEach((p) => {
       const key = p.date.slice(0, 10);
@@ -419,9 +416,10 @@ export function ReportsPage() {
         const product = productById.get(l.productId);
         const e = map.get(l.productId) ?? { name: l.productName, partNumber: l.partNumber || product?.partNumber || product?.code, partBrand: l.partBrand || product?.partBrand, qty: 0, revenue: 0, grossProfit: 0 };
         const cost = l.costPrice ?? product?.avgCost ?? product?.purchasePrice ?? 0;
+        const revenue = merchandiseLineRevenue(inv, l);
         e.qty += l.quantity;
-        e.revenue += l.subtotal;
-        e.grossProfit += (l.price - cost) * l.quantity;
+        e.revenue += revenue;
+        e.grossProfit += revenue - cost * l.quantity;
         map.set(l.productId, e);
       });
     });
@@ -436,7 +434,7 @@ export function ReportsPage() {
       inv.lines.forEach((l) => {
         const prod = productById.get(l.productId);
         if (!prod) return;
-        map.set(prod.category, (map.get(prod.category) ?? 0) + l.subtotal);
+        map.set(prod.category, (map.get(prod.category) ?? 0) + merchandiseLineRevenue(inv, l));
       });
     });
     return Array.from(map.entries()).map(([name, value]) => ({ name, value }));
@@ -559,6 +557,7 @@ export function ReportsPage() {
 
       <div className="no-print flex flex-wrap items-stretch gap-3">
         <Stat icon={<TrendingUp className="w-5 h-5" />} tone="green" label="صافي المبيعات (بعد المرتجعات)" value={formatCurrency(totalSales, settings.currency)} />
+        <Stat icon={<PackageSearch className="w-5 h-5" />} tone="blue" label="رسوم الشحن" value={formatCurrency(shippingFeesInRange, settings.currency)} />
         <Stat icon={<TrendingDown className="w-5 h-5" />} tone="blue" label="إجمالي المشتريات" value={formatCurrency(totalPurchases, settings.currency)} />
         <Stat icon={<Coins className="w-5 h-5" />} tone="amber" label="الربح التقديري" value={formatCurrency(estimatedProfit, settings.currency)} />
         <Stat icon={<TrendingUp className="w-5 h-5" />} tone="emerald" label="بونص الموردين" value={formatCurrency(totalCommissions, settings.currency)} />
@@ -795,9 +794,9 @@ export function ReportsPage() {
 
         <TabsContent value="stock">
           {products.length > 0 && (() => {
-            const totalPurchase = products.reduce((s, p) => s + p.quantity * (p.avgCost ?? p.purchasePrice), 0);
-            const totalWholesale = products.reduce((s, p) => s + p.quantity * p.wholesalePrice, 0);
-            const totalRetail = products.reduce((s, p) => s + p.quantity * p.retailPrice, 0);
+            const totalPurchase = products.reduce((s, p) => s + inventoryValue(p).purchase, 0);
+            const totalWholesale = products.reduce((s, p) => s + inventoryValue(p).wholesale, 0);
+            const totalRetail = products.reduce((s, p) => s + inventoryValue(p).retail, 0);
             const profitIfWholesale = totalWholesale - totalPurchase;
             const profitIfRetail = totalRetail - totalPurchase;
             return (
@@ -857,11 +856,11 @@ export function ReportsPage() {
                       <TD className="font-medium text-ink">{p.name}</TD>
                       <TD><div className="text-ink-muted" dir="ltr">{[p.partBrand, p.originCountry].filter(Boolean).join(" · ") || "—"}</div><div className="font-mono text-[11px] text-ink-faint" dir="ltr">{p.rackLocation ? `RACK ${p.rackLocation}` : p.category}</div></TD>
                       <TD className={`text-end font-mono ${p.quantity <= 0 ? "text-rose-700 dark:text-rose-400 font-bold" : p.quantity <= p.minStock ? "text-amber-700 dark:text-amber-400" : ""}`}>
-                        {p.quantity} {p.unit}
+                        {p.quantity} {p.unit}{(p.looseQuantity ?? 0) > 0 ? ` + ${p.looseQuantity} ${p.retailUnit ?? "قطعة"}` : ""}
                       </TD>
-                      <TD className="text-end">{formatCurrency(p.quantity * (p.avgCost ?? p.purchasePrice), settings.currency)}</TD>
-                      <TD className="text-end">{formatCurrency(p.quantity * p.wholesalePrice, settings.currency)}</TD>
-                      <TD className="text-end">{formatCurrency(p.quantity * p.retailPrice, settings.currency)}</TD>
+                      <TD className="text-end">{formatCurrency(inventoryValue(p).purchase, settings.currency)}</TD>
+                      <TD className="text-end">{formatCurrency(inventoryValue(p).wholesale, settings.currency)}</TD>
+                      <TD className="text-end">{formatCurrency(inventoryValue(p).retail, settings.currency)}</TD>
                     </TR>
                   ))}
                 </TBody>
@@ -896,7 +895,7 @@ export function ReportsPage() {
                           <TD><div className="font-medium text-ink">{p.name}</div><div className="font-mono text-[11px] text-ink-faint" dir="ltr">{p.partNumber || p.code}</div></TD>
                           <TD className="text-ink-faint text-xs" dir="ltr">{[p.partBrand, p.rackLocation ? `RACK ${p.rackLocation}` : undefined].filter(Boolean).join(" · ") || "—"}</TD>
                           <TD className="text-end font-mono font-semibold text-rose-700 dark:text-rose-400">
-                            {p.quantity} {p.unit}
+                            {p.quantity} {p.unit}{(p.looseQuantity ?? 0) > 0 ? ` + ${p.looseQuantity} ${p.retailUnit ?? "قطعة"}` : ""}
                           </TD>
                           <TD className="text-end text-ink-faint">{p.minStock} {p.unit}</TD>
                           <TD>
@@ -948,7 +947,7 @@ export function ReportsPage() {
                           <TR key={p.id}>
                             <TD className="font-medium text-ink">{p.name}</TD>
                             <TD className="text-ink-faint text-xs">{p.category}</TD>
-                            <TD className="text-end font-mono">{p.quantity} {p.unit}</TD>
+                            <TD className="text-end font-mono">{p.quantity} {p.unit}{(p.looseQuantity ?? 0) > 0 ? ` + ${p.looseQuantity} ${p.retailUnit ?? "قطعة"}` : ""}</TD>
                             <TD className="text-xs font-medium">
                               {p.expiryDate ? formatDate(p.expiryDate) : "—"}
                             </TD>
@@ -1494,6 +1493,7 @@ export function ReportsPage() {
                       `📅 ${formatDate(from)} — ${formatDate(to)}`,
                       ``,
                       `💰 إجمالي المبيعات: ${formatCurrency(totalSales, settings.currency)}`,
+                      `رسوم الشحن: ${formatCurrency(shippingFeesInRange, settings.currency)}`,
                       `🛒 إجمالي المشتريات: ${formatCurrency(totalPurchases, settings.currency)}`,
                       `📈 الربح التشغيلي: ${formatCurrency(estimatedProfit, settings.currency)}`,
                     ].join("\n");
@@ -1524,7 +1524,7 @@ export function ReportsPage() {
               settings={settings} formatCurrency={formatCurrency} formatDate={formatDate}
               salesInRange={salesInRange} purchasesInRange={purchasesInRange}
               salesReturnsInRange={salesReturnsInRange}
-              grossSalesInRange={grossSalesInRange} totalSales={totalSales}
+              grossSalesInRange={grossSalesInRange} totalSales={totalSales} shippingFeesInRange={shippingFeesInRange}
               totalPurchases={totalPurchases} returnsTotalInRange={returnsTotalInRange}
               collectedInRange={collectedInRange} remainingInRange={remainingInRange}
               estimatedProfit={estimatedProfit} estimatedProfitAfterBonuses={estimatedProfitAfterBonuses}
@@ -1550,7 +1550,7 @@ export function ReportsPage() {
           settings={settings} formatCurrency={formatCurrency} formatDate={formatDate}
           salesInRange={salesInRange} purchasesInRange={purchasesInRange}
           salesReturnsInRange={salesReturnsInRange}
-          grossSalesInRange={grossSalesInRange} totalSales={totalSales}
+          grossSalesInRange={grossSalesInRange} totalSales={totalSales} shippingFeesInRange={shippingFeesInRange}
           totalPurchases={totalPurchases} returnsTotalInRange={returnsTotalInRange}
           collectedInRange={collectedInRange} remainingInRange={remainingInRange}
           estimatedProfit={estimatedProfit} estimatedProfitAfterBonuses={estimatedProfitAfterBonuses}
@@ -1686,6 +1686,7 @@ type RCProps = {
   salesReturnsInRange: any[];
   grossSalesInRange: number;
   totalSales: number;
+  shippingFeesInRange: number;
   totalPurchases: number;
   returnsTotalInRange: number;
   collectedInRange: number;
@@ -1788,7 +1789,7 @@ function ReportContent({
   printMode, from, to, settings,
   formatCurrency, formatDate,
   salesInRange, purchasesInRange,
-  grossSalesInRange, totalSales, totalPurchases,
+  grossSalesInRange, totalSales, shippingFeesInRange, totalPurchases,
   returnsTotalInRange, collectedInRange, remainingInRange,
   estimatedProfit, estimatedProfitAfterBonuses,
   totalCommissions, totalEmployeeBonuses,
@@ -1873,6 +1874,7 @@ function ReportContent({
                   head={["البيان", "القيمة"]}
                   body={[
                     ["إجمالي المبيعات", formatCurrency(totalSales, cur)],
+                    ["رسوم الشحن", formatCurrency(shippingFeesInRange, cur)],
                     ["إجمالي المشتريات", formatCurrency(totalPurchases, cur)],
                     ["مرتجعات البيع", formatCurrency(returnsTotalInRange, cur)],
                     ["الربح التشغيلي", formatCurrency(estimatedProfit, cur)],
@@ -1940,14 +1942,15 @@ function ReportContent({
               <KpiCard label="المرتجعات" value={formatCurrency(returnsTotalInRange, cur)} />
               <KpiCard label="صافي المبيعات" value={formatCurrency(totalSales, cur)} />
             </div>
-            <div className="grid grid-cols-2 gap-3 mb-6">
+            <div className="grid grid-cols-3 gap-3 mb-6">
+              <KpiCard label="رسوم الشحن" value={formatCurrency(shippingFeesInRange, cur)} />
               <KpiCard label="المبالغ المحصلة" value={formatCurrency(collectedInRange, cur)} />
               <KpiCard label="المبالغ المتبقية" value={formatCurrency(remainingInRange, cur)} />
             </div>
 
             <SectionHeader title="تفاصيل فواتير المبيعات" />
             <PrintTable
-              head={["رقم الفاتورة", "التاريخ", "العميل", "نوع السعر", "الإجمالي", "المحصل", "المتبقي", "الحالة"]}
+              head={["رقم الفاتورة", "التاريخ", "العميل", "نوع السعر", "إجمالي الفاتورة", "المحصل", "المتبقي", "الحالة"]}
               body={salesInRange.map((s) => [
                 s.invoiceNumber,
                 formatDate(s.date),
@@ -2012,17 +2015,17 @@ function ReportContent({
             <div className="grid grid-cols-4 gap-3 mb-6">
               <KpiCard
                 label="قيمة المخزون (شراء)"
-                value={formatCurrency(products.reduce((a: number, p: Product) => a + p.quantity * (p.avgCost ?? p.purchasePrice), 0), cur)}
+                value={formatCurrency(products.reduce((a: number, p: Product) => a + inventoryValue(p).purchase, 0), cur)}
 
               />
               <KpiCard
                 label="قيمة البيع جملة"
-                value={formatCurrency(products.reduce((a: number, p: Product) => a + p.quantity * p.wholesalePrice, 0), cur)}
+                value={formatCurrency(products.reduce((a: number, p: Product) => a + inventoryValue(p).wholesale, 0), cur)}
 
               />
               <KpiCard
                 label="قيمة البيع تجزئة"
-                value={formatCurrency(products.reduce((a: number, p: Product) => a + p.quantity * p.retailPrice, 0), cur)}
+                value={formatCurrency(products.reduce((a: number, p: Product) => a + inventoryValue(p).retail, 0), cur)}
                
               />
               <KpiCard
@@ -2039,18 +2042,18 @@ function ReportContent({
                 p.partNumber || p.code || "—",
                 p.name,
                 [p.partBrand, p.originCountry, p.rackLocation ? `RACK ${p.rackLocation}` : undefined].filter(Boolean).join(" · ") || p.category || "—",
-                `${p.quantity} ${p.unit || ""}`.trim(),
-                formatCurrency(p.quantity * (p.avgCost ?? p.purchasePrice), cur),
-                formatCurrency(p.quantity * p.wholesalePrice, cur),
-                formatCurrency(p.quantity * p.retailPrice, cur),
+                `${p.quantity} ${p.unit || ""}${(p.looseQuantity ?? 0) > 0 ? ` + ${p.looseQuantity} ${p.retailUnit ?? "قطعة"}` : ""}`.trim(),
+                formatCurrency(inventoryValue(p).purchase, cur),
+                formatCurrency(inventoryValue(p).wholesale, cur),
+                formatCurrency(inventoryValue(p).retail, cur),
               ])}
               foot={[
                 "", "",
                 `${products.length} رقم قطعة`,
                 "",
-                formatCurrency(products.reduce((a: number, p: Product) => a + p.quantity * (p.avgCost ?? p.purchasePrice), 0), cur),
-                formatCurrency(products.reduce((a: number, p: Product) => a + p.quantity * p.wholesalePrice, 0), cur),
-                formatCurrency(products.reduce((a: number, p: Product) => a + p.quantity * p.retailPrice, 0), cur),
+                formatCurrency(products.reduce((a: number, p: Product) => a + inventoryValue(p).purchase, 0), cur),
+                formatCurrency(products.reduce((a: number, p: Product) => a + inventoryValue(p).wholesale, 0), cur),
+                formatCurrency(products.reduce((a: number, p: Product) => a + inventoryValue(p).retail, 0), cur),
               ]}
             />
           </>

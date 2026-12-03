@@ -15,6 +15,7 @@ import type {
 } from "../types";
 
 export interface InvoicingContextValue {
+  settleOpeningBalance: import("../types/dataImport").OpeningBalancesApi["settle"];
   quotations: Quotation[];
   addQuotation: (q: Omit<Quotation, "id" | "createdAt" | "status">) => Quotation;
   updateQuotation: (
@@ -65,18 +66,23 @@ export interface InvoicingContextValue {
   shifts: CashierShift[];
   activeShift: CashierShift | null;
   openShift: (opts: { openingCash: number; note?: string; branchId?: string; branchName?: string }) => CashierShift;
-  closeShift: (shiftId: ID, closingCashActual: number, note?: string, paymentActuals?: CashierShift["closingPaymentMethodActuals"]) => CashierShift;
+  closeShift: (shiftId: ID, closingCashActual: number, note?: string, paymentActuals?: CashierShift["closingPaymentMethodActuals"]) => Promise<CashierShift>;
   getShiftSummary: (shiftId: ID) => CashierShift;
   addSalesInvoice: (
     inv: Omit<SalesInvoice, "id" | "createdAt" | "status" | "remaining">,
     effects?: SalesCommitEffects,
   ) => Promise<SalesInvoice>;
+  pendingInvoiceCreate: (kind: import("../lib/invoiceOperation").InvoiceCreateKind) => boolean;
+  recoverPendingInvoiceCreate: (kind: import("../lib/invoiceOperation").InvoiceCreateKind) => Promise<SalesInvoice | PurchaseInvoice | null>;
   updateSalesInvoice: (
     id: string,
     patch: Omit<SalesInvoice, "id" | "createdAt" | "customerId" | "customerName" | "status" | "remaining">
   ) => void;
-  recordSalesReceipt: (id: string, amount: number, paymentMethod?: PaymentMethod, notes?: string) => void;
+  updateSalesInvoiceAwait: (...args: Parameters<InvoicingContextValue["updateSalesInvoice"]>) => Promise<void>;
+  recordSalesReceipt: (id: string, amount: number, paymentMethod?: PaymentMethod, notes?: string) => Promise<import('../types').DurablePaymentReceipt | undefined>;
+  settleDeliveryOrderCod: (orderId: string, paymentMethod: PaymentMethod) => Promise<import("../types").DeliverySettlementResult>;
   cancelSalesInvoice: (id: string, refundMode?: "cash" | "credit") => void;
+  cancelSalesInvoiceAwait: (...args: Parameters<InvoicingContextValue["cancelSalesInvoice"]>) => Promise<void>;
   deleteSalesInvoice: (id: string) => boolean;
   settleSupplierDues: (supplierId: string) => number;
   addPurchaseInvoice: (
@@ -87,7 +93,8 @@ export interface InvoicingContextValue {
     id: string,
     patch: { lines: InvoiceLine[]; date: string; notes?: string }
   ) => void;
-  recordPurchasePayment: (id: string, amount: number, paymentMethod?: PaymentMethod, notes?: string) => void;
+  updatePurchaseInvoiceAwait: (...args: Parameters<InvoicingContextValue["updatePurchaseInvoice"]>) => Promise<void>;
+  recordPurchasePayment: (id: string, amount: number, paymentMethod?: PaymentMethod, notes?: string) => Promise<import('../types').DurablePaymentReceipt | undefined>;
   deletePurchaseInvoice: (id: string) => boolean;
   addSalesReturn: (
     r: Omit<SalesReturn, "id" | "createdAt" | "returnNumber">
@@ -95,7 +102,10 @@ export interface InvoicingContextValue {
   addPurchaseReturn: (
     r: Omit<PurchaseReturn, "id" | "createdAt" | "returnNumber">
   ) => PurchaseReturn;
+  addSalesReturnAwait: (r: Omit<SalesReturn, "id" | "createdAt" | "returnNumber">) => Promise<SalesReturn>;
+  addPurchaseReturnAwait: (r: Omit<PurchaseReturn, "id" | "createdAt" | "returnNumber">) => Promise<PurchaseReturn>;
   addCashEntry: (entry: Omit<CashEntry, "id"> & { id?: string }) => CashEntry;
+  addCashEntryAwait: (entry: Parameters<InvoicingContextValue["addCashEntry"]>[0]) => Promise<CashEntry>;
   currentCashBalance: () => number;
 }
 

@@ -2,8 +2,12 @@ import { useEffect } from "react";
 import { useSettings } from "../../store/SettingsContext";
 import { formatCurrency, formatDate } from "../../lib/format";
 import type { CustomerAddressSnapshot, DeliveryMethod, InvoiceLine, Settings } from "../../types";
+import { EInvoiceQrBlock } from "../einvoicing/EInvoiceQrBlock";
 
 interface Props {
+  invoiceId?: string;
+  sellerTaxId?: string;
+  buyerTaxId?: string;
   invoiceNumber: string;
   date: string;
   partyName: string;
@@ -180,6 +184,15 @@ export function ReceiptPrintLayout({ settingsOverride, showToolbar = true, ...pr
             </>
           )}
         </div>
+
+        {props.invoiceId ? (
+          <EInvoiceQrBlock
+            invoiceId={props.invoiceId}
+            sellerTaxId={props.sellerTaxId}
+            buyerTaxId={props.buyerTaxId}
+            variant="receipt"
+          />
+        ) : null}
 
         {/* Footer */}
         <div className="text-center space-y-1 text-[9px] text-gray-500 pt-1">

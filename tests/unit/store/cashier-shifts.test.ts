@@ -63,6 +63,19 @@ function entry(id: string, amount: number, overrides: Partial<CashEntry> = {}): 
 }
 
 describe("computeShiftSummary", () => {
+  it("preserves fractional receipts, method totals and counted amounts", () => {
+    const summary = computeShiftSummary({ shift: { ...shift, openingCash: 0.004 }, salesInvoices: [], salesReturns: [], cashEntries: [
+      entry("cash-fraction", 0.004),
+      entry("card-fraction-1", 0.004, { paymentMethod: "card" }),
+      entry("card-fraction-2", 0.004, { paymentMethod: "card" }),
+    ] });
+    expect(summary.expectedCash).toBe(0.008);
+    expect(summary.totalVisaSales).toBe(0.008);
+    expect(summary.paymentMethodTotals?.card).toBe(0.008);
+    const result = reconcileShiftPayments(summary, { card: 0.009, instapay: 0, vodafone: 0, bank: 0, other: 0 });
+    expect(result.closingPaymentMethodActuals.card).toBe(0.009);
+    expect(result.paymentMethodDifferences.card).toBe(0.001);
+  });
   it("isolates the current cashier shift and reconciles physical cash correctly", () => {
     const salesInvoices = [
       invoice("cash-sale", 100),

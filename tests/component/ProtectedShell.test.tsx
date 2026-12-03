@@ -142,6 +142,13 @@ describe("ProtectedShell — TC-COMP-PSHELL", () => {
     await waitFor(() => expect(mockHydrateCollections).toHaveBeenCalledWith(["salesInvoices", "salesReturns", "cashEntries"]));
     expect(screen.queryByText("Shift list")).not.toBeInTheDocument();
   });
+  it("loads invoice and cash history before displaying driver wages", async () => {
+    mockUseAuth.mockReturnValue(authenticatedAs(OWNER));
+    mockAreCollectionsLoaded.mockReturnValue(false);
+    render(<MemoryRouter initialEntries={["/drivers/driver"]}><ToastProvider><ProtectedShell permission="drivers"><div>Driver wages</div></ProtectedShell></ToastProvider></MemoryRouter>);
+    await waitFor(() => expect(mockHydrateCollections).toHaveBeenCalledWith(["salesInvoices", "cashEntries"]));
+    expect(screen.queryByText("Driver wages")).not.toBeInTheDocument();
+  });
 
   it("TC-COMP-PSHELL-001 — unauthenticated user is redirected to /login", () => {
     mockUseAuth.mockReturnValue(unauthenticated());

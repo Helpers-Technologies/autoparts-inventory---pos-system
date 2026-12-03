@@ -32,6 +32,7 @@ const {
   parseSignedPayload,
   evaluateLicense,
   licenseAllowsFeature,
+  licensedModuleEnabled,
   LICENSE_LAST_SEEN_KEY,
   LICENSE_SERVER_STATUS_KEY,
   MAX_TOKEN_LENGTH,
@@ -114,6 +115,31 @@ beforeEach(() => {
 });
 
 describe("a genuine serial — TC-LIC", () => {
+  it("enables the modules signed for a SAHL migration and honors the owner's preferences", () => {
+    const status = evaluateLicense(mint(licensePayload({
+      plan: "custom",
+      features: ["dataImport", "inventory", "stocktakes", "quotations", "multiSalePrices"],
+    })), deps());
+    for (const [module, legacyDefault] of [
+      ["inventory", true], ["stocktakes", false], ["quotations", false], ["multiSalePrices", undefined],
+    ] as const) {
+      expect(licensedModuleEnabled(status, module, undefined, legacyDefault)).toBe(true);
+      expect(licensedModuleEnabled(status, module, false, legacyDefault)).toBe(false);
+    }
+    expect(licensedModuleEnabled(status, "cloudBackup", true)).toBe(false);
+    expect(licensedModuleEnabled(status, "branches", true)).toBe(false);
+  });
+
+  it("keeps legacy opt-in stocktake and quotation access distinct from the signed tier feature", () => {
+    const status = evaluateLicense(mint(licensePayload()), deps());
+    expect(licensedModuleEnabled(status, "stocktakes", undefined, false)).toBe(false);
+    expect(licensedModuleEnabled(status, "quotations", true, false)).toBe(true);
+    expect(licensedModuleEnabled(status, "inventory", undefined, true)).toBe(true);
+    expect(licensedModuleEnabled(status, "multiSalePrices", true)).toBe(false);
+    const full = evaluateLicense(mint(licensePayload({ features: ["*"] })), deps());
+    expect(licensedModuleEnabled(full, "quotations", undefined, false)).toBe(true);
+  });
+
   it("TC-LIC-001: a lifetime serial signed by the vendor for this machine is active", () => {
     const status = evaluateLicense(mint(licensePayload()), deps());
     expect(status.state).toBe("active");

@@ -6,8 +6,12 @@ import type {
   BranchLicenseStatus,
   BostaIntegrationConfig,
   CashEntry,
-  CustomerAddressSnapshot,
   DeliveryOrder,
+  EInvoicingConfigView,
+  EInvoicingDocumentSummary,
+  EInvoicingEnvironment,
+  EInvoicingPlatform,
+  EInvoicingStats,
   LicenseStatus,
   LoginResult,
   MfaActionError,
@@ -22,7 +26,13 @@ import type {
 } from "./index";
 import type { MobileStockOp, MobileStockCommitResult } from "../features/mobile/mobileStockOps";
 
-export {};
+export interface StockAdjustmentIntent {
+  operationId: string;
+  productId: string;
+  delta: number;
+  looseDelta?: number;
+  reason: string;
+}
 
 // Mirrors normalizeUpdateRelease() in electron/update-policy.cjs, which is
 // fed straight from the portal's /api/public/updates/check response.
@@ -74,6 +84,8 @@ declare global {
   interface Window {
     desktopAPI?: {
       platform: "electron";
+      dataImport: import("./dataImport").DataImportApi;
+      openingBalances: import("./dataImport").OpeningBalancesApi;
       /**
        * True only inside the hidden renderer that the main process spawns to
        * render a document for PDF export. That window is authorized by the
@@ -126,6 +138,7 @@ declare global {
               ok: true;
               lastSyncedAt: string | null;
               lastError: { message: string; at: string } | null;
+              publisherId: string;
             }
           | { ok: false; error: "not_authorized" }
         >;
@@ -265,21 +278,8 @@ declare global {
             error?: string;
             pickupLocations?: Array<{ id: string; name: string }>;
           }>;
-          createDelivery: (payload: {
-            businessReference: string;
-            businessLocationId?: string;
-            cod: number;
-            goodsValue?: number;
-            receiver: { fullName: string; phone: string; email?: string };
-            dropOffAddress: CustomerAddressSnapshot;
-            specs: {
-              packageType?: DeliveryOrder["packageType"];
-              itemsCount: number;
-              description: string;
-            };
-            notes?: string;
-            allowOpenPackage: boolean;
-          }) => Promise<{ ok: boolean; error?: string; data?: unknown }>;
+          createDelivery: (orderId: string) => Promise<{ ok: boolean; error?: string; order?: DeliveryOrder; replayed?: boolean }>;
+          refreshOrder: (orderId: string) => Promise<{ ok: boolean; error?: string; order?: DeliveryOrder }>;
           trackDelivery: (
             reference: string,
           ) => Promise<{ ok: boolean; error?: string; data?: unknown }>;
@@ -312,20 +312,95 @@ declare global {
             service?: string;
             pendingEvents?: number;
           }>;
-          getWebhookEvents: () => Promise<{
+          syncWebhookEvents: () => Promise<{
             ok: boolean;
             error?: string;
-            data?: unknown;
+            orders?: DeliveryOrder[];
           }>;
-          acknowledgeWebhookEvents: (
-            ids: string[],
-          ) => Promise<{ ok: boolean; error?: string; data?: unknown }>;
+        };
+        einvoicing: {
+          getOverview: (payload?: { branchId?: string }) => Promise<{
+            ok: boolean;
+            error?: string;
+            branchId?: string;
+            active?: { platform: EInvoicingPlatform; environment: EInvoicingEnvironment; enabled: boolean } | null;
+            stats?: EInvoicingStats;
+          }>;
+          getConfig: (payload: {
+            branchId: string;
+            platform: EInvoicingPlatform;
+            environment: EInvoicingEnvironment;
+          }) => Promise<{ ok: boolean; error?: string; data?: EInvoicingConfigView }>;
+          saveConfig: (payload: {
+            branchId: string;
+            platform: EInvoicingPlatform;
+            environment: EInvoicingEnvironment;
+            productionConfirmed?: boolean;
+            config: Record<string, unknown>;
+            secrets?: {
+              clientSecret?: string;
+              usbPin?: string;
+              signerSharedSecret?: string;
+            };
+          }) => Promise<{ ok: boolean; error?: string; validationErrors?: string[]; data?: EInvoicingConfigView }>;
+          testConnection: (payload: {
+            branchId: string;
+            platform: EInvoicingPlatform;
+            environment: EInvoicingEnvironment;
+          }) => Promise<{ ok: boolean; error?: string; message?: string; mode?: string }>;
+          zatcaGenerateCsr: (payload: {
+            branchId: string;
+            environment: EInvoicingEnvironment;
+          }) => Promise<{ ok: boolean; error?: string; egsSerialNumber?: string; commonName?: string; templateName?: string; data?: EInvoicingConfigView }>;
+          zatcaOnboardCompliance: (payload: {
+            branchId: string;
+            environment: EInvoicingEnvironment;
+            otp: string;
+          }) => Promise<{ ok: boolean; error?: string; requestId?: string; data?: EInvoicingConfigView }>;
+          zatcaRunComplianceChecks: (payload: {
+            branchId: string;
+            environment: EInvoicingEnvironment;
+          }) => Promise<{ ok: boolean; error?: string; reportingStatus?: string; data?: EInvoicingConfigView }>;
+          zatcaOnboardProduction: (payload: {
+            branchId: string;
+            environment: EInvoicingEnvironment;
+          }) => Promise<{ ok: boolean; error?: string; requestId?: string; data?: EInvoicingConfigView }>;
+          listDocuments: (payload?: {
+            branchId?: string;
+            platform?: EInvoicingPlatform;
+            environment?: EInvoicingEnvironment;
+            status?: string;
+            dateFrom?: string;
+            dateTo?: string;
+            search?: string;
+            limit?: number;
+            offset?: number;
+          }) => Promise<{ ok: boolean; error?: string; total?: number; items?: EInvoicingDocumentSummary[]; stats?: EInvoicingStats }>;
+          getSourceStatus: (payload: {
+            sourceType?: "salesInvoice" | "salesReturn";
+            sourceId: string;
+          }) => Promise<{ ok: boolean; error?: string; locked?: boolean; documents?: EInvoicingDocumentSummary[]; primary?: EInvoicingDocumentSummary | null }>;
+          submit: (payload: {
+            sourceType?: "salesInvoice" | "salesReturn";
+            sourceId: string;
+            platform?: EInvoicingPlatform;
+            environment?: EInvoicingEnvironment;
+            docMode?: "auto" | "invoice" | "receipt" | "b2b" | "b2c";
+          }) => Promise<{ ok: boolean; retryable?: boolean; error?: string; document?: EInvoicingDocumentSummary }>;
+          submitBatch: (payload: {
+            documentIds: string[];
+          }) => Promise<{ ok: boolean; error?: string; results?: Array<{ id: string; ok: boolean; status?: string; error?: string }> }>;
+          retry: (payload: { documentId: string }) => Promise<{ ok: boolean; retryable?: boolean; error?: string; document?: EInvoicingDocumentSummary }>;
+          checkStatus: (payload: { documentId: string }) => Promise<{ ok: boolean; error?: string; document?: EInvoicingDocumentSummary }>;
+          cancel: (payload: { documentId: string; reason: string }) => Promise<{ ok: boolean; error?: string; requiresCreditNote?: boolean; document?: EInvoicingDocumentSummary }>;
+          drainQueue: () => Promise<{ ok: boolean; error?: string; processed?: number }>;
         };
       };
       setup: {
         createOwner: (
           username: string,
           password: string,
+          prepareMigration?: boolean,
         ) => Promise<{ ok: boolean; user?: AppUser; error?: string }>;
         hasOwner: () => Promise<boolean>;
         selectDirectory: () => Promise<string | null>;
@@ -506,7 +581,7 @@ declare global {
         ) => Promise<{ ok: boolean; error?: string; path?: string }>;
       };
       storage: {
-        adoptPurchase?: (revision: number) => Promise<boolean>;
+        adoptFinancialRevision?: (revision: number) => Promise<boolean>;
         get: (key: string) => string | null;
         set: (key: string, value: string) => boolean;
         remove: (key: string) => boolean;
@@ -521,13 +596,14 @@ declare global {
         /** Every row of one collection, for those held back from getBatch. */
         getCollection?: (name: string) => Promise<Record<string, string>>;
         getDashboardSummary?: () => Promise<unknown>;
-        setBatch: (entries: Record<string, string>) => Promise<boolean>;
+        setBatch: (entries: Record<string, string>, mutation?: import("../lib/storage").FinancialMutationProof) => Promise<boolean>;
+        financialMutationReceipt?: (operationId: string) => Promise<{ ok: boolean; document?: SalesInvoice | PurchaseInvoice | import("./index").SalesReturn | import("./index").PurchaseReturn | import("./index").CashEntry | null }>;
         commitSale: (entries: Record<string, string>) => Promise<boolean>;
       };
       query?: {
         page: (entity: string, input: Record<string, unknown>) => Promise<{
           ok: boolean; rows?: unknown[]; page?: number; pageSize?: number; total?: number;
-          totals?: { total: number; paid: number; remaining: number };
+          totals?: { total: number; paid: number; remaining: number; returns?: number };
           facets?: Record<string, number>;
           queryMs?: number; payloadBytes?: number; error?: string;
         }>;
@@ -558,11 +634,37 @@ declare global {
         }>;
       };
       purchases?: {
-        create: (command: unknown) => Promise<{ ok: boolean; revision?: number; committedRows?: Record<string, string>; error?: string; invoice?: PurchaseInvoice; productPatches?: Array<Pick<Product, "id"> & Partial<Product>>; branchStockPatches?: BranchStock[]; cashEntries?: CashEntry[]; movements?: StockMovement[]; auditEntries?: AuditLog[] }>;
+        create: (command: unknown) => Promise<{ ok: boolean; replayed?: boolean; revision?: number; committedRows?: Record<string, string>; error?: string; invoice?: PurchaseInvoice; productPatches?: Array<Pick<Product, "id"> & Partial<Product>>; branchStockPatches?: BranchStock[]; cashEntries?: CashEntry[]; movements?: StockMovement[]; auditEntries?: AuditLog[] }>;
+      };
+      inventory?: {
+        adjust: (command: Omit<StockAdjustmentIntent, "operationId"> & { operationId?: string; recoverOnly?: boolean; retainForRecovery?: boolean }) => Promise<{
+          ok: boolean; error?: string; revision?: number; replayed?: boolean; product?: Product;
+          movement?: StockMovement; audit?: AuditLog; committedRows?: Record<string, string>;
+        }>;
+        pendingAdjustment: () => Promise<{ ok: boolean; error?: string; intent?: StockAdjustmentIntent }>;
+        acknowledgeAdjustment: (operationId: string) => Promise<boolean>;
+        transfer?: (command: Omit<import("./index").StockTransfer, "id" | "transferNumber" | "createdAt" | "status"> & { operationId: string }) => Promise<{
+          ok: boolean; revision?: number; transfer?: import("./index").StockTransfer; branchStocks?: BranchStock[]; committedRows?: Record<string, string>; error?: string;
+        }>;
+        applyStocktake?: (command: { id: string; counts: import("./index").StocktakeItem[] }) => Promise<{
+          ok: boolean; revision?: number; stocktakes?: import("./index").Stocktake[]; branchStocks?: BranchStock[];
+          productPatches?: Array<Pick<Product, "id" | "quantity" | "looseQuantity">>; movements?: StockMovement[]; committedRows?: Record<string, string>; error?: string;
+        }>;
+      };
+      payments?: {
+        record: (command: import('../lib/paymentOperation').PaymentCommand) => Promise<{
+          ok: boolean; error?: string; committed?: boolean; operationId?: string; replayed?: boolean;
+          invoice?: SalesInvoice | PurchaseInvoice; cashEntries?: CashEntry[];
+          auditEntries?: AuditLog[]; committedRows?: Record<string, string>;
+        }>;
+        acknowledgeVisible?: (input: { operationId: string }) => Promise<{ ok: boolean }>;
+      };
+      shipping?: {
+        settleCod: (command: { orderId: string; paymentMethod: import("./index").PaymentMethod }) => Promise<import("./index").DeliverySettlementResult>;
       };
       sales?: {
         create: (command: unknown) => Promise<{
-          ok: boolean; invoice?: SalesInvoice; productPatches?: Array<Pick<Product, "id"> & Partial<Product>>; branchStockPatches?: BranchStock[];
+          ok: boolean; replayed?: boolean; revision?: number; invoice?: SalesInvoice; productPatches?: Array<Pick<Product, "id"> & Partial<Product>>; branchStockPatches?: BranchStock[];
           cashEntries?: CashEntry[]; movements?: StockMovement[]; auditEntries?: AuditLog[];
           committedRows?: Record<string, string>; timings?: Record<string, number>; error?: string;
         }>;
@@ -584,6 +686,7 @@ declare global {
           content: string,
           passphrase?: string,
         ) => Promise<{ ok: boolean; encrypted?: string; error?: string }>;
+        restoreSnapshot?: (rows: Record<string, string>) => Promise<{ ok: boolean; error?: string }>;
         decryptContent: (
           content: string,
           passphrase?: string,

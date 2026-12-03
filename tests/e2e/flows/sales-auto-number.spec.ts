@@ -87,7 +87,7 @@ test("POS sales remain automatically numbered after opening invoices, then survi
     await closeElectron(handle);
     handle = await launchElectron({ dbPath });
     page = handle.window;
-    await page.getByPlaceholder("Login username").fill("number_owner");
+    await page.getByPlaceholder("اسم المستخدم").fill("number_owner");
     await page.locator('input[type="password"]').first().fill("Numbers!E2E26");
     await page.locator('button[type="submit"]').click();
     await expect(authenticatedShellMarker(page)).toBeVisible();

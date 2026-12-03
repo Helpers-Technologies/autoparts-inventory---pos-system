@@ -55,7 +55,7 @@ type NavItem = {
   label: string;
   icon: ComponentType<{ className?: string }>;
   permission?: keyof UserPermissions;
-  feature?: FeatureKey;
+  feature?: FeatureKey | readonly FeatureKey[];
   ownerOnly?: boolean;
   employeeOnly?: boolean;
 };
@@ -215,6 +215,7 @@ const GROUPS: NavGroup[] = [
         label: "الفروع والتحويلات",
         icon: Building2,
         permission: "inventory",
+        feature: "inventory",
       },
       {
         to: "/stocktakes",
@@ -364,7 +365,13 @@ const GROUPS: NavGroup[] = [
         label: "مركز الربط والتكاملات",
         icon: Link2,
         ownerOnly: true,
-        feature: "bostaIntegration",
+        feature: ["bostaIntegration", "mobileCompanion"],
+      },
+      {
+        to: "/integrations/einvoicing",
+        label: "الفاتورة الإلكترونية",
+        icon: Receipt,
+        permission: "einvoicing",
       },
     ],
   },
@@ -386,7 +393,10 @@ function canSee(
   isFeatureOn: (key: FeatureKey) => boolean,
 ): boolean {
   if (!user) return false;
-  if (item.feature && !isFeatureOn(item.feature)) return false;
+  if (item.feature) {
+    const features = typeof item.feature === "string" ? [item.feature] : item.feature;
+    if (!features.some(isFeatureOn)) return false;
+  }
   if (user.role === "owner") return !item.employeeOnly;
   if (item.ownerOnly) return false;
   if (item.employeeOnly && user.role !== "employee") return false;

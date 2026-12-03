@@ -1,3 +1,10 @@
+import { invoiceEditLock } from "@partflow/invoice-edit-protection";
+import { LockedInvoiceNotes } from "../features/invoices/LockedInvoiceNotes";
+import { SalesVatField } from "../features/invoicing/SalesVatField";
+import {salesTotalsView} from "../lib/salesTotals";
+import {financialErrorMessage} from '../lib/moneySafety';
+import {moneyMultiply} from "@partflow/decimal-money";
+import { saleLineCost, pieceCount } from "@partflow/inventory-units";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useNavigate, useParams } from "react-router-dom";
 import { ArrowRight, Plus, Save, Trash2 } from "lucide-react";
@@ -19,15 +26,19 @@ import type {
   Product,
   SalesPaymentType,
   SalesPriceType,
+  SalesVatInput,
 } from "../types";
 import { formatCurrency } from "../lib/format";
 import { parseNumericInput } from "../lib/numberInput";
 import {
   aggregateSalesPriceType,
   resolveSalesLinePriceType,
+  sahlProductPrices,
+  selectSalesLinePrice,
 } from "../lib/salesPrice";
 import { useFeatures } from "../lib/useFeatures";
 import { SearchableProductSelect } from "../components/ui/SearchableProductSelect";
+import { assertSalesPaymentTermsEditable, hasSettledCashPayment } from "../lib/salesPaymentTerms";
 
 interface LineDraft {
   id: string;
@@ -35,6 +46,7 @@ interface LineDraft {
   quantity: number;
   price: number;
   priceType: SalesPriceType;
+  sahlPriceTier?: InvoiceLine["sahlPriceTier"];
   expiryDate?: string;
 }
 
@@ -64,7 +76,7 @@ export function SalesInvoiceEditPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
-  const { salesInvoices, salesReturns, updateSalesInvoice } = useInvoicing();
+  const { salesInvoices, salesReturns, cashEntries = [], updateSalesInvoice, updateSalesInvoiceAwait } = useInvoicing();
   const { products, drivers } = useCatalog();
   const { settings } = useSettings();
   const { customerBalance } = useReporting();
@@ -74,7 +86,22 @@ export function SalesInvoiceEditPage() {
   const driversEnabled = isEnabled("drivers");
 
   const inv = salesInvoices.find((s) => s.id === id);
-  const hasReturns = salesReturns.some((r) => r.originalInvoiceId === id);
+  const paymentTermsLocked = hasSettledCashPayment(inv);
+  const lock = invoiceEditLock(inv, salesReturns, [], "sale", cashEntries);
+  const [fiscallyLocked, setFiscallyLocked] = useState(
+    Boolean(inv?.einvoice?.status && ["valid", "cleared", "reported"].includes(inv.einvoice.status)),
+  );
+  useEffect(() => {
+    if (!id || !window.desktopAPI?.integrations?.einvoicing) return;
+    let active = true;
+    window.desktopAPI.integrations.einvoicing
+      .getSourceStatus({ sourceType: "salesInvoice", sourceId: id })
+      .then((res) => {
+        if (active && res?.ok) setFiscallyLocked(Boolean(res.locked));
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [id]);
   const invoicePriceType = inv?.priceType ?? DEFAULT_PRICE_TYPE;
   const [globalPriceType] = useState<SalesPriceType>(invoicePriceType);
 
@@ -90,10 +117,12 @@ export function SalesInvoiceEditPage() {
   // FIX-08: Remember original due date so switching cash→account restores it
   const savedDueDateRef = useRef(inv?.paymentDueDate ?? "");
   const [discount, setDiscount] = useState<number>(inv?.discount ?? 0);
+  const [vat, setVat] = useState<SalesVatInput | undefined>(inv?.vat);
   // الفصل الكامل بين التعديل والتحصيل: المبلغ المدفوع لا يُعدَّل من هذه الشاشة،
   // بل يفضل ثابتاً ويُحصَّل أي فرق عبر "تسجيل دفعة". لذا قيمة عرض فقط (ليست state).
   const amountReceived = inv?.amountReceived ?? 0;
   const [notes, setNotes] = useState(inv?.notes ?? "");
+  const [savingNotes, setSavingNotes] = useState(false);
   const [lines, setLines] = useState<LineDraft[]>(
     () =>
       inv?.lines.map((l) => ({
@@ -104,6 +133,7 @@ export function SalesInvoiceEditPage() {
         priceType: multiSalePricesEnabled
           ? resolveSalesLinePriceType(l, invoicePriceType)
           : invoicePriceType,
+        sahlPriceTier: l.sahlPriceTier,
         expiryDate: l.expiryDate,
       })) ?? [],
   );
@@ -140,6 +170,7 @@ export function SalesInvoiceEditPage() {
     paymentType,
     paymentDueDate,
     discount,
+    vat,
     notes,
     lines,
     globalPriceType,
@@ -155,12 +186,9 @@ export function SalesInvoiceEditPage() {
   }, []);
   const blocker = useBlocker(useCallback(() => dirtyRef.current, []));
 
-  const gross = useMemo(
-    () => lines.reduce((a, l) => a + (l.quantity || 0) * (l.price || 0), 0),
-    [lines],
-  );
-  const shippingFee = inv?.shippingFee ?? 0;
-  const invoiceNet = Math.max(0, gross - (discount || 0) + shippingFee);
+  const shippingFee=inv?.shippingFee??0;
+  const totals = salesTotalsView(lines, discount || 0, shippingFee, vat);
+  const {gross,invoiceNet}=totals;
 
   const originalLinesById = useMemo(
     () => new Map(inv?.lines.map((line) => [line.id, line]) ?? []),
@@ -265,7 +293,8 @@ export function SalesInvoiceEditPage() {
         next.priceType = multiSalePricesEnabled
           ? (next.priceType ?? DEFAULT_PRICE_TYPE)
           : globalPriceType;
-        if (patch.productId !== undefined || patch.priceType !== undefined) {
+        if (patch.productId !== undefined) {
+          next.sahlPriceTier = undefined;
           const p = products.find((x) => x.id === next.productId);
           if (p) next.price = productPrice(p, next.priceType);
         }
@@ -278,7 +307,7 @@ export function SalesInvoiceEditPage() {
     setLines((arr) => arr.filter((l) => l.id !== lineId));
   }
 
-  function submit() {
+  async function submit() {
     if (!inv) return;
     if (lines.length === 0) {
       toast.error("أضف بنود الفاتورة");
@@ -291,6 +320,7 @@ export function SalesInvoiceEditPage() {
       );
       return;
     }
+    if(totals.error){toast.error("تعذر حفظ الفاتورة",totals.error);return;}
     if (stockWarnings.length > 0) {
       toast.error(
         "الكمية تتجاوز المخزون",
@@ -323,7 +353,10 @@ export function SalesInvoiceEditPage() {
       const isRetailUnit = ept === "retail" && !!p.piecesPerUnit;
       // FIX-04: Preserve existing costPrice or fall back to current purchase price
       const existingLine = originalLinesById.get(l.id);
-      const costPrice = existingLine?.costPrice ?? p.purchasePrice;
+      const oldCost = existingLine?.costPrice;
+      const costPrice = oldCost === undefined ? saleLineCost(p, {isRetailUnit, quantity:l.quantity})
+        : Boolean(existingLine?.isRetailUnit) === isRetailUnit ? oldCost
+        : isRetailUnit ? oldCost / pieceCount(p,true) : oldCost * pieceCount(p,true);
       return {
         id: l.id,
         productId: p.id,
@@ -335,9 +368,10 @@ export function SalesInvoiceEditPage() {
         quantity: l.quantity,
         price: l.price,
         priceType: ept,
+        sahlPriceTier: l.sahlPriceTier,
         costPrice,
         expiryDate: l.expiryDate,
-        subtotal: l.quantity * l.price,
+        subtotal: moneyMultiply(l.quantity,l.price),
         isRetailUnit: isRetailUnit || undefined,
       };
     });
@@ -349,24 +383,33 @@ export function SalesInvoiceEditPage() {
     // خزنة (cashDelta = 0). أي فرق يدفعه العميل يُسجَّل عبر "تسجيل دفعة".
     const carriedPaid = inv.amountReceived + (inv.overpayment ?? 0);
 
-    updateSalesInvoice(inv.id, {
-      invoiceNumber,
-      date,
-      driverId: driverId || undefined,
-      driverName: driverId
-        ? drivers.find((d) => d.id === driverId)?.name
-        : undefined,
-      lines: invLines,
-      total: invoiceNet,
-      discount: discount > 0 ? discount : undefined,
-      amountReceived: carriedPaid,
-      paymentType,
-      priceType: aggregateSalesPriceType(invLines),
-      paymentDueDate: effectiveDueDate,
-      notes: notes.trim() || undefined,
-      cancelled: inv.cancelled,
-      createdByUserId: inv.createdByUserId,
-    });
+    try {
+      assertSalesPaymentTermsEditable(inv, { paymentType, paymentDueDate: effectiveDueDate });
+      const patch: Parameters<typeof updateSalesInvoice>[1] = {
+        invoiceNumber,
+        date,
+        driverId: driverId || undefined,
+        driverName: driverId
+          ? drivers.find((d) => d.id === driverId)?.name
+          : undefined,
+        lines: invLines,
+        total: invoiceNet,
+        vat: totals.vat,
+        discount: discount > 0 ? discount : undefined,
+        amountReceived: carriedPaid,
+        paymentType,
+        priceType: aggregateSalesPriceType(invLines),
+        paymentDueDate: effectiveDueDate,
+        notes: notes.trim() || undefined,
+        cancelled: inv.cancelled,
+        createdByUserId: inv.createdByUserId,
+      };
+      if (updateSalesInvoiceAwait) await updateSalesInvoiceAwait(inv.id, patch);
+      else updateSalesInvoice(inv.id, patch);
+    } catch (error) {
+      toast.error("تعذر تحديث الفاتورة", financialErrorMessage(error)||"حاول مرة أخرى");
+      return;
+    }
 
     dirtyRef.current = false;
     toast.success("تم تحديث الفاتورة");
@@ -379,6 +422,31 @@ export function SalesInvoiceEditPage() {
         <CardBody>
           <div className="text-center py-8 text-ink-faint">
             الفاتورة غير موجودة
+          </div>
+        </CardBody>
+      </Card>
+    );
+  }
+
+  if (fiscallyLocked) {
+    return (
+      <Card>
+        <CardBody>
+          <div className="text-center py-8 space-y-3">
+            <div className="text-amber-700 dark:text-amber-400 font-semibold text-base">
+              لا يمكن تعديل هذه الفاتورة لأنها معتمدة ضريبياً (فاتورة إلكترونية مقفولة)
+            </div>
+            <p className="text-sm text-ink-muted max-w-md mx-auto">
+              وفق قواعد مصلحة الضرائب (ETA) وهيئة الزكاة والضريبة والجمارك (ZATCA)، يُمنع تعديل أو حذف الفاتورة بعد اعتمادها. لتصحيح أو إرجاع أي بند، يرجى إصدار مرتجع / إشعار دائن مرتبط بها.
+            </p>
+            <div className="flex items-center justify-center gap-2 pt-2">
+              <Button onClick={() => navigate(`/sales/${inv.id}`, { state: { deliveryAction: "return" } })}>
+                إصدار مرتجع / إشعار دائن
+              </Button>
+              <Button variant="outline" onClick={() => navigate(`/sales/${inv.id}`)}>
+                <ArrowRight className="w-4 h-4" /> العودة لتفاصيل الفاتورة
+              </Button>
+            </div>
           </div>
         </CardBody>
       </Card>
@@ -404,6 +472,27 @@ export function SalesInvoiceEditPage() {
         </CardBody>
       </Card>
     );
+  }
+
+  if (lock) {
+    return <LockedInvoiceNotes
+      reason={lock} notes={notes} busy={savingNotes} onChange={setNotes}
+      onBack={() => navigate(`/sales/${inv.id}`)}
+      onSave={async () => {
+        if (savingNotes) return;
+        setSavingNotes(true);
+        try {
+          const patch = { ...inv, notes: notes.trim() || undefined };
+          if (updateSalesInvoiceAwait) await updateSalesInvoiceAwait(inv.id, patch);
+          else updateSalesInvoice(inv.id, patch);
+          dirtyRef.current = false;
+          toast.success("تم تحديث الملاحظات");
+          navigate(`/sales/${inv.id}`);
+        } catch (error) {
+          toast.error("تعذّر تحديث الملاحظات", financialErrorMessage(error));
+        } finally { setSavingNotes(false); }
+      }}
+    />;
   }
 
   return (
@@ -597,15 +686,16 @@ export function SalesInvoiceEditPage() {
                       {multiSalePricesEnabled && (
                         <TD>
                           <Select
-                            value={l.priceType}
-                            onChange={(e) =>
-                              updateLine(l.id, {
-                                priceType: e.target.value as SalesPriceType,
-                              })
-                            }
+                            aria-label={p ? `نوع سعر ${p.name}` : "نوع السعر"}
+                            value={l.sahlPriceTier ?? l.priceType}
+                            onChange={(e) => {
+                              const selection = p && selectSalesLinePrice(p, e.target.value);
+                              if (selection) updateLine(l.id, selection);
+                            }}
                           >
                             <option value="wholesale">جملة</option>
                             <option value="retail">تجزئة</option>
+                            {sahlProductPrices(p).map(({ tier, label }) => <option key={tier} value={tier}>{label}</option>)}
                           </Select>
                         </TD>
                       )}
@@ -623,16 +713,13 @@ export function SalesInvoiceEditPage() {
                       <TD>
                         <Input
                           type="number"
-                          min={1}
+                          min={0}
+                          step="any"
                           value={l.quantity}
-                          onChange={(e) =>
-                            updateLine(l.id, {
-                              quantity: Math.max(
-                                1,
-                                parseNumericInput(e.target.value, l.quantity),
-                              ),
-                            })
-                          }
+                          onChange={(e) => {
+                            const quantity=parseNumericInput(e.target.value,l.quantity);
+                            if(quantity>0)updateLine(l.id,{quantity});
+                          }}
                           className={exceeds ? "border-rose-400" : ""}
                         />
                       </TD>
@@ -689,7 +776,7 @@ export function SalesInvoiceEditPage() {
                     type="radio"
                     checked={paymentType === "cash"}
                     onChange={() => setPaymentType("cash")}
-                    disabled={hasReturns}
+                    disabled={paymentTermsLocked}
                     className="w-4 h-4 border-2 border-ink-faint bg-surface accent-brand-600 focus:ring-2 focus:ring-brand-500 disabled:opacity-50 cursor-pointer"
                   />
                   كاش
@@ -700,7 +787,7 @@ export function SalesInvoiceEditPage() {
                       type="radio"
                       checked={paymentType === "account"}
                       onChange={() => setPaymentType("account")}
-                      disabled={hasReturns || !creditSalesEnabled}
+                    disabled={paymentTermsLocked || !creditSalesEnabled}
                       className="w-4 h-4 border-2 border-ink-faint bg-surface accent-brand-600 focus:ring-2 focus:ring-brand-500 disabled:opacity-50 cursor-pointer"
                     />
                     آجل (حساب)
@@ -708,12 +795,14 @@ export function SalesInvoiceEditPage() {
                 )}
               </div>
             </Field>
+            {paymentTermsLocked && <p className="text-xs text-ink-muted">الفاتورة مسددة كاش بالكامل؛ طريقة الدفع ثابتة ولا يوجد تاريخ استحقاق.</p>}
             {paymentType === "account" && (
               <Field label="تاريخ الاستحقاق" required>
                 <Input
                   type="date"
                   value={paymentDueDate}
                   onChange={(e) => setPaymentDueDate(e.target.value)}
+                  disabled={paymentTermsLocked}
                   required
                 />
               </Field>
@@ -774,7 +863,8 @@ export function SalesInvoiceEditPage() {
                 </span>
               </div>
             )}
-            {discount > 0 && (
+            <SalesVatField value={vat} calculated={totals.vat} currency={settings.currency} onChange={setVat} />
+            {(discount > 0 || totals.vat) && (
               <div className="flex justify-between text-ink font-semibold">
                 <span>صافي الفاتورة</span>
                 <span className="font-mono">

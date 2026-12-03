@@ -15,6 +15,7 @@ import { Field, Input, Select } from "../../components/ui/Input";
 import { SearchableSelect } from "../../components/ui/SearchableSelect";
 import { useToast } from "../../components/ui/Toast";
 import { useCatalog } from "../../store/CatalogContext";
+import { useCollectionHydration } from "../../store/HydrationContext";
 import {
   BOSTA_PROVIDER_ID,
   useShipping,
@@ -28,6 +29,7 @@ import {
 import { formatCurrency } from "../../lib/format";
 import { uid } from "../../lib/utils";
 import type {
+  Customer,
   CustomerAddress,
   CustomerAddressSnapshot,
   DeliveryOrder,
@@ -57,6 +59,30 @@ export const EMPTY_DELIVERY: DeliveryDraft = {
   shippingFee: 0,
   collectOnDelivery: false,
 };
+
+export function clearDeliveryAddress(draft: DeliveryDraft): DeliveryDraft {
+  return { ...draft, addressId: undefined, address: undefined, shippingFee: 0 };
+}
+
+function hasDeliveryAddress(address?: Pick<CustomerAddressSnapshot, "governorate" | "city" | "addressLine">) {
+  return Boolean(address?.governorate?.trim() && address.city?.trim() && address.addressLine?.trim());
+}
+
+export function deliverySetupError(draft: DeliveryDraft, customer?: Customer | null): string | undefined {
+  if (draft.method === "pickup") return;
+  if (!customer) return "بيانات العميل غير متاحة";
+  if (!hasDeliveryAddress(draft.address)) return "عنوان التوصيل غير مكتمل";
+  if (!customer.addresses?.some(address => address.id === draft.addressId && hasDeliveryAddress(address))) {
+    return "اختر عنوان توصيل محفوظًا لهذا العميل";
+  }
+  if (draft.method === "branch_driver" && !draft.driverId) return "اختر سائق الفرع";
+  if (draft.method === "shipping_company" && !draft.providerId) return "اختر شركة الشحن";
+  if (draft.providerId === BOSTA_PROVIDER_ID) {
+    if (!draft.address?.bosta?.cityId) return "عنوان Bosta غير مطابق";
+    if (!draft.address.recipientName.trim() || !draft.address.phone.trim()) return "بيانات مستلم Bosta غير مكتملة";
+  }
+  if (draft.method === "shipping_company" && !(draft.shippingFee > 0)) return "لا يوجد سعر توصيل لهذه المنطقة";
+}
 
 const EMPTY_ADDRESS: AddressDraft = {
   label: "عنوان التوصيل",
@@ -117,18 +143,25 @@ function packageTypeLabel(value: DeliveryOrder["packageType"]) {
 
 export function DeliveryConfigurator({
   customerId,
+  resolvedCustomer,
+  customerStatus,
+  onRetryCustomer,
   value,
   onChange,
   orderSubtotal = 0,
   compact = false,
 }: {
   customerId: string;
+  resolvedCustomer?: Customer | null;
+  customerStatus?: "ready" | "loading" | "error";
+  onRetryCustomer?: () => void;
   value: DeliveryDraft;
   onChange: (value: DeliveryDraft) => void;
   orderSubtotal?: number;
   compact?: boolean;
 }) {
-  const { customers, drivers, updateCustomer } = useCatalog();
+  const { customers, drivers, updateCustomerAddresses } = useCatalog();
+  const { collectionState, hydrateCollections } = useCollectionHydration();
   const { isEnabled } = useFeatures();
   const bostaIntegrationEnabled = isEnabled("bostaIntegration");
   const toast = useToast();
@@ -141,7 +174,21 @@ export function DeliveryConfigurator({
     getBostaDistricts,
     estimateBostaPrice,
   } = useShipping();
-  const customer = customers.find((item) => item.id === customerId);
+  const localCustomer = customers.find((item) => item.id === customerId && !item.archived);
+  const customer = resolvedCustomer === undefined
+    ? localCustomer
+    : resolvedCustomer?.id === customerId ? localCustomer ?? resolvedCustomer : undefined;
+  const loadingCustomer = customerId && (customerStatus
+    ? customerStatus === "loading"
+    : collectionState.customers === "loading" || collectionState.customers === "unloaded");
+  const [savingAddress, setSavingAddress] = useState(false);
+  const latestDraft = useRef(value);
+  latestDraft.current = value;
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const activeProviders = providers.filter(
     (item) =>
       item.active &&
@@ -183,12 +230,7 @@ export function DeliveryConfigurator({
     return () => window.removeEventListener("online", resetInternetNotice);
   }, []);
 
-  const addresses = useMemo(() => {
-    if (!customer) return [];
-    if (customer.addresses?.length) return customer.addresses;
-    const legacy = defaultCustomerAddress(customer);
-    return legacy ? [legacy] : [];
-  }, [customer]);
+  const addresses = useMemo(() => (customer?.addresses ?? []).filter(hasDeliveryAddress), [customer]);
 
   useEffect(() => {
     if (value.method === "pickup" || !customer) return;
@@ -201,7 +243,7 @@ export function DeliveryConfigurator({
     const initial = addresses.find((item) => item.isDefault) ?? addresses[0];
     if (initial) {
       onChange({
-        ...value,
+        ...clearDeliveryAddress(value),
         addressId: initial.id,
         address: snapshotCustomerAddress(initial, customer),
       });
@@ -209,12 +251,13 @@ export function DeliveryConfigurator({
       setEditingAddress(true);
       setAddressDraft({
         ...EMPTY_ADDRESS,
+        addressLine: defaultCustomerAddress(customer)?.addressLine ?? "",
         recipientName: customer.name,
         phone: customer.phone,
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [customerId, value.method]);
+  }, [customer, addresses, value.method, value.addressId]);
 
   const matchedRate =
     value.method === "shipping_company" && value.providerId && value.address
@@ -392,6 +435,9 @@ export function DeliveryConfigurator({
     matchedRate?.cashOnDeliveryFee,
     value.collectOnDelivery,
     value.method,
+    value.addressId,
+    value.providerId,
+    value.shippingFee,
     isBosta,
     bostaLiveFee,
     bostaPriceLoading,
@@ -404,10 +450,8 @@ export function DeliveryConfigurator({
       address.addressId.startsWith("legacy-")
     )
       return;
-    const current = customer.addresses ?? [];
-    if (!current.some((item) => item.id === address.addressId)) return;
-    updateCustomer(customer.id, {
-      addresses: current.map((item) =>
+    void updateCustomerAddresses(customer.id, current =>
+      current.some(item => item.id === address.addressId) ? current.map((item) =>
         item.id === address.addressId
           ? {
               ...item,
@@ -416,8 +460,8 @@ export function DeliveryConfigurator({
               updatedAt: new Date().toISOString(),
             }
           : item,
-      ),
-    });
+      ) : current,
+    ).catch(() => { if (mounted.current) toast.error("تعذّر حفظ مطابقة عنوان الشحن"); });
   }
 
   function applyBostaCity(city: BostaCityOption) {
@@ -550,9 +594,10 @@ export function DeliveryConfigurator({
     });
   }
 
-  function saveAddress() {
+  async function saveAddress() {
     if (
       !customer ||
+      savingAddress ||
       !addressDraft.governorate ||
       !addressDraft.city ||
       addressDraft.addressLine.trim().length < 6
@@ -564,20 +609,31 @@ export function DeliveryConfigurator({
       id: uid("address"),
       recipientName: addressDraft.recipientName?.trim() || customer.name,
       phone: addressDraft.phone?.trim() || customer.phone,
-      isDefault: !customer.addresses?.length,
+      isDefault: false,
       createdAt: timestamp,
       updatedAt: timestamp,
     };
-    updateCustomer(customer.id, {
-      address: customer.address || address.addressLine,
-      addresses: [...(customer.addresses ?? []), address],
-    });
-    onChange({
-      ...value,
-      addressId: address.id,
-      address: snapshotCustomerAddress(address, customer),
-      shippingFee: 0,
-    });
+    setSavingAddress(true);
+    let saved: Customer;
+    try {
+      saved = await updateCustomerAddresses(customer.id, current =>
+        [...current, { ...address, isDefault: !current.length }],
+      );
+    } catch {
+      if (mounted.current) toast.error("تعذّر حفظ عنوان التوصيل");
+      return;
+    } finally {
+      if (mounted.current) setSavingAddress(false);
+    }
+    if (!mounted.current) return;
+    if (latestDraft.current.method !== "pickup") {
+      onChange({
+        ...latestDraft.current,
+        addressId: address.id,
+        address: snapshotCustomerAddress(address, saved),
+        shippingFee: 0,
+      });
+    }
     setEditingAddress(false);
     setAddressDraft({ ...EMPTY_ADDRESS });
   }
@@ -638,8 +694,16 @@ export function DeliveryConfigurator({
       {value.method !== "pickup" ? (
         <div className="mt-3 space-y-2.5 border-t border-line pt-3">
           {!customer ? (
-            <div className="rounded-lg bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
-              اختر العميل أولًا لتحديد عنوان التوصيل.
+            <div role="status" className="rounded-lg bg-amber-50 p-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+              {!customerId ? "اختر العميل أولًا لتحديد عنوان التوصيل."
+                : loadingCustomer ? "جارٍ تحميل بيانات العميل…"
+                : "تعذّر تحميل بيانات العميل."}
+              {customerId && !loadingCustomer && (
+                <Button type="button" variant="outline" size="sm" className="ms-2"
+                  onClick={onRetryCustomer ?? (() => { void hydrateCollections(["customers"], true); })}>
+                  إعادة المحاولة
+                </Button>
+              )}
             </div>
           ) : (
             <>
@@ -653,6 +717,7 @@ export function DeliveryConfigurator({
                   >
                     <div className="flex gap-2">
                       <Select
+                        aria-label="عنوان العميل"
                         value={value.addressId ?? ""}
                         onChange={(event) => chooseAddress(event.target.value)}
                         className="flex-1"
@@ -687,6 +752,7 @@ export function DeliveryConfigurator({
                 {value.method === "branch_driver" ? (
                   <Field label="سائق الفرع" required>
                     <Select
+                      aria-label="سائق الفرع"
                       value={value.driverId ?? ""}
                       onChange={(event) => {
                         const driver = drivers.find(
@@ -747,6 +813,9 @@ export function DeliveryConfigurator({
                 )}
               </div>
 
+              {addresses.length === 0 && !value.address && (
+                <p className="text-xs text-ink-muted">أضف عنوان توصيل للعميل بالمحافظة والمدينة.</p>
+              )}
               {editingAddress ? (
                 <div className="rounded-xl border border-brand-200 bg-brand-50/40 p-3 dark:border-brand-500/30 dark:bg-brand-500/5">
                   {/* The only flow where the address is mandatory: something
@@ -763,6 +832,7 @@ export function DeliveryConfigurator({
                       size="sm"
                       onClick={saveAddress}
                       disabled={
+                        savingAddress ||
                         !addressDraft.governorate ||
                         !addressDraft.city ||
                         addressDraft.addressLine.trim().length < 6

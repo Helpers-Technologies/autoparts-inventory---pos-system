@@ -1,7 +1,12 @@
+import {financialErrorMessage} from "../lib/moneySafety";
+import { salesTotalsView } from "../lib/salesTotals";
+import { moneyMultiply, moneySubtract } from "@partflow/decimal-money";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useNavigate } from "react-router-dom";
 import { ArrowRight, CarFront, Plus, Save, TicketPercent, Trash2 } from "lucide-react";
 import { PageHeader } from "../components/layout/AppLayout";
+import { InvoiceRecoveryButton } from "../features/invoicing/InvoiceRecoveryButton";
+import { SalesVatField } from "../features/invoicing/SalesVatField";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
 import { Field, Input, Select, Textarea } from "../components/ui/Input";
@@ -18,6 +23,7 @@ import type {
   Product,
   SalesPaymentType,
   SalesPriceType,
+  SalesVatInput,
 } from "../types";
 import { formatCurrency, PAYMENT_METHOD_OPTIONS } from "../lib/format";
 import { Badge } from "../components/ui/Badge";
@@ -32,17 +38,20 @@ import { useFeatures } from "../lib/useFeatures";
 import { hasPermission } from "../lib/permissions";
 import { parseNumericInput } from "../lib/numberInput";
 import { findProductScanCandidates } from "../lib/partSearch";
-import { aggregateSalesPriceType, salesLinePrice } from "../lib/salesPrice";
+import { aggregateSalesPriceType, sahlProductPrices, salesLinePrice, selectSalesLinePrice } from "../lib/salesPrice";
 import { evaluateDiscountCode } from "../lib/discountCodes";
 import { SearchableProductSelect } from "../components/ui/SearchableProductSelect";
 import { SearchableSelect } from "../components/ui/SearchableSelect";
 import {
   DeliveryConfigurator,
   EMPTY_DELIVERY,
+  clearDeliveryAddress,
+  deliverySetupError,
   type DeliveryDraft,
 } from "../features/shipping/DeliveryConfigurator";
 import { DeliveryReviewDialog } from "../features/shipping/DeliveryReviewDialog";
-import { BOSTA_PROVIDER_ID, prepareDeliveryOrder, useShipping } from "../store/ShippingContext";
+import { prepareDeliveryOrder, useShipping } from "../store/ShippingContext";
+import { useCollectionHydration } from "../store/HydrationContext";
 
 interface LineDraft {
   id: string;
@@ -50,6 +59,7 @@ interface LineDraft {
   quantity: number;
   price: number;
   priceType: SalesPriceType;
+  sahlPriceTier?: InvoiceLine["sahlPriceTier"];
   expiryDate?: string;
 }
 
@@ -66,6 +76,7 @@ interface DraftState {
   priceType?: SalesPriceType;
   paymentDueDate: string;
   discount: number;
+  vat?: SalesVatInput;
   amountReceived: number;
   notes: string;
   lines: LineDraft[];
@@ -147,6 +158,8 @@ function nextInvoiceNumber(existing: string[]): string {
 }
 
 export function SalesInvoiceNewPage() {
+  const { hydrateCollections } = useCollectionHydration();
+  useEffect(() => { void hydrateCollections(["customers"], true); }, [hydrateCollections]);
   const {
     products: allProducts,
     customers: allCustomers,
@@ -209,6 +222,7 @@ export function SalesInvoiceNewPage() {
   const [discount, setDiscount] = useState<number>(
     () => loadDraft()?.discount ?? 0,
   );
+  const [vat, setVat] = useState<SalesVatInput | undefined>(() => loadDraft()?.vat);
   const [discountCodeInput, setDiscountCodeInput] = useState("");
   const [appliedDiscountCodeId, setAppliedDiscountCodeId] = useState("");
   const [amountReceived, setAmountReceived] = useState<number>(
@@ -219,6 +233,11 @@ export function SalesInvoiceNewPage() {
     () => loadDraft()?.delivery ?? EMPTY_DELIVERY,
   );
   const [deliveryReviewOpen, setDeliveryReviewOpen] = useState(false);
+  function changeCustomer(id: string) {
+    if (id === customerId) return;
+    setDelivery(clearDeliveryAddress);
+    setCustomerId(id);
+  }
   const [lines, setLines] = useState<LineDraft[]>(() =>
     (loadDraft()?.lines ?? []).map((line) => ({
       ...line,
@@ -259,6 +278,7 @@ export function SalesInvoiceNewPage() {
         priceType: invoicePriceType,
         paymentDueDate,
         discount,
+        vat,
         amountReceived,
         notes,
         lines,
@@ -277,6 +297,7 @@ export function SalesInvoiceNewPage() {
     invoicePriceType,
     paymentDueDate,
     discount,
+    vat,
     amountReceived,
     notes,
     lines,
@@ -299,6 +320,7 @@ export function SalesInvoiceNewPage() {
     setInvoicePriceType(DEFAULT_PRICE_TYPE);
     setPaymentDueDate("");
     setDiscount(0);
+    setVat(undefined);
     setDiscountCodeInput("");
     setAppliedDiscountCodeId("");
     setAmountReceived(0);
@@ -307,21 +329,19 @@ export function SalesInvoiceNewPage() {
     setLines([]);
   }
 
-  const gross = useMemo(
-    () => lines.reduce((a, l) => a + (l.quantity || 0) * (l.price || 0), 0),
-    [lines],
-  );
+  const totals = salesTotalsView(lines, discount || 0, delivery.shippingFee || 0, vat);
+  const {gross,itemsNet,invoiceNet}=totals;
   const currentPriceType = lines.length ? aggregateSalesPriceType(lines) : invoicePriceType;
   const appliedDiscountCode = (settings.discountCodes ?? []).find(
     (item) => item.id === appliedDiscountCodeId,
   );
-  const invoiceNet =
-    Math.max(0, gross - (discount || 0)) + (delivery.shippingFee || 0);
-  const { totalEffective, remainingDue, customerChange } =
+  const paymentView =
     computeSalesPaymentView({
       invoiceNet,
       amountReceived,
     });
+  const { totalEffective, remainingDue, customerChange } = paymentView;
+  const paymentError="error" in paymentView?financialErrorMessage(paymentView.error):undefined;
 
   useEffect(() => {
     if (delivery.collectOnDelivery) {
@@ -479,12 +499,12 @@ export function SalesInvoiceNewPage() {
       ? DEFAULT_PRICE_TYPE
       : invoicePriceType;
     const wasExisting = lines.some(
-      (l) => l.productId === product.id && l.priceType === defaultPriceType,
+      (l) => l.productId === product.id && l.priceType === defaultPriceType && !l.sahlPriceTier,
     );
     // Functional update keeps rapid consecutive scans of the same item accurate.
     setLines((arr) => {
       const existing = arr.find(
-        (l) => l.productId === product.id && l.priceType === defaultPriceType,
+        (l) => l.productId === product.id && l.priceType === defaultPriceType && !l.sahlPriceTier,
       );
       if (existing) {
         return arr.map((l) =>
@@ -516,7 +536,8 @@ export function SalesInvoiceNewPage() {
         next.priceType = multiSalePricesEnabled
           ? (next.priceType ?? DEFAULT_PRICE_TYPE)
           : invoicePriceType;
-        if (patch.productId !== undefined || patch.priceType !== undefined) {
+        if (patch.productId !== undefined) {
+          next.sahlPriceTier = undefined;
           const p = products.find((x) => x.id === next.productId);
           if (p) next.price = productPrice(p, next.priceType);
         }
@@ -534,6 +555,7 @@ export function SalesInvoiceNewPage() {
       toast.error("اختر العميل");
       return;
     }
+    if(totals.error||paymentError){toast.error("تعذر حفظ الفاتورة",totals.error||paymentError);return;}
     if (lines.length === 0) {
       toast.error("أضف بنود الفاتورة");
       return;
@@ -631,38 +653,11 @@ export function SalesInvoiceNewPage() {
 
     const customer = customers.find((c) => c.id === customerId)!;
     if (delivery.method !== "pickup") {
-      if (
-        !delivery.address?.governorate ||
-        !delivery.address.city ||
-        !delivery.address.addressLine
-      )
-        return toast.error("عنوان التوصيل غير مكتمل");
-      if (delivery.method === "branch_driver" && !delivery.driverId)
-        return toast.error("اختر سائق الفرع");
-      if (delivery.method === "shipping_company" && !delivery.providerId)
-        return toast.error("اختر شركة الشحن");
-      if (
-        delivery.providerId === BOSTA_PROVIDER_ID &&
-        !delivery.address.bosta?.cityId
-      )
-        return toast.error(
-          "عنوان Bosta غير مطابق",
-          "اختر مدينة Bosta المطابقة للعنوان قبل إتمام الطلب",
-        );
-      if (
-        delivery.providerId === BOSTA_PROVIDER_ID &&
-        (!delivery.address.recipientName.trim() ||
-          !delivery.address.phone.trim())
-      )
-        return toast.error(
-          "بيانات مستلم Bosta غير مكتملة",
-          "أدخل اسم المستلم ورقم الهاتف قبل إتمام الطلب",
-        );
-      if (delivery.method === "shipping_company" && delivery.shippingFee <= 0)
-        return toast.error(
-          "لا يوجد سعر توصيل لهذه المنطقة",
-          "أضف السعر من إدارة التوصيل والشحن",
-        );
+      const error = deliverySetupError(delivery, customer);
+      if (error) {
+        toast.error(error);
+        return;
+      }
       if (!confirmedDelivery) {
         setDeliveryReviewOpen(true);
         return;
@@ -683,8 +678,9 @@ export function SalesInvoiceNewPage() {
         quantity: l.quantity,
         price: l.price,
         priceType: ept,
+        sahlPriceTier: multiSalePricesEnabled ? l.sahlPriceTier : undefined,
         expiryDate: l.expiryDate,
-        subtotal: l.quantity * l.price,
+        subtotal: moneyMultiply(l.quantity,l.price),
         isRetailUnit: isRetailUnit || undefined,
       };
     });
@@ -704,7 +700,7 @@ export function SalesInvoiceNewPage() {
       : Math.min(amountReceived, invoiceNet);
     const cashOverpayment = delivery.collectOnDelivery
       ? 0
-      : Math.max(0, amountReceived - invoiceNet);
+      : Math.max(0, moneySubtract(amountReceived,invoiceNet));
     const deliveryOrderId =
       delivery.method === "pickup" ? undefined : uid("delivery");
     const invoiceId = uid("sal");
@@ -751,6 +747,7 @@ export function SalesInvoiceNewPage() {
         shippingProviderId: delivery.providerId,
         shippingProviderName: delivery.providerName,
         shippingFee: delivery.shippingFee || undefined,
+        vat: totals.vat,
         deliveryOrderId,
         collectOnDelivery: delivery.collectOnDelivery || undefined,
         lines: invLines,
@@ -833,6 +830,12 @@ export function SalesInvoiceNewPage() {
         description="أدخل بنود الفاتورة — يتم خصم الكميات من المخزون تلقائياً عند الحفظ."
         actions={
           <>
+            <InvoiceRecoveryButton kind="sale" onError={message => toast.error(message)} onRecovered={invoice => {
+              isDirtyRef.current = false;
+              clearDraft();
+              toast.success("تم استعادة الفاتورة", invoice.invoiceNumber);
+              navigate(`/sales/${invoice.id}`);
+            }} />
             <Button variant="outline" onClick={() => navigate("/sales")}>
               <ArrowRight className="w-4 h-4" />
               رجوع
@@ -896,7 +899,7 @@ export function SalesInvoiceNewPage() {
                     phone, which is what the counter actually has to hand. */}
                 <SearchableSelect
                   value={customerId}
-                  onChange={(value) => setCustomerId(value)}
+                  onChange={changeCustomer}
                   options={customers.map((c) => ({
                     value: c.id,
                     label: c.name,
@@ -973,10 +976,11 @@ export function SalesInvoiceNewPage() {
       </Card>
 
       {shippingManagementEnabled ? <DeliveryConfigurator
+        key={customerId}
         customerId={customerId}
         value={delivery}
         onChange={setDelivery}
-        orderSubtotal={Math.max(0, gross - (discount || 0))}
+        orderSubtotal={itemsNet}
       /> : null}
 
       <Card>
@@ -1078,15 +1082,16 @@ export function SalesInvoiceNewPage() {
                       {multiSalePricesEnabled && (
                         <TD>
                           <Select
-                            value={l.priceType}
-                            onChange={(e) =>
-                              updateLine(l.id, {
-                                priceType: e.target.value as SalesPriceType,
-                              })
-                            }
+                            aria-label={p ? `نوع سعر ${p.name}` : "نوع السعر"}
+                            value={l.sahlPriceTier ?? l.priceType}
+                            onChange={(e) => {
+                              const selection = p && selectSalesLinePrice(p, e.target.value);
+                              if (selection) updateLine(l.id, selection);
+                            }}
                           >
                             <option value="wholesale">جملة</option>
                             <option value="retail">تجزئة</option>
+                            {sahlProductPrices(p).map(({ tier, label }) => <option key={tier} value={tier}>{label}</option>)}
                           </Select>
                         </TD>
                       )}
@@ -1104,7 +1109,8 @@ export function SalesInvoiceNewPage() {
                       <TD>
                         <Input
                           type="number"
-                          min={1}
+                          min={0}
+                          step="any"
                           value={l.quantity}
                           onChange={(e) =>
                             updateLine(l.id, {
@@ -1316,6 +1322,7 @@ export function SalesInvoiceNewPage() {
                   valueClass="text-brand-600"
                 />
               )}
+              <SalesVatField value={vat} calculated={totals.vat} currency={settings.currency} onChange={setVat} />
               <SummaryRow
                 label="مستحق"
                 value={formatCurrency(invoiceNet, settings.currency)}
@@ -1357,7 +1364,7 @@ export function SalesInvoiceNewPage() {
       <CustomerFormDialog
         open={customerDialogOpen}
         onClose={() => setCustomerDialogOpen(false)}
-        onCreated={(created) => setCustomerId(created.id)}
+        onCreated={(created) => changeCustomer(created.id)}
       />
       <ConfirmDialog
         open={blocker.state === "blocked"}

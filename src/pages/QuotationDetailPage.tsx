@@ -1,3 +1,4 @@
+import {stockBaseUnits} from "@partflow/inventory-units";
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
@@ -109,7 +110,8 @@ export function QuotationDetailPage() {
       const product = products.find((item) => item.id === productId);
       if (!product) return [{ name: productId, required, available: 0 }];
       const branchUnits = pro.branchQuantity(quot.branchId!, product.id);
-      const available = product.piecesPerUnit ? branchUnits * product.piecesPerUnit : branchUnits;
+      const row=pro.branchStocks.find(r=>r.branchId===quot.branchId&&r.productId===product.id);
+      const available=row?stockBaseUnits(product,row):branchUnits*(product.piecesPerUnit||1);
       return required > available ? [{ name: product.name, required, available }] : [];
     });
   }
@@ -137,15 +139,7 @@ export function QuotationDetailPage() {
     }
     const driver = drivers.find((d) => d.id === driverId);
     try {
-      const branchLines = quot!.lines.map((line) => {
-        const product = products.find((item) => item.id === line.productId);
-        return {
-          productId: line.productId,
-          quantity: line.isRetailUnit && product?.piecesPerUnit
-            ? line.quantity / product.piecesPerUnit
-            : line.quantity,
-        };
-      });
+      const branchLines=quot!.lines;
       const inv = await convertQuotation(quot!.id, {
         invoiceNumber: invoiceNumber.trim(),
         date: invDate,
@@ -159,7 +153,7 @@ export function QuotationDetailPage() {
         driverName: driver?.name,
       }, {
         branchStocks: quot!.branchId
-          ? branchStocksAfterSale(pro.branchStocks, quot!.branchId, branchLines)
+          ? branchStocksAfterSale(pro.branchStocks, quot!.branchId, branchLines,undefined,products)
           : undefined,
       });
       const issuedNum = parseInt(inv.invoiceNumber.replace(/\D/g, ""), 10);

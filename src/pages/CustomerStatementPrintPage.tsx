@@ -1,14 +1,17 @@
 ﻿import { useMemo } from "react";
 import { useParams } from "react-router-dom";
+import { createDecimalMoneyAccumulator, decimalMoneyNumber } from "@partflow/decimal-money";
 import { useInvoicing } from "../store/InvoicingContext";
 import { useCatalog } from "../store/CatalogContext";
 import { useAuth } from "../store/AuthContext";
 import { hasPermission } from "../lib/permissions";
 import { useFeatures } from "../lib/useFeatures";
 import { StatementPrintLayout, type StatementRow } from "../features/invoices/StatementPrintLayout";
+import { rowsWithOpeningBalances, useOpeningBalances } from "../features/dataImport/OpeningBalances";
 
 export function CustomerStatementPrintPage() {
   const { id } = useParams<{ id: string }>();
+  const { balances, settlements } = useOpeningBalances("customers", id);
   const { salesInvoices, salesReturns, cashEntries } = useInvoicing();
   const { customers } = useCatalog();
   const { currentUser, auth } = useAuth();
@@ -71,7 +74,9 @@ export function CustomerStatementPrintPage() {
         key: `ret-${r.id}`,
         date: r.date,
         sortKey: `${r.date}-3-${r.returnNumber}`,
-        description: r.refundCash ? `مرتجع كاش ${r.returnNumber}` : `مرتجع ${r.returnNumber}`,
+        description: r.settlementMode === "debt-first"
+          ? `مرتجع ${r.returnNumber} — ${(r.creditCreated ?? 0) > 0 ? "خصم من المديونية ورصيد دائن" : "خصم من المديونية"}`
+          : r.refundCash ? `مرتجع كاش ${r.returnNumber}` : `مرتجع ${r.returnNumber}`,
         madin: 0,
         daen: r.total,
       })),
@@ -119,10 +124,10 @@ export function CustomerStatementPrintPage() {
       })),
     ].sort((a, b) => a.sortKey.localeCompare(b.sortKey));
 
-    let balance = 0;
+    const balance = createDecimalMoneyAccumulator();
     return raw.map((r) => {
-      balance += r.madin - r.daen;
-      return { ...r, balance };
+      balance.add(r.madin);balance.add(r.daen,-1);
+      return { ...r, balance: decimalMoneyNumber(balance.value()) };
     });
   }, [id, salesInvoices, salesReturns, cashEntries]);
 
@@ -147,7 +152,7 @@ export function CustomerStatementPrintPage() {
       partyName={customer.name}
       partyCode={customer.code}
       partyPhone={customer.phone}
-      rows={rows}
+      rows={rowsWithOpeningBalances(rows, balances, settlements)}
     />
   );
 }

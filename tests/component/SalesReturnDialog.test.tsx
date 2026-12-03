@@ -19,6 +19,49 @@ const invoice: SalesInvoice = {
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("sales return creation", () => {
+  const creditInvoice: SalesInvoice = {
+    ...invoice, paymentType: "account", paymentMethod: "cash",
+    amountReceived: 100, remaining: 200, status: "partial",
+  };
+
+  it("defaults to reducing an open credit balance without refunding its collection", () => {
+    render(<SalesReturnDialog open onClose={vi.fn()} invoice={creditInvoice} />);
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "1" } });
+    expect(screen.getByRole("radio", { name: "خصم من المديونية المتبقية أولًا" })).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "اعتماد المرتجع" }));
+    expect(mocks.addSalesReturn).toHaveBeenCalledWith(expect.objectContaining({ total: 100, refundCash: false }));
+  });
+
+  it("can still refund an explicit choice through the original collection method", () => {
+    render(<SalesReturnDialog open onClose={vi.fn()} invoice={creditInvoice} />);
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "1" } });
+    fireEvent.click(screen.getByRole("radio", { name: "رد المبلغ عبر وسائل التحصيل الأصلية" }));
+    fireEvent.click(screen.getByRole("button", { name: "اعتماد المرتجع" }));
+    expect(mocks.addSalesReturn).toHaveBeenCalledWith(expect.objectContaining({ total: 100, refundCash: true }));
+  });
+
+
+  it('PFPOST-H03 previews and confirms the exact 0.10 cash / 0.20 card refund',()=>{
+    const mixed:SalesInvoice={...invoice,total:3,amountReceived:3,paymentLog:[{id:'cash',date:invoice.date,amount:1,paymentMethod:'cash'},{id:'card',date:invoice.date,amount:2,paymentMethod:'card'}],lines:[{...invoice.lines[0],quantity:10,price:0.3,subtotal:3}]};
+    render(<SalesReturnDialog open onClose={vi.fn()} invoice={mixed}/>);
+    fireEvent.change(screen.getByRole('spinbutton'),{target:{value:'1'}});
+    expect(screen.getByText('0.10 EGP')).toBeInTheDocument();expect(screen.getByText('0.20 EGP')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'اعتماد المرتجع'}));
+    expect(mocks.addSalesReturn).toHaveBeenCalledWith(expect.objectContaining({total:0.3,lines:[expect.objectContaining({quantity:1,price:0.3})]}));
+  });
+  it('PFPOST-H03 keeps unsupported nonterminating refund allocation controlled and does not submit',()=>{
+    const unsupported:SalesInvoice={...invoice,total:7,amountReceived:7,paymentLog:[{id:'cash',date:invoice.date,amount:1,paymentMethod:'cash'},{id:'card',date:invoice.date,amount:6,paymentMethod:'card'}],lines:[{...invoice.lines[0],quantity:7,price:1,subtotal:7}]};
+    render(<SalesReturnDialog open onClose={vi.fn()} invoice={unsupported}/>);fireEvent.change(screen.getByRole('spinbutton'),{target:{value:'1'}});
+    expect(screen.getByRole('alert')).toBeVisible();expect(screen.getByRole('button',{name:'اعتماد المرتجع'})).toBeDisabled();expect(mocks.addSalesReturn).not.toHaveBeenCalled();
+  });
+  it("submits selected free merchandise at zero refund through the real dialog", () => {
+    render(<SalesReturnDialog open onClose={vi.fn()} invoice={{ ...invoice, total: 0, discount: 300, amountReceived: 0 }} />);
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "1" } });
+    expect(screen.getByRole("button", { name: "اعتماد المرتجع" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "اعتماد المرتجع" }));
+    expect(mocks.addSalesReturn).toHaveBeenCalledWith(expect.objectContaining({ total: 0, lines: [expect.objectContaining({ quantity: 1, price: 0, subtotal: 0 })] }));
+  });
+
   it("removes cash/balance choices and displays the original payment method automatically", () => {
     const onClose = vi.fn();
     render(<SalesReturnDialog open onClose={onClose} invoice={invoice} />);

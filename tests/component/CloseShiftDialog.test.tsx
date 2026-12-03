@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { CloseShiftDialog } from "../../src/components/shifts/CloseShiftDialog";
 import { ShiftReportModal } from "../../src/components/shifts/ShiftReportModal";
@@ -85,7 +85,7 @@ describe("shift closing by payment method", () => {
     expect(screen.getByRole("button", { name: "عرض تفاصيل الرصيد الافتتاحي (الفكة)" })).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
   });
-  it("requires every method, shows separate discrepancies, and submits all counted amounts", () => {
+  it("requires every method, shows separate discrepancies, and submits all counted amounts", async () => {
     mocks.getShiftSummary.mockReturnValue(shift);
     const actual = { card: 95, instapay: 82, vodafone: 0 };
     mocks.closeShift.mockReturnValue({ ...shift, status: "closed", closingCashActual: 600, ...reconcileShiftPayments(shift, actual) });
@@ -110,6 +110,7 @@ describe("shift closing by payment method", () => {
     fireEvent.change(card, { target: { value: "95" } });
     fireEvent.click(confirm);
     expect(mocks.closeShift).toHaveBeenCalledWith("shift-1", 600, "", actual);
+    await waitFor(() => expect(onPrint).toHaveBeenCalledOnce());
     expect(onPrint.mock.calls[0][0].paymentMethodDifferences).toMatchObject({ card: -5, instapay: 2 });
   });
 

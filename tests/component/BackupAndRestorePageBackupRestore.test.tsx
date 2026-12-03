@@ -112,6 +112,7 @@ describe("SettingsPage — internal backup restore confirmation", () => {
     const user = userEvent.setup();
     renderWithProviders(<BackupAndRestorePage />);
 
+    await user.click(screen.getByRole("button", { name: "استعادة نسخة" }));
     await user.click(screen.getByRole("button", { name: INTERNAL_BACKUP_BUTTON }));
 
     // A ConfirmDialog appeared instead of restoring immediately.
@@ -134,6 +135,7 @@ describe("SettingsPage — internal backup restore confirmation", () => {
     const user = userEvent.setup();
     renderWithProviders(<BackupAndRestorePage />);
 
+    await user.click(screen.getByRole("button", { name: "استعادة نسخة" }));
     await user.click(screen.getByRole("button", { name: INTERNAL_BACKUP_BUTTON }));
 
     expect(await screen.findByText("لا توجد نسخة تلقائية مخزنة حالياً")).toBeInTheDocument();
@@ -145,16 +147,18 @@ describe("SettingsPage — internal backup restore confirmation", () => {
     expect(mockImportBackup).not.toHaveBeenCalled();
   });
 
-  it("shows the real interval schedule, including the supported monthly option", () => {
+  it("shows the real interval schedule, including the supported monthly option", async () => {
     renderWithProviders(<BackupAndRestorePage />);
+    await userEvent.setup().click(screen.getByText(/جدولة النسخ المحلي/));
 
     expect(screen.getByRole("option", { name: "كل 30 يومًا" })).toBeInTheDocument();
     expect(screen.getByText(/يفحص الاستحقاق عند التشغيل ثم كل 30 دقيقة/)).toBeInTheDocument();
   });
 
-  it("does not expose CSV import controls when dataImport is absent from the license", () => {
+  it("does not expose CSV import controls when dataImport is absent from the license", async () => {
     mockIsFeatureEnabled.mockImplementation((key: string) => key !== "dataImport");
     renderWithProviders(<BackupAndRestorePage />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "استيراد يومي" }));
 
     expect(screen.getByText(/متاحة ضمن الباقة الاحترافية/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "تحميل القالب (CSV)" })).not.toBeInTheDocument();

@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type SetStateAction,
 } from "react";
 import type {
   BostaIntegrationConfig,
@@ -20,10 +21,8 @@ import type {
   ShippingProvider,
   ShippingRate,
 } from "../types";
-import { lsGet, lsSetBatch } from "../lib/storage";
+import { adoptCommittedStorageRows, lsGet, lsSetBatch, lsSetBatchAwait } from "../lib/storage";
 import {
-  bostaPublicTrackingUrl,
-  bostaStatus,
   resolveShippingRate,
 } from "../lib/shipping";
 import { uid } from "../lib/utils";
@@ -37,6 +36,11 @@ export const IN_HOUSE_PROVIDER_ID = "shipping_in_house";
 
 function apiInternetAvailable() {
   return typeof navigator === "undefined" || navigator.onLine;
+}
+
+async function readPersistedBostaOrders(): Promise<DeliveryOrder[]> {
+  const rows = await window.desktopAPI?.storage.getCollection?.("deliveryOrders").catch(() => undefined);
+  return JSON.parse(rows?.["autoparts_inventory_v1::deliveryOrders"] ?? "[]");
 }
 
 export interface BostaCityOption {
@@ -164,7 +168,7 @@ interface ShippingContextValue {
   settleOrderCod: (
     id: ID,
     paymentMethod: PaymentMethod,
-  ) => { ok: boolean; error?: string; amount?: number };
+  ) => Promise<import("../types").DeliverySettlementResult>;
   saveBostaConfig: (input: {
     apiKey?: string;
     enabled: boolean;
@@ -294,7 +298,7 @@ function externalNumber(payload: unknown, paths: string[]): number | undefined {
 export function ShippingProvider({ children }: { children: ReactNode }) {
   const { auth, isDesktop } = useAuth();
   const { logAudit } = useAuditLog();
-  const { salesInvoices, recordSalesReceipt } = useInvoicing();
+  const { settleDeliveryOrderCod } = useInvoicing();
   const authenticatedIdentity = auth.isAuthenticated
     ? auth.userId ?? auth.username ?? "authenticated"
     : null;
@@ -309,13 +313,16 @@ export function ShippingProvider({ children }: { children: ReactNode }) {
   const [rates, setRates] = useState<ShippingRate[]>(() =>
     lsGet("shippingRates", []),
   );
-  const [orders, setOrders] = useState<DeliveryOrder[]>(() =>
+  const [orders, setOrdersState] = useState<DeliveryOrder[]>(() =>
     lsGet("deliveryOrders", []),
   );
   const ordersRef = useRef(orders);
-  useEffect(() => {
-    ordersRef.current = orders;
-  }, [orders]);
+  const settlementInFlightRef = useRef(false);
+  const setOrders = useCallback((next: SetStateAction<DeliveryOrder[]>) => {
+    const value = typeof next === "function" ? next(ordersRef.current) : next;
+    ordersRef.current = value;
+    setOrdersState(value);
+  }, []);
   const [bostaConfig, setBostaConfig] =
     useState<BostaIntegrationConfig>(EMPTY_BOSTA_CONFIG);
 
@@ -329,7 +336,7 @@ export function ShippingProvider({ children }: { children: ReactNode }) {
     const storedOrders = lsGet<DeliveryOrder[]>("deliveryOrders", []);
     ordersRef.current = storedOrders;
     setOrders(storedOrders);
-  }, []);
+  }, [setOrders]);
 
   useEffect(() => {
     if (!authenticatedIdentity) {
@@ -370,19 +377,34 @@ export function ShippingProvider({ children }: { children: ReactNode }) {
       skipAuthoritativeSalePersistenceRef.current = true;
       reloadShippingData();
     };
+    const reflectInvoiceAction = (event: Event) => {
+      const invoiceId = (event as CustomEvent<{ invoiceId: string }>).detail?.invoiceId;
+      if (!invoiceId) return;
+      const status: DeliveryOrderStatus = event.type === "autoparts:invoice-cancelled" ? "cancelled" : "returned";
+      setOrders((items) => items.map((item) => item.invoiceId === invoiceId && item.status !== "cancelled" ? {
+        ...item, status, updatedAt: new Date().toISOString(),
+        events: [eventFor(status, status === "cancelled" ? "تم إلغاء الفاتورة" : "تم تأكيد مرتجع الفاتورة", "user"), ...item.events],
+      } : item));
+    };
     window.addEventListener("autoparts:pro-data-restored", reloadShippingData);
+    window.addEventListener("autoparts:delivery-settled", reloadShippingData);
+    window.addEventListener("autoparts:invoice-cancelled", reflectInvoiceAction);
+    window.addEventListener("autoparts:sales-return-created", reflectInvoiceAction);
     window.addEventListener("autoparts:sale-committed", handleSaleCommitted);
     return () => {
       window.removeEventListener(
         "autoparts:pro-data-restored",
         reloadShippingData,
       );
+      window.removeEventListener("autoparts:delivery-settled", reloadShippingData);
+      window.removeEventListener("autoparts:invoice-cancelled", reflectInvoiceAction);
+      window.removeEventListener("autoparts:sales-return-created", reflectInvoiceAction);
       window.removeEventListener(
         "autoparts:sale-committed",
         handleSaleCommitted,
       );
     };
-  }, [reloadShippingData]);
+  }, [reloadShippingData, setOrders]);
 
   const addProvider = useCallback(
     (input: Omit<ShippingProvider, "id" | "createdAt" | "updatedAt">) => {
@@ -470,7 +492,7 @@ export function ShippingProvider({ children }: { children: ReactNode }) {
       );
       return order;
     },
-    [logAudit, orders.length],
+    [logAudit, orders.length, setOrders],
   );
 
   const updateOrder = useCallback((id: ID, patch: Partial<DeliveryOrder>) => {
@@ -482,7 +504,7 @@ export function ShippingProvider({ children }: { children: ReactNode }) {
           : item,
       ),
     );
-  }, []);
+  }, [setOrders]);
 
   const setOrderStatus = useCallback(
     (id: ID, status: DeliveryOrderStatus, label?: string, note?: string) => {
@@ -502,57 +524,32 @@ export function ShippingProvider({ children }: { children: ReactNode }) {
         ),
       );
     },
-    [],
+    [setOrders],
   );
 
   const settleOrderCod = useCallback(
-    (id: ID, paymentMethod: PaymentMethod) => {
-      const order = orders.find((item) => item.id === id);
+    async (id: ID, paymentMethod: PaymentMethod) => {
+      if (settlementInFlightRef.current) return { ok: false, error: "financial_commit_in_progress" };
+      const order = ordersRef.current.find((item) => item.id === id);
       if (!order) return { ok: false, error: "order_not_found" };
       if (order.status !== "delivered")
         return { ok: false, error: "delivery_not_completed" };
-      if (order.codSettledAt)
-        return { ok: false, error: "cod_already_settled" };
-      const invoice = salesInvoices.find((item) => item.id === order.invoiceId);
-      if (!invoice) return { ok: false, error: "invoice_not_found" };
-      const amount = Math.min(order.codAmount, invoice.remaining);
-      if (amount <= 0) return { ok: false, error: "invoice_already_paid" };
-      recordSalesReceipt(
-        invoice.id,
-        amount,
-        paymentMethod,
-        `توريد تحصيل أمر التوصيل ${order.orderNumber}`,
-      );
-      const timestamp = new Date().toISOString();
-      setOrders((items) =>
-        items.map((item) =>
-          item.id === id
-            ? {
-                ...item,
-                codSettledAmount: amount,
-                codSettledAt: timestamp,
-                codSettlementMethod: paymentMethod,
-                updatedAt: timestamp,
-                events: [
-                  eventFor(
-                    "delivered",
-                    `تم توريد مبلغ التحصيل (${amount})`,
-                    "user",
-                  ),
-                  ...item.events,
-                ],
-              }
-            : item,
-        ),
-      );
-      logAudit?.(
-        "invoice_sale_updated",
-        invoice.invoiceNumber,
-        `توريد تحصيل ${order.orderNumber}: ${amount}`,
-      );
-      return { ok: true, amount };
+      settlementInFlightRef.current = true;
+      try {
+        if (isDesktop && !await lsSetBatchAwait({ deliveryOrders: ordersRef.current }, true)) return { ok: false, error: "storage_write_failed" };
+        // Web state also needs the current status in the shared storage cache.
+        if (!isDesktop) lsSetBatch({ deliveryOrders: ordersRef.current });
+        const result = await settleDeliveryOrderCod(id, paymentMethod);
+        if (result.ok && result.order) {
+          skipAuthoritativeSalePersistenceRef.current = isDesktop;
+          setOrders((items) => items.map((item) => item.id === id ? result.order! : item));
+        }
+        return result;
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : "storage_write_failed" };
+      } finally { settlementInFlightRef.current = false; }
     },
-    [logAudit, orders, recordSalesReceipt, salesInvoices],
+    [isDesktop, setOrders, settleDeliveryOrderCod],
   );
 
   const saveBostaConfig: ShippingContextValue["saveBostaConfig"] = useCallback(
@@ -594,174 +591,44 @@ export function ShippingProvider({ children }: { children: ReactNode }) {
       return result;
     }, []);
 
-  const submitOrderToBosta: ShippingContextValue["submitOrderToBosta"] =
-    useCallback(
-      async (orderId) => {
-        if (!bostaConfig.enabled)
-          return { ok: false, error: "integration_disabled" };
-        const api = window.desktopAPI?.integrations?.bosta;
-        if (!api) return { ok: false, error: "desktop_required" };
-        if (!apiInternetAvailable())
-          return { ok: false, error: "internet_required" };
-        const order = ordersRef.current.find((item) => item.id === orderId);
-        if (!order) return { ok: false, error: "order_not_found" };
-        if (!bostaConfig.businessLocationId)
-          return { ok: false, error: "bosta_pickup_location_missing" };
-        if (!order.address.bosta?.cityId)
-          return { ok: false, error: "bosta_city_mapping_required" };
-        const invoice = salesInvoices.find(
-          (item) => item.id === order.invoiceId,
-        );
-        if (!invoice) return { ok: false, error: "invoice_not_found" };
-        const result = await api.createDelivery({
-          businessReference: order.invoiceNumber,
-          businessLocationId: bostaConfig.businessLocationId,
-          cod: order.codAmount,
-          goodsValue: Math.max(0, invoice.total - order.shippingFee),
-          receiver: {
-            fullName: order.address.recipientName,
-            phone: order.address.phone,
-            email: order.address.recipientEmail,
-          },
-          dropOffAddress: order.address,
-          specs: {
-            packageType: order.packageType ?? bostaConfig.defaultPackageType,
-            itemsCount:
-              order.itemsCount ??
-              invoice.lines.reduce((sum, line) => sum + line.quantity, 0),
-            description:
-              order.packageDescription?.trim().slice(0, 300) ||
-              invoice.lines
-                .map((line) => line.productName)
-                .join("، ")
-                .slice(0, 300),
-          },
-          notes: order.notes,
-          allowOpenPackage:
-            order.allowOpenPackage ?? bostaConfig.allowOpenPackage,
-        });
-        if (!result.ok) return { ok: false, error: result.error };
-        const payload = result.data;
-        const trackingNumber = externalValue(payload, [
-          "trackingNumber",
-          "data.trackingNumber",
-          "delivery.trackingNumber",
-        ]);
-        const externalShipmentId = externalValue(payload, [
-          "_id",
-          "id",
-          "data._id",
-          "data.id",
-          "delivery._id",
-        ]);
-        const status = bostaStatus(
-          externalNumber(payload, ["state", "data.state", "delivery.state"]),
-        );
-        setOrders((items) =>
-          items.map((item) =>
-            item.id === orderId
-              ? {
-                  ...item,
-                  providerId: BOSTA_PROVIDER_ID,
-                  providerName: "Bosta",
-                  status: "pickup_requested",
-                  trackingNumber,
-                  externalShipmentId,
-                  trackingUrl: trackingNumber
-                    ? bostaPublicTrackingUrl(trackingNumber)
-                    : undefined,
-                  updatedAt: new Date().toISOString(),
-                  events: [
-                    eventFor(
-                      "pickup_requested",
-                      status.label || "تم إرسال الشحنة إلى Bosta",
-                      "bosta",
-                    ),
-                    ...item.events,
-                  ],
-                }
-              : item,
-          ),
-        );
-        return { ok: true };
-      },
-      [bostaConfig, salesInvoices],
-    );
+  const adoptBostaOrders = useCallback((committed: DeliveryOrder[]) => {
+    if (!committed.length) return;
+    const byId = new Map(committed.map(order => [order.id, order]));
+    setOrders(current => current.map(order => {
+      const saved = byId.get(order.id);
+      if (!saved || saved.updatedAt < order.updatedAt ||
+          (saved.bostaSubmission?.eventAt ?? 0) < (order.bostaSubmission?.eventAt ?? 0)) return order;
+      return saved;
+    }));
+    adoptCommittedStorageRows({ "autoparts_inventory_v1::deliveryOrders": JSON.stringify(ordersRef.current) });
+  }, [setOrders]);
 
-  const refreshBostaTracking: ShippingContextValue["refreshBostaTracking"] =
-    useCallback(
-      async (orderId) => {
-        if (!bostaConfig.enabled)
-          return { ok: false, error: "integration_disabled" };
-        const api = window.desktopAPI?.integrations?.bosta;
-        if (!api) return { ok: false, error: "desktop_required" };
-        if (!apiInternetAvailable())
-          return { ok: false, error: "internet_required" };
-        const order = ordersRef.current.find((item) => item.id === orderId);
-        const reference = order?.trackingNumber || order?.externalShipmentId;
-        if (!order || !reference)
-          return { ok: false, error: "tracking_number_missing" };
-        const result = await api.trackDelivery(reference);
-        if (!result.ok) return { ok: false, error: result.error };
-        const code = externalNumber(result.data, [
-          "state",
-          "data.state",
-          "delivery.state",
-          "currentStatus.code",
-        ]);
-        if (code === undefined)
-          return { ok: false, error: "tracking_state_unavailable" };
-        const mapped = bostaStatus(code);
-        const exceptionReason = externalValue(result.data, [
-          "exceptionReason",
-          "data.exceptionReason",
-          "delivery.exceptionReason",
-        ]);
-        const promisedDate = externalValue(result.data, [
-          "deliveryPromiseDate",
-          "data.deliveryPromiseDate",
-          "delivery.deliveryPromiseDate",
-        ]);
-        setOrders((items) =>
-          items.map((item) => {
-            if (item.id !== orderId) return item;
-            if (
-              item.externalStateCode === code &&
-              item.exceptionReason === exceptionReason &&
-              item.promisedDate === promisedDate
-            ) {
-              return item;
-            }
-            return {
-              ...item,
-              status: mapped.status,
-              trackingUrl: item.trackingNumber
-                ? bostaPublicTrackingUrl(item.trackingNumber)
-                : item.trackingUrl,
-              externalStateCode: code,
-              exceptionReason,
-              promisedDate,
-              updatedAt: new Date().toISOString(),
-              events:
-                item.externalStateCode === code
-                  ? item.events
-                  : [
-                      eventFor(
-                        mapped.status,
-                        mapped.label,
-                        "bosta",
-                        code,
-                        exceptionReason,
-                      ),
-                      ...item.events,
-                    ],
-            };
-          }),
-        );
-        return { ok: true };
-      },
-      [bostaConfig.enabled],
-    );
+  const submitOrderToBosta: ShippingContextValue["submitOrderToBosta"] = useCallback(async orderId => {
+    if (!bostaConfig.enabled) return { ok: false, error: "integration_disabled" };
+    const api = window.desktopAPI?.integrations?.bosta;
+    if (!api) return { ok: false, error: "desktop_required" };
+    if (!apiInternetAvailable()) return { ok: false, error: "internet_required" };
+    try {
+      const result = await api.createDelivery(orderId);
+      if (result.order) adoptBostaOrders([result.order]);
+      return result;
+    } catch {
+      // The process can commit the order before the IPC reply reaches Chromium.
+      const saved = (await readPersistedBostaOrders()).find(order => order.id === orderId);
+      if (saved) adoptBostaOrders([saved]);
+      return saved?.bostaSubmission?.state === "confirmed" ? { ok: true } : { ok: false, error: "bosta_pending_confirmation" };
+    }
+  }, [adoptBostaOrders, bostaConfig.enabled]);
+
+  const refreshBostaTracking: ShippingContextValue["refreshBostaTracking"] = useCallback(async orderId => {
+    if (!bostaConfig.enabled) return { ok: false, error: "integration_disabled" };
+    const api = window.desktopAPI?.integrations?.bosta;
+    if (!api) return { ok: false, error: "desktop_required" };
+    if (!apiInternetAvailable()) return { ok: false, error: "internet_required" };
+    const result = await api.refreshOrder(orderId);
+    if (result.order) adoptBostaOrders([result.order]);
+    return result;
+  }, [adoptBostaOrders, bostaConfig.enabled]);
 
   useEffect(() => {
     if (
@@ -828,75 +695,11 @@ export function ShippingProvider({ children }: { children: ReactNode }) {
       if (cancelled || polling || !apiInternetAvailable()) return;
       polling = true;
       try {
-        const response = await api.getWebhookEvents();
-        if (!response.ok || cancelled) return;
-        const data = response.data as
-          | { events?: Array<{ id?: unknown; payload?: unknown }> }
-          | undefined;
-        const events = Array.isArray(data?.events) ? data.events : [];
-        const acknowledgedIds = events
-          .map((event) => String(event.id ?? ""))
-          .filter((id) => /^[a-f0-9]{64}$/.test(id));
-        setOrders((currentOrders) => {
-          let nextOrders = currentOrders;
-          for (const envelope of events) {
-            if (!envelope.payload || typeof envelope.payload !== "object")
-              continue;
-            const payload = envelope.payload as Record<string, unknown>;
-            const state = Number(payload.state);
-            if (!Number.isInteger(state)) continue;
-            const trackingNumber = String(payload.trackingNumber ?? "").trim();
-            const externalId = String(payload._id ?? "").trim();
-            const businessReference = String(
-              payload.businessReference ?? "",
-            ).trim();
-            const mapped = bostaStatus(state);
-            const exceptionReason = String(
-              payload.exceptionReason ?? "",
-            ).trim();
-            const promisedDate = String(
-              payload.deliveryPromiseDate ?? "",
-            ).trim();
-            nextOrders = nextOrders.map((order) => {
-              const matches = Boolean(
-                (trackingNumber && order.trackingNumber === trackingNumber) ||
-                  (externalId && order.externalShipmentId === externalId) ||
-                  (businessReference &&
-                    order.invoiceNumber === businessReference),
-              );
-              if (!matches) return order;
-              const changed =
-                order.externalStateCode !== state ||
-                order.exceptionReason !== (exceptionReason || undefined) ||
-                order.promisedDate !== (promisedDate || undefined);
-              if (!changed) return order;
-              return {
-                ...order,
-                status: mapped.status,
-                externalStateCode: state,
-                exceptionReason: exceptionReason || undefined,
-                promisedDate: promisedDate || undefined,
-                updatedAt: new Date().toISOString(),
-                events: [
-                  eventFor(
-                    mapped.status,
-                    mapped.label,
-                    "bosta",
-                    state,
-                    exceptionReason || undefined,
-                  ),
-                  ...order.events,
-                ],
-              };
-            });
-          }
-          return nextOrders;
-        });
-        if (acknowledgedIds.length > 0 && !cancelled) {
-          await api.acknowledgeWebhookEvents(acknowledgedIds);
-        }
+        const response = await api.syncWebhookEvents();
+        if (!cancelled && response.orders) adoptBostaOrders(response.orders);
       } catch {
-        // The regular API polling remains active as a safe fallback.
+        const persisted = await readPersistedBostaOrders();
+        if (!cancelled) adoptBostaOrders(persisted.filter(order => order.bostaSubmission));
       } finally {
         polling = false;
       }
@@ -916,6 +719,7 @@ export function ShippingProvider({ children }: { children: ReactNode }) {
     auth.isAuthenticated,
     bostaConfig.enabled,
     bostaConfig.webhookRelayReady,
+    adoptBostaOrders,
   ]);
 
   const getBostaCities: ShippingContextValue["getBostaCities"] =

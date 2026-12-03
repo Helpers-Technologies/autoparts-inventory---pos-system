@@ -317,7 +317,7 @@ describe("money and stock defects — TC-MSD", () => {
     expect(result.current.supplierCredit(supplierId)).toBe(400);
   });
 
-  it("TC-MSD-003: editing a purchase invoice does not re-create stock that has since been sold", async () => {
+  it("TC-MSD-003: blocks purchase price edits after the stock has been sold", async () => {
     // The reversal clamped at zero BEFORE adding the new quantity back, so
     // any units already sold were invented again on the next save.
     const { result } = mountStore();
@@ -348,16 +348,19 @@ describe("money and stock defects — TC-MSD", () => {
     });
     expect(result.current.products.find((p) => p.id === productId)!.quantity).toBe(3);
 
-    // Correct a price only — quantities untouched.
+    const invoice = result.current.purchaseInvoices.find(row => row.id === purchaseId);
+    const products = result.current.products;
+    const cash = result.current.cashEntries;
     act(() => {
-      result.current.updatePurchaseInvoice(purchaseId, {
+      expect(() => result.current.updatePurchaseInvoice(purchaseId, {
         lines: [{ ...purchaseLine!, price: 110, subtotal: 1100 }],
         date: "2026-08-03",
-      });
+      })).toThrow("linked_invoice_edit_locked:stock");
     });
 
-    // Three on the shelf before the edit, three after.
-    expect(result.current.products.find((p) => p.id === productId)!.quantity).toBe(3);
+    expect(result.current.purchaseInvoices.find(row => row.id === purchaseId)).toEqual(invoice);
+    expect(result.current.products).toEqual(products);
+    expect(result.current.cashEntries).toEqual(cash);
   });
 
   it("TC-MSD-004: changing a product's quantity from the product form leaves a movement behind", async () => {

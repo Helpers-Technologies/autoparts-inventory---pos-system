@@ -132,7 +132,7 @@ export function CloseShiftDialog({
     }
     try {
       setLoading(true);
-      const closed = closeShift(shift.id, actualNum, note, Object.fromEntries(
+      const closed = await closeShift(shift.id, actualNum, note, Object.fromEntries(
         NON_CASH_PAYMENT_METHODS.map((method) => [method, Number(paymentActuals[method])]),
       ));
       toast.success(`تم تقفيل وإغلاق الوردية رقم #${closed.shiftNumber} بنجاح`);

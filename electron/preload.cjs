@@ -12,6 +12,24 @@ const isInternalPrint = process.argv.includes("--hw-internal-print");
 
 contextBridge.exposeInMainWorld("desktopAPI", {
   platform: "electron",
+  dataImport: {
+    read: (files, source, options) => ipcRenderer.invoke("data-import:read", files, source, options),
+    preview: command => ipcRenderer.invoke("data-import:preview", command),
+    commit: command => ipcRenderer.invoke("data-import:commit", command),
+    status: id => ipcRenderer.invoke("data-import:status", id),
+    archive: () => ipcRenderer.invoke("data-import:archive"),
+    sahlDetect: () => ipcRenderer.invoke("data-import:sahl-detect"),
+    sahlProvisionReadAccount: credentials => ipcRenderer.invoke("data-import:sahl-provision-reader", credentials),
+    sahlFindExports: () => ipcRenderer.invoke("data-import:sahl-find-exports"),
+    sahlLoadDiscovered: command => ipcRenderer.invoke("data-import:sahl-load-discovered", command),
+    sahlMysqlRead: command => ipcRenderer.invoke("data-import:sahl-mysql-read", command),
+    getSheetRows: command => ipcRenderer.invoke("data-import:sheet-rows", command),
+    editRows: command => ipcRenderer.invoke("data-import:edit-rows", command),
+  },
+  openingBalances: {
+    list: filter => ipcRenderer.invoke("opening-balances:list", filter),
+    settle: command => ipcRenderer.invoke("opening-balances:settle", command),
+  },
   isInternalPrint,
   license: {
     getMachineCode: () => ipcRenderer.invoke("license:get-machine-code"),
@@ -60,20 +78,38 @@ contextBridge.exposeInMainWorld("desktopAPI", {
       getConfig: () => ipcRenderer.invoke("integrations:bosta:get-config"),
       saveConfig: (config) => ipcRenderer.invoke("integrations:bosta:save-config", config),
       testConnection: () => ipcRenderer.invoke("integrations:bosta:test"),
-      createDelivery: (payload) => ipcRenderer.invoke("integrations:bosta:create-delivery", payload),
+      createDelivery: (orderId) => ipcRenderer.invoke("integrations:bosta:create-delivery", orderId),
+      refreshOrder: (orderId) => ipcRenderer.invoke("integrations:bosta:refresh-order", orderId),
       trackDelivery: (reference) => ipcRenderer.invoke("integrations:bosta:track-delivery", reference),
       getCities: () => ipcRenderer.invoke("integrations:bosta:cities"),
       getDistricts: (cityId) => ipcRenderer.invoke("integrations:bosta:districts", cityId),
       estimatePrice: (payload) => ipcRenderer.invoke("integrations:bosta:estimate-price", payload),
       getPricingPlan: (payload) => ipcRenderer.invoke("integrations:bosta:pricing-plan", payload),
       testWebhook: (payload) => ipcRenderer.invoke("integrations:bosta:test-webhook", payload),
-      getWebhookEvents: () => ipcRenderer.invoke("integrations:bosta:webhook-events"),
-      acknowledgeWebhookEvents: (ids) => ipcRenderer.invoke("integrations:bosta:ack-webhook-events", ids),
+      syncWebhookEvents: () => ipcRenderer.invoke("integrations:bosta:sync-webhook-events"),
+    },
+    einvoicing: {
+      getOverview: (payload) => ipcRenderer.invoke("einvoicing:get-overview", payload),
+      getConfig: (payload) => ipcRenderer.invoke("einvoicing:get-config", payload),
+      saveConfig: (payload) => ipcRenderer.invoke("einvoicing:save-config", payload),
+      testConnection: (payload) => ipcRenderer.invoke("einvoicing:test-connection", payload),
+      zatcaGenerateCsr: (payload) => ipcRenderer.invoke("einvoicing:zatca:generate-csr", payload),
+      zatcaOnboardCompliance: (payload) => ipcRenderer.invoke("einvoicing:zatca:onboard-compliance", payload),
+      zatcaRunComplianceChecks: (payload) => ipcRenderer.invoke("einvoicing:zatca:run-compliance-checks", payload),
+      zatcaOnboardProduction: (payload) => ipcRenderer.invoke("einvoicing:zatca:onboard-production", payload),
+      listDocuments: (payload) => ipcRenderer.invoke("einvoicing:list-documents", payload),
+      getSourceStatus: (payload) => ipcRenderer.invoke("einvoicing:get-source-status", payload),
+      submit: (payload) => ipcRenderer.invoke("einvoicing:submit", payload),
+      submitBatch: (payload) => ipcRenderer.invoke("einvoicing:submit-batch", payload),
+      retry: (payload) => ipcRenderer.invoke("einvoicing:retry", payload),
+      checkStatus: (payload) => ipcRenderer.invoke("einvoicing:check-status", payload),
+      cancel: (payload) => ipcRenderer.invoke("einvoicing:cancel", payload),
+      drainQueue: () => ipcRenderer.invoke("einvoicing:drain-queue"),
     },
   },
   setup: {
-    createOwner: (username, password) =>
-      ipcRenderer.invoke("setup:create-owner", { username, password }),
+    createOwner: (username, password, prepareMigration) =>
+      ipcRenderer.invoke("setup:create-owner", { username, password, prepareMigration }),
     hasOwner: () => ipcRenderer.invoke("setup:has-owner"),
     selectDirectory: () => ipcRenderer.invoke("dialog:select-directory"),
   },
@@ -136,7 +172,7 @@ contextBridge.exposeInMainWorld("desktopAPI", {
     savePdfRoute: (route) => ipcRenderer.invoke("print:save-pdf-route", route),
   },
   storage: {
-    adoptPurchase: (revision) => ipcRenderer.invoke("storage:adopt-purchase", revision),
+    adoptFinancialRevision: (revision) => ipcRenderer.invoke("storage:adopt-financial-revision", revision),
     get: (key) => sync("storage:get", key),
     set: (key, value) => ipcRenderer.invoke("storage:set", key, value),
     remove: (key) => ipcRenderer.invoke("storage:remove", key),
@@ -148,7 +184,10 @@ contextBridge.exposeInMainWorld("desktopAPI", {
     // the startup payload.
     getCollection: (name) => ipcRenderer.invoke("storage:get-collection", name),
     getDashboardSummary: () => ipcRenderer.invoke("storage:get-dashboard-summary"),
-    setBatch: (entries) => ipcRenderer.invoke("storage:set-batch", entries),
+    setBatch: (entries, mutation) => mutation
+      ? ipcRenderer.invoke("storage:set-batch", entries, mutation)
+      : ipcRenderer.invoke("storage:set-batch", entries),
+    financialMutationReceipt: (operationId) => ipcRenderer.invoke("storage:financial-mutation-receipt", operationId),
     commitSale: (entries) => ipcRenderer.invoke("sales:commit", entries),
   },
   query: {
@@ -162,6 +201,15 @@ contextBridge.exposeInMainWorld("desktopAPI", {
     branchStockDetail: (branchId, productId) => ipcRenderer.invoke("query:branch-stock-detail", branchId, productId),
   },
   purchases: { create: (command) => ipcRenderer.invoke("purchases:create", command) },
+  inventory: {
+    adjust: (command) => ipcRenderer.invoke("inventory:adjust", command),
+    pendingAdjustment: () => ipcRenderer.invoke("inventory:pending-adjustment"),
+    acknowledgeAdjustment: (operationId) => ipcRenderer.invoke("inventory:acknowledge-adjustment", operationId),
+    transfer: (command) => ipcRenderer.invoke("stock:transfer", command),
+    applyStocktake: (command) => ipcRenderer.invoke("stock:apply-take", command),
+  },
+  payments: { record: (command) => ipcRenderer.invoke("payments:record", command), acknowledgeVisible: (input) => ipcRenderer.invoke("payments:acknowledge-visible", input) },
+  shipping: { settleCod: (command) => ipcRenderer.invoke("shipping:settle-cod", command) },
   sales: {
     create: (command) => ipcRenderer.invoke("sales:create", command),
   },
@@ -175,6 +223,7 @@ contextBridge.exposeInMainWorld("desktopAPI", {
     },
   },
   backup: {
+    restoreSnapshot: (rows) => ipcRenderer.invoke("backup:restore-snapshot", rows),
     writeFile: (dir, fileName, content, passphrase) =>
       ipcRenderer.invoke("backup:write-file", { dir, fileName, content, passphrase }),
     selectDirectory: () => ipcRenderer.invoke("backup:select-directory"),

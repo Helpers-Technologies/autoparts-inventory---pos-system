@@ -18,10 +18,15 @@ import { EmptyState } from "../components/ui/EmptyState";
 import type { Driver, SalesInvoice } from "../types";
 import { formatCurrency, formatDate } from "../lib/format";
 import { hasPermission } from "../lib/permissions";
+import { useShipping } from "../store/ShippingContext";
+import { driverDeliverySummaries } from "../lib/driverDelivery";
+import { formatSalesSummaryCurrency as formatDeliveryCurrency } from "../lib/salesInvoiceSummary";
 
 export function DriversPage() {
   const { drivers, addDriver, updateDriver, deleteDriver } = useCatalog();
-  const { salesInvoices } = useInvoicing();
+  const { salesInvoices, cashEntries } = useInvoicing();
+  const { orders } = useShipping();
+  const deliveryByDriver = useMemo(() => driverDeliverySummaries(orders, cashEntries), [orders, cashEntries]);
   const { currentUser } = useAuth();
   const { settings } = useSettings();
   const toast = useToast();
@@ -110,14 +115,16 @@ export function DriversPage() {
                 <TH>المرتب الشهري</TH>
                 <TH>رقم الرخصة</TH>
                 <TH>عدد الفواتير (رحلات)</TH>
-                <TH>إجمالي المبيعات</TH>
+                <TH>قيمة الأوردرات</TH>
+                <TH>أجر التوصيل</TH>
+                <TH>المصروف للسائق</TH>
                 <TH className="w-24"></TH>
               </TR>
             </THead>
             <TBody>
               {drivers.length === 0 ? (
                 <TR>
-                  <TD colSpan={7} className="text-center py-8 text-ink-faint">
+                  <TD colSpan={9} className="text-center py-8 text-ink-faint">
                     لا يوجد سائقين مسجلين
                   </TD>
                 </TR>
@@ -140,6 +147,8 @@ export function DriversPage() {
                       <TD>{d.licenseNumber || "—"}</TD>
                       <TD>{tripCount}</TD>
                       <TD className="font-medium text-ink">{formatCurrency(tripsTotal, settings.currency)}</TD>
+                      <TD>{formatDeliveryCurrency(deliveryByDriver.get(d.id)?.earned ?? 0, settings.currency)}</TD>
+                      <TD>{formatDeliveryCurrency(deliveryByDriver.get(d.id)?.paid ?? 0, settings.currency)}</TD>
                       <TD>
                         <div className="flex items-center gap-2 justify-end">
                           <button
@@ -332,7 +341,7 @@ export function DriverDetailsDrawer({
 
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <Metric label="عدد الرحلات" value={trips.length.toString()} />
-          <Metric label="إجمالي المبيعات" value={formatCurrency(totalSales, currency)} tone="green" />
+          <Metric label="قيمة الأوردرات" value={formatCurrency(totalSales, currency)} tone="green" />
           <Metric label="المحصل" value={formatCurrency(totalReceived, currency)} tone="blue" />
           <Metric label="المتبقي" value={formatCurrency(totalRemaining, currency)} tone="amber" />
           <Metric label="متوسط الرحلة" value={formatCurrency(averageTrip, currency)} />

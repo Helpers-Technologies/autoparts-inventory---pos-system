@@ -1,3 +1,6 @@
+export { weightedAverageCostDelta as applyWeightedAverageCostDelta } from "@partflow/inventory-units";
+import { salesReturnAmounts } from "@partflow/sales-return-settlement";
+import { moneyAdd, moneySubtract, moneySum, moneyMultiply } from "@partflow/decimal-money";
 import { isPhysicalCash, selectShiftActivity } from "../lib/shiftActivity";
 import type {
   Product,
@@ -85,7 +88,8 @@ export function calculateCustomerAccountBalance(
 export function computeSalesPaymentView(args: { invoiceNet: number; amountReceived: number }) {
   const net = Math.max(0, args.invoiceNet);
   const totalEffective = Math.max(0, args.amountReceived);
-  return { totalEffective, remainingDue: Math.max(0, net - totalEffective), customerChange: Math.max(0, totalEffective - net) };
+  try { return { totalEffective, remainingDue: Math.max(0, moneySubtract(net,totalEffective)), customerChange: Math.max(0, moneySubtract(totalEffective,net)) }; }
+  catch(error){return {totalEffective,remainingDue:0,customerChange:0,error:error instanceof Error?error.message:'invalid_money'};}
 }
 
 export interface EmployeeStatementRow {
@@ -221,23 +225,24 @@ export function recomputeSalesInvoiceAfterEdit(args: {
   linesTotal: number;
   discount: number;
   shippingFee?: number;
+  totalWithVat?: number;
   carriedPaid: number;
   prevCash: number;
   returnsTotal: number;
 }): SalesInvoiceEditFinancials {
-  const total = Math.max(
+  const total = args.totalWithVat ?? Math.max(
     0,
-    args.linesTotal - args.discount + (args.shippingFee ?? 0),
+    moneySum([args.linesTotal, -args.discount, args.shippingFee ?? 0]),
   );
   const effectiveTotal = Math.max(
     0,
-    total - Math.min(total, args.returnsTotal),
+    moneySubtract(total, Math.min(total, args.returnsTotal)),
   );
   const amountReceived = Math.min(args.carriedPaid, effectiveTotal);
-  const overpayment = Math.max(0, args.carriedPaid - effectiveTotal);
-  const remaining = Math.max(0, effectiveTotal - amountReceived);
+  const overpayment = Math.max(0, moneySubtract(args.carriedPaid, effectiveTotal));
+  const remaining = Math.max(0, moneySubtract(effectiveTotal, amountReceived));
   const status = computeStatus(effectiveTotal, amountReceived);
-  const cashDelta = amountReceived + overpayment - args.prevCash;
+  const cashDelta = moneySum([amountReceived, overpayment, -args.prevCash]);
   return {
     total,
     effectiveTotal,
@@ -272,8 +277,8 @@ export function recomputePurchaseInvoiceAfterEdit(args: {
 }): PurchaseInvoiceEditFinancials {
   const total = Math.max(0, args.linesTotal);
   const amountPaid = Math.min(args.paidSoFar, total);
-  const overpayment = Math.max(0, args.paidSoFar - total);
-  const remaining = Math.max(0, total - amountPaid);
+  const overpayment = Math.max(0, moneySubtract(args.paidSoFar, total));
+  const remaining = Math.max(0, moneySubtract(total, amountPaid));
   const status = computeStatus(total, amountPaid);
   return { total, amountPaid, overpayment, remaining, status };
 }
@@ -304,32 +309,6 @@ export function adjustStockCartonDelta(
  * running value negative, and the last known cost is kept once stock hits
  * zero rather than collapsing to 0.
  */
-export function applyWeightedAverageCostDelta(args: {
-  currentQty: number;
-  currentAvgCost: number;
-  removeQty?: number;
-  removeValue?: number;
-  addQty?: number;
-  addValue?: number;
-}): number {
-  const {
-    currentQty,
-    currentAvgCost,
-    removeQty = 0,
-    removeValue = 0,
-    addQty = 0,
-    addValue = 0,
-  } = args;
-  const afterRemoveQty = Math.max(0, currentQty - removeQty);
-  const afterRemoveValue = Math.max(
-    0,
-    currentQty * currentAvgCost - removeValue,
-  );
-  const finalQty = afterRemoveQty + addQty;
-  const finalValue = afterRemoveValue + addValue;
-  return finalQty > 0 ? finalValue / finalQty : currentAvgCost;
-}
-
 export function applyPieceDeduction(
   p: Product,
   pieces: number,
@@ -404,13 +383,13 @@ export function applyReturnToInvoiceLines(
         );
       }
 
-      appliedTotal += appliedQty * line.price;
+      appliedTotal = moneyAdd(appliedTotal, moneyMultiply(appliedQty, line.price));
       const quantity = Math.max(0, line.quantity - appliedQty);
-      return { ...line, quantity, subtotal: quantity * line.price };
+      return { ...line, quantity, subtotal: moneyMultiply(quantity, line.price) };
     })
     .filter((line) => line.quantity > 0);
 
-  const total = nextLines.reduce((sum, line) => sum + line.subtotal, 0);
+  const total = moneySum(nextLines.map((line) => line.subtotal));
   return { lines: nextLines, total, appliedTotal };
 }
 
@@ -425,8 +404,26 @@ export function quotationConversionFields(
   return {
     total: quot.total,
     amountReceived: received,
-    overpayment: Math.max(0, requested - quot.total),
+    overpayment: Math.max(0, moneySubtract(requested, quot.total)),
   };
+}
+
+/** Approved FIN01-H02 policy: commission follows signed net collections, without a new rounding scale. */
+export function employeeCommission(collected: number, percent: number): number {
+  return (collected * percent) / 100;
+}
+export function employeeMonthlyCommission(
+  employee: {id:string;salesCommissionPct?:number;monthlyConfigs?:Record<string,{commissionPct?:number}>},
+  month: string,
+  invoices: Pick<SalesInvoice,"id"|"createdByUserId"|"cancelled">[],
+  returns: Pick<SalesReturn,"id"|"originalInvoiceId">[],
+  cash: Pick<CashEntry,"referenceId"|"date"|"type"|"amount">[],
+) {
+  const [year,number] = month.split("-").map(Number);
+  const to = `${month}-${new Date(year,number,0).getDate()}`;
+  const collected = employeeCollectedCash(invoices,returns,cash,employee.id,`${month}-01`,to);
+  const percent = employee.monthlyConfigs?.[month]?.commissionPct ?? employee.salesCommissionPct ?? 0;
+  return {collected,commission:employeeCommission(collected,percent)};
 }
 
 /**
@@ -529,20 +526,9 @@ export function settleSalesInvoiceReturn(
   /** Cumulative total of ALL previous returns on this invoice (FIX-02). */
   previousReturnsTotal = 0,
 ) {
-  // Keep original lines and total unchanged — returns are shown as separate records.
-  // FIX-02: effectiveTotal must account for ALL returns (previous + current),
-  // not just the current one. Without this, a 2nd return on the same invoice
-  // would compute effectiveTotal = originalTotal − currentReturn, ignoring
-  // the amount already reduced by earlier returns.
-  const totalReturned = previousReturnsTotal + ret.total;
-  const returnTotal = Math.min(invoice.total, totalReturned);
-  const paidAndCredit = invoice.amountReceived + (invoice.overpayment ?? 0);
-  const cashRefund = ret.refundCash ? Math.min(ret.total, paidAndCredit) : 0;
-  const paidAndCreditAfterReturn = Math.max(0, paidAndCredit - cashRefund);
-  const effectiveTotal = Math.max(0, invoice.total - returnTotal);
-  const amountReceived = Math.min(effectiveTotal, paidAndCreditAfterReturn);
-  const overpayment = Math.max(0, paidAndCreditAfterReturn - amountReceived);
-  const remaining = Math.max(0, effectiveTotal - amountReceived);
+  // Original totals stay on the invoice. Separate return documents reduce what is owed.
+  const { effectiveTotal, amountReceived, remaining, overpayment, cashRefund } =
+    salesReturnAmounts(invoice, ret.total, ret.refundCash, previousReturnsTotal);
 
   return {
     invoice: {
@@ -562,10 +548,10 @@ export function settlePurchaseInvoiceReturn(
   ret: Pick<PurchaseReturn, "lines" | "total">,
 ) {
   const adjusted = applyReturnToInvoiceLines(invoice.lines, ret.lines);
-  const paidAndCredit = invoice.amountPaid + (invoice.overpayment ?? 0);
+  const paidAndCredit = moneyAdd(invoice.amountPaid, invoice.overpayment ?? 0);
   const amountPaid = Math.min(adjusted.total, paidAndCredit);
-  const overpayment = Math.max(0, paidAndCredit - amountPaid);
-  const remaining = Math.max(0, adjusted.total - amountPaid);
+  const overpayment = Math.max(0, moneySubtract(paidAndCredit, amountPaid));
+  const remaining = Math.max(0, moneySubtract(adjusted.total, amountPaid));
 
   return {
     ...invoice,
@@ -589,11 +575,11 @@ export function computeShiftSummary(args: {
   const { shiftInvoices, shiftEntries, isSalesRefund } = selectShiftActivity(args);
   const salesInvoiceIds = shiftInvoices.map((inv) => inv.id);
   const totalSalesAmount = shiftInvoices.reduce(
-    (sum, inv) => sum + inv.total,
+    (sum, inv) => moneyAdd(sum, inv.total),
     0,
   );
   const totalCreditSales = shiftInvoices.reduce(
-    (sum, inv) => sum + (inv.paymentType === "account" ? inv.remaining : 0),
+    (sum, inv) => moneyAdd(sum, inv.paymentType === "account" ? inv.remaining : 0),
     0,
   );
 
@@ -605,7 +591,7 @@ export function computeShiftSummary(args: {
         entry.type === "sales-receipt" &&
         entry.amount > 0,
     )
-    .reduce((sum, entry) => sum + entry.amount, 0);
+    .reduce((sum, entry) => moneyAdd(sum, entry.amount), 0);
   const totalCashAdditions = shiftEntries
     .filter(
       (entry) =>
@@ -613,7 +599,7 @@ export function computeShiftSummary(args: {
         entry.type !== "sales-receipt" &&
         entry.amount > 0,
     )
-    .reduce((sum, entry) => sum + entry.amount, 0);
+    .reduce((sum, entry) => moneyAdd(sum, entry.amount), 0);
   const nonCashSalesEntries = shiftEntries.filter(
     (entry) =>
       !isPhysicalCash(entry) &&
@@ -621,7 +607,7 @@ export function computeShiftSummary(args: {
       entry.amount > 0,
   );
   const totalVisaSales = nonCashSalesEntries.reduce(
-    (sum, entry) => sum + entry.amount,
+    (sum, entry) => moneyAdd(sum, entry.amount),
     0,
   );
   // Real per-method breakdown (بنكي/فودافون كاش/انستاباي/أخرى) — totalVisaSales
@@ -631,48 +617,36 @@ export function computeShiftSummary(args: {
   for (const entry of nonCashSalesEntries) {
     const method = entry.paymentMethod ?? "other";
     paymentMethodTotals[method] =
-      Math.round(((paymentMethodTotals[method] ?? 0) + entry.amount) * 100) /
-      100;
+      moneyAdd(paymentMethodTotals[method] ?? 0, entry.amount);
   }
   for (const entry of shiftEntries.filter((item) => !isPhysicalCash(item) && item.paymentMethod !== "credit" && isSalesRefund(item))) {
     const method = entry.paymentMethod ?? "other";
-    paymentMethodTotals[method] = Math.round(((paymentMethodTotals[method] ?? 0) + entry.amount) * 100) / 100;
+    paymentMethodTotals[method] = moneyAdd(paymentMethodTotals[method] ?? 0, entry.amount);
   }
   const totalRefunds = shiftEntries
     .filter((entry) => isPhysicalCash(entry) && isSalesRefund(entry))
-    .reduce((sum, entry) => sum + Math.abs(entry.amount), 0);
+    .reduce((sum, entry) => moneyAdd(sum, Math.abs(entry.amount)), 0);
   const totalExpenses = shiftEntries
     .filter(
       (entry) =>
         isPhysicalCash(entry) && entry.amount < 0 && !isSalesRefund(entry),
     )
-    .reduce((sum, entry) => sum + Math.abs(entry.amount), 0);
+    .reduce((sum, entry) => moneyAdd(sum, Math.abs(entry.amount)), 0);
 
-  const expectedCash =
-    Math.round(
-      (shift.openingCash +
-        totalCashSales +
-        totalCashAdditions -
-        totalRefunds -
-        totalExpenses) *
-        100,
-    ) / 100;
-  const difference =
-    typeof shift.closingCashActual === "number"
-      ? Math.round((shift.closingCashActual - expectedCash) * 100) / 100
-      : undefined;
+  const expectedCash = moneySum([shift.openingCash, totalCashSales, totalCashAdditions, -totalRefunds, -totalExpenses]);
+  const difference = typeof shift.closingCashActual === "number" ? moneySubtract(shift.closingCashActual, expectedCash) : undefined;
 
   return {
     ...shift,
     totalSalesCount: shiftInvoices.length,
-    totalSalesAmount: Math.round(totalSalesAmount * 100) / 100,
-    totalCashAdditions: Math.round(totalCashAdditions * 100) / 100,
-    totalCashSales: Math.round(totalCashSales * 100) / 100,
-    totalVisaSales: Math.round(totalVisaSales * 100) / 100,
+    totalSalesAmount,
+    totalCashAdditions,
+    totalCashSales,
+    totalVisaSales,
     paymentMethodTotals,
-    totalCreditSales: Math.round(totalCreditSales * 100) / 100,
-    totalRefunds: Math.round(totalRefunds * 100) / 100,
-    totalExpenses: Math.round(totalExpenses * 100) / 100,
+    totalCreditSales,
+    totalRefunds,
+    totalExpenses,
     expectedCash,
     difference,
     salesInvoiceIds,

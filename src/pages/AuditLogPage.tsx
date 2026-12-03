@@ -70,6 +70,9 @@ const ACTION_META: Record<
   user_permissions_updated:{ label: "تعديل صلاحيات مستخدم",    tone: "indigo" },
   user_deleted:            { label: "حذف مستخدم",              tone: "red" },
   stock_transfer_created:  { label: "تحويل مخزون بين فروع",    tone: "indigo" },
+  einvoicing_configured:   { label: "تعديل إعدادات الفاتورة الإلكترونية", tone: "indigo" },
+  einvoicing_submitted:    { label: "إرسال فاتورة إلكترونية",  tone: "green" },
+  einvoicing_cancelled:    { label: "إلغاء فاتورة إلكترونية",  tone: "red" },
 };
 
 type Category = "all" | "sales" | "purchases" | "returns" | "stock" | "deletions" | "cash" | "parties" | "system";

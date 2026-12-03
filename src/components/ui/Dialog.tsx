@@ -101,6 +101,8 @@ export function ConfirmDialog({
   confirmText = "تأكيد",
   cancelText = "إلغاء",
   variant = "primary",
+  closeOnConfirm = true,
+  busy = false,
 }: {
   open: boolean;
   onClose: () => void;
@@ -110,23 +112,26 @@ export function ConfirmDialog({
   confirmText?: string;
   cancelText?: string;
   variant?: "primary" | "danger";
+  closeOnConfirm?: boolean;
+  busy?: boolean;
 }) {
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={() => { if (!busy) onClose(); }}
       title={title}
       width="sm"
       footer={
         <>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={onClose} disabled={busy}>
             {cancelText}
           </Button>
           <Button
             variant={variant === "danger" ? "danger" : "primary"}
+            disabled={busy}
             onClick={() => {
               onConfirm();
-              onClose();
+              if (closeOnConfirm) onClose();
             }}
           >
             {confirmText}

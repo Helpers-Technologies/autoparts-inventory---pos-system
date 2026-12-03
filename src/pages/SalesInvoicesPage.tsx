@@ -16,7 +16,7 @@ import { useCatalog } from "../store/CatalogContext";
 import { useAuth } from "../store/AuthContext";
 import { useSettings } from "../store/SettingsContext";
 import { useToast } from "../components/ui/Toast";
-import { formatCurrency, formatDate, PAYMENT_METHOD_OPTIONS, resolvePaymentLabel } from "../lib/format";
+import { formatDate, PAYMENT_METHOD_OPTIONS, resolvePaymentLabel } from "../lib/format";
 import { inRange } from "../lib/utils";
 import { savePdfAppRoute } from "../lib/print";
 import { usePrintPreviewMode } from "../lib/usePrintPreviewMode";
@@ -29,6 +29,7 @@ import { useFeatures } from "../lib/useFeatures";
 import { salesInvoicePriceTypeLabel } from "../lib/salesPrice";
 import { useQueryPage } from "../lib/useQueryPage";
 import { useCollectionHydration } from "../store/HydrationContext";
+import { formatSalesSummaryCurrency as formatCurrency, matchesSalesMetric, salesSummaryRows, salesSummaryTotals, type SalesSummaryMetric, type SalesSummaryRow } from "../lib/salesInvoiceSummary";
 
 export function SalesInvoicesPage() {
   const { salesInvoices, salesReturns, deleteSalesInvoice } = useInvoicing();
@@ -49,6 +50,7 @@ export function SalesInvoicesPage() {
   const [payment, setPayment] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  const [metric, setMetric] = useState<SalesSummaryMetric | "">("");
   const [toDelete, setToDelete] = useState<SalesInvoice | null>(null);
   const [previewInv, setPreviewInv] = useState<SalesInvoice | null>(null);
   usePrintPreviewMode(!!previewInv);
@@ -94,32 +96,23 @@ export function SalesInvoicesPage() {
   const PAGE_SIZE = 30;
   const queryBacked = Boolean(window.desktopAPI?.query);
   const useRemoteInvoices = queryBacked && !useHydratedInvoices;
-  const remote = useQueryPage<SalesInvoice>("salesInvoices", {
-    page, pageSize: PAGE_SIZE, q, partyId: customerId, status, payment, from, to,
+  const remote = useQueryPage<SalesSummaryRow>("salesInvoices", {
+    page, pageSize: PAGE_SIZE, q, partyId: customerId, status, payment, from, to, salesNet: true, salesMetric: metric,
   }, queryBacked);
-  useEffect(() => { setPage(0); }, [q, customerId, status, payment, from, to]);
-  const resultCount = useRemoteInvoices ? remote.total : filtered.length;
+  useEffect(() => { setPage(0); }, [q, customerId, status, payment, from, to, metric]);
+  const summaryRows = useMemo(() => salesSummaryRows(filtered, salesReturns), [filtered, salesReturns]);
+  const detailRows = useMemo(() => summaryRows.filter((row) => matchesSalesMetric(row, metric)), [summaryRows, metric]);
+  const resultCount = useRemoteInvoices ? remote.total : detailRows.length;
   const totalPages = Math.ceil(resultCount / PAGE_SIZE) || 1;
   const localPage = useMemo(
-    () => filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE),
-    [filtered, page]
+    () => detailRows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE),
+    [detailRows, page]
   );
   const paginatedInvoices = useRemoteInvoices ? remote.rows : localPage;
 
-  const localTotals = useMemo(() => {
-    const total = filtered.reduce((a, s) => a + (s.cancelled ? 0 : s.total), 0);
-    const received = filtered.reduce(
-      (a, s) => a + (s.cancelled ? 0 : s.amountReceived),
-      0
-    );
-    const remaining = filtered.reduce(
-      (a, s) => a + (s.cancelled ? 0 : s.remaining),
-      0
-    );
-    return { total, received, remaining };
-  }, [filtered]);
+  const localTotals = useMemo(() => salesSummaryTotals(summaryRows), [summaryRows]);
   const totals = useRemoteInvoices
-    ? { total: remote.totals.total, received: remote.totals.paid, remaining: remote.totals.remaining }
+    ? { total: remote.totals.total, received: remote.totals.paid, remaining: remote.totals.remaining, returns: remote.totals.returns ?? 0 }
     : localTotals;
 
   useEffect(() => {
@@ -154,15 +147,17 @@ export function SalesInvoicesPage() {
         }
       />
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <Stat label="إجمالي الفواتير" value={formatCurrency(totals.total, settings.currency)} tone="blue" />
-        <Stat label="المحصل" value={formatCurrency(totals.received, settings.currency)} tone="green" />
-        <Stat label="المتبقي" value={formatCurrency(totals.remaining, settings.currency)} tone="amber" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+        <Stat label="إجمالي الفواتير" value={formatCurrency(totals.total, settings.currency)} tone="blue" selected={metric === "total"} onClick={() => setMetric("total")} />
+        <Stat label="المحصل" value={formatCurrency(totals.received, settings.currency)} tone="green" selected={metric === "received"} onClick={() => setMetric("received")} />
+        <Stat label="المتبقي" value={formatCurrency(totals.remaining, settings.currency)} tone="amber" selected={metric === "remaining"} onClick={() => setMetric("remaining")} />
+        <Stat label="المرتجعات" value={formatCurrency(totals.returns, settings.currency)} tone="amber" selected={metric === "returns"} onClick={() => setMetric("returns")} />
       </div>
+      <p className="text-xs text-ink-muted">إجمالي الفواتير بعد خصم المرتجعات. المحصل هو المسدد من الصافي، والمتبقي يشمل الآجل والدفع عند الاستلام. اضغط على أي إجمالي لعرض فواتيره.</p>
 
       <Card>
         <CardHeader
-          title="قائمة الفواتير"
+          title={metric ? `تفاصيل ${metric === "total" ? "إجمالي الفواتير" : metric === "received" ? "المحصل" : metric === "remaining" ? "المتبقي" : "المرتجعات"}` : "قائمة الفواتير"}
           actions={
             <div className="flex items-center gap-1 text-xs text-ink-muted">
               <Filter className="w-3.5 h-3.5" />
@@ -223,11 +218,15 @@ export function SalesInvoicesPage() {
                 setPayment("");
                 setFrom("");
                 setTo("");
+                setMetric("");
               }}
             >
               مسح الفلاتر
             </Button>
           </div>
+          {metric && <Button variant="outline" size="sm" onClick={() => setMetric("")}>عرض كل الفواتير</Button>}
+          {useRemoteInvoices && remote.error && <p role="alert" className="text-rose-700">تعذر تحميل الفواتير. أعد فتح الصفحة للمحاولة مرة أخرى.</p>}
+          {useRemoteInvoices && remote.loading && <p role="status" className="text-ink-muted">جارٍ تحميل الفواتير…</p>}
           {!remote.loading && resultCount === 0 ? (
             <EmptyState
               icon={<Receipt className="w-5 h-5" />}
@@ -249,7 +248,8 @@ export function SalesInvoicesPage() {
                   <TH>التاريخ</TH>
                   <TH>العميل</TH>
                   <TH>السائق</TH>
-                  <TH className="text-end">الإجمالي</TH>
+                  <TH className="text-end">الصافي بعد المرتجعات</TH>
+                  <TH className="text-end">المرتجعات</TH>
                   <TH className="text-end">المدفوع</TH>
                   <TH className="text-end">المتبقي</TH>
                   <TH>الدفع</TH>
@@ -268,9 +268,10 @@ export function SalesInvoicesPage() {
                     <TD>{formatDate(s.date)}</TD>
                     <TD className="font-medium text-ink">{s.customerName}</TD>
                     <TD className="text-ink-muted text-xs">{s.driverName ?? "—"}</TD>
-                    <TD className="text-end">{formatCurrency(s.total, settings.currency)}</TD>
+                    <TD className="text-end">{formatCurrency(s.netTotal, settings.currency)}</TD>
+                    <TD className="text-end">{formatCurrency(s.returnTotal, settings.currency)}</TD>
                     <TD className="text-end text-emerald-700 dark:text-emerald-400">
-                      {formatCurrency(s.amountReceived, settings.currency)}
+                      {formatCurrency(s.cancelled ? 0 : Math.min(s.amountReceived, s.netTotal), settings.currency)}
                     </TD>
                     <TD className="text-end">
                       {s.overpayment && s.overpayment > 0 ? (
@@ -476,6 +477,7 @@ export function SalesInvoicesPage() {
                 deliveryAddress={inv.deliveryAddress}
                 shippingProviderName={inv.shippingProviderName}
                 shippingFee={inv.shippingFee}
+                vat={inv.vat}
                 collectOnDelivery={inv.collectOnDelivery}
               />
             </div>
@@ -506,10 +508,14 @@ function Stat({
   label,
   value,
   tone,
+  selected,
+  onClick,
 }: {
   label: string;
   value: string;
   tone: "blue" | "green" | "amber";
+  selected: boolean;
+  onClick: () => void;
 }) {
   const colors: Record<string, string> = {
     blue: "bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400 dark:bg-blue-500/15 dark:text-blue-300",
@@ -517,14 +523,14 @@ function Stat({
     amber: "bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400 dark:bg-amber-500/15 dark:text-amber-300",
   };
   return (
-    <div className="bg-surface rounded-xl border border-line p-4 flex items-center gap-3">
+    <button type="button" onClick={onClick} aria-pressed={selected} aria-label={`عرض تفاصيل ${label}`} className="bg-surface rounded-xl border border-line p-4 flex items-center gap-3 text-start hover:bg-surface-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand-600 aria-pressed:border-brand-600">
       <div className={`w-10 h-10 rounded-lg grid place-items-center ${colors[tone]}`}>
         <Receipt className="w-5 h-5" />
       </div>
-      <div>
+      <div className="min-w-0">
         <div className="text-xs text-ink-muted">{label}</div>
-        <div className="font-semibold text-ink text-lg">{value}</div>
+        <div className="font-semibold text-ink text-lg break-words tabular-nums">{value}</div>
       </div>
-    </div>
+    </button>
   );
 }

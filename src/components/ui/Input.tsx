@@ -67,6 +67,9 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
       <input
         ref={ref}
         type={type}
+        lang={type === "date" ? "ar-EG" : undefined}
+        dir={type === "date" || type === "number" ? "ltr" : undefined}
+        data-date-hint={type === "date" && value === "" ? "يوم/شهر/سنة" : undefined}
         value={inputValue}
         placeholder={showZeroAsPlaceholder ? placeholder ?? "0" : placeholder}
         onChange={handleChange}
@@ -76,6 +79,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
           "w-full h-9 px-3 text-sm rounded-lg border border-line bg-surface text-ink text-center",
           "placeholder:text-ink-faint",
           "focus-ring",
+          type === "date" && "relative tabular-nums",
           "disabled:bg-surface-muted disabled:text-ink-faint",
           type === "number" && "[appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none",
           className
@@ -174,6 +178,7 @@ export function HintIcon({ hint, label }: { hint: string; label?: React.ReactNod
 
 export function Field({
   label,
+  htmlFor,
   hint,
   error,
   children,
@@ -181,6 +186,7 @@ export function Field({
   className,
 }: {
   label?: React.ReactNode;
+  htmlFor?: string;
   hint?: string;
   error?: string;
   children: React.ReactNode;
@@ -190,11 +196,13 @@ export function Field({
   return (
     <div className={cn("space-y-1.5", className)}>
       {label ? (
-        <label className="flex items-center gap-1.5 text-xs font-semibold text-ink-muted">
-          <span>{label}</span>
-          {required ? <span className="text-red-500">*</span> : null}
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-muted">
+          <label htmlFor={htmlFor} className="inline-flex items-center gap-1.5">
+            <span>{label}</span>
+            {required ? <span aria-hidden="true" className="text-red-500 after:content-['*']" /> : null}
+          </label>
           {hint ? <HintIcon hint={hint} label={label} /> : null}
-        </label>
+        </div>
       ) : null}
       {children}
       {error ? (

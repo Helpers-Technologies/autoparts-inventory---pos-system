@@ -243,6 +243,15 @@ function licenseAllowsFeature(status, featureKey) {
   );
 }
 
+function licensedModuleEnabled(status, featureKey, override, legacyDefault) {
+  if (status?.state !== "active") return false;
+  const features = status.license?.features;
+  if (Array.isArray(features) && features.length > 0) {
+    return licenseAllowsFeature(status, featureKey) && (override ?? true);
+  }
+  return legacyDefault !== undefined && (override ?? legacyDefault);
+}
+
 module.exports = {
   licenseSchema,
   supportSchema,
@@ -258,4 +267,5 @@ module.exports = {
   parseDateMs,
   evaluateLicense,
   licenseAllowsFeature,
+  licensedModuleEnabled,
 };

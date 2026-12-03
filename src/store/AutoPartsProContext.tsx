@@ -1,4 +1,5 @@
 import { assertMoney } from "../lib/moneySafety";
+import {changeBranchLines,stockBaseUnits} from '@partflow/inventory-units';
 import {
   createContext,
   useCallback,
@@ -23,7 +24,7 @@ import type {
   VehicleModel,
   WarrantyClaim,
 } from "../types";
-import { adoptCommittedStorageRows, lsGet, lsSetBatch } from "../lib/storage";
+import { adoptCommittedStorageRows, lsGet, lsSetBatch, withPendingPersistenceCollections } from "../lib/storage";
 import { uid } from "../lib/utils";
 import { useAuth } from "./AuthContext";
 import { useCatalog } from "./CatalogContext";
@@ -123,6 +124,7 @@ function initialBranchStocks(products: Product[]): BranchStock[] {
     branchId: MAIN_BRANCH_ID,
     productId: product.id,
     quantity: product.quantity,
+    ...(product.piecesPerUnit?{looseQuantity:product.looseQuantity??0}:{}),
     updatedAt,
   }));
 }
@@ -157,6 +159,12 @@ export function reconcileBranchStocks(
 
   for (const product of productRows) {
     const productRows = rowsByProduct.get(product.id) ?? [];
+    if(product.piecesPerUnit){
+      // Never infer missing historical piece allocations from today's global
+      // catalog. Only new/unallocated products receive their initial allocation.
+      if(!productRows.length)next.push({branchId:mainId,productId:product.id,quantity:product.quantity,looseQuantity:product.looseQuantity??0,updatedAt:now});
+      continue;
+    }
     const allocated = productRows.reduce((sum, row) => sum + row.quantity, 0);
     const diff = product.quantity - allocated;
     if (Math.abs(diff) < 0.000001) continue;
@@ -208,6 +216,7 @@ export interface AutoPartsProContextValue {
   addBranch: (input: NewBranch) => Promise<BranchCreationResult>;
   updateBranch: (id: string, patch: Partial<Branch>) => void;
   transferStock: (input: Omit<StockTransfer, "id" | "transferNumber" | "createdAt" | "status">) => StockTransfer | null;
+  transferStockAwait: (input: Omit<StockTransfer, "id" | "transferNumber" | "createdAt" | "status">, operationId: string) => Promise<StockTransfer | null>;
   branchQuantity: (branchId: string, productId: string) => number;
   consumeBranchStock: (branchId: string, lines: Array<{ productId: string; quantity: number }>) => void;
   receivePurchaseStock: (branchId: string, lines: Array<{ productId: string; quantity: number }>) => void;
@@ -220,9 +229,11 @@ export interface AutoPartsProContextValue {
 export function branchStocksAfterSale(
   rows: BranchStock[],
   branchId: string,
-  lines: Array<{ productId: string; quantity: number }>,
+  lines: Array<{ productId: string; quantity: number;isRetailUnit?:boolean }>,
   updatedAt = new Date().toISOString(),
+  products:Array<{id:string;piecesPerUnit?:number}>=[],
 ): BranchStock[] {
+  if(products.length)return changeBranchLines(rows,branchId,lines,products,-1).map(row=>row.branchId===branchId&&lines.some(l=>l.productId===row.productId)?{...row,updatedAt}:row);
   const soldByProduct = new Map<string, number>();
   for (const line of lines) {
     soldByProduct.set(
@@ -247,7 +258,8 @@ export function branchStocksAfterSale(
 const AutoPartsProContext = createContext<AutoPartsProContextValue | null>(null);
 
 export function AutoPartsProProvider({ children }: { children: ReactNode }) {
-  const { auth, isDesktop } = useAuth();
+  const { auth, isDesktop, currentUser } = useAuth();
+  const hasScopedStock = isDesktop && currentUser?.role !== "owner" && Boolean(currentUser?.branchId);
   const { products } = useCatalog();
   const { logAudit } = useAuditLog();
   const productsRef = useRef(products);
@@ -284,9 +296,9 @@ export function AutoPartsProProvider({ children }: { children: ReactNode }) {
       // provider's reconciliation effect runs. Use the same live products that
       // the closing transaction writes, preserving existing correction rules.
       const currentProducts = Array.isArray(state.products) ? state.products as Product[] : productsRef.current;
-      return { ...snapshot, branchStocks: reconcileBranchStocks(snapshot.branchStocks, currentProducts, snapshot.branches) };
+      return hasScopedStock ? snapshot : { ...snapshot, branchStocks: reconcileBranchStocks(snapshot.branchStocks, currentProducts, snapshot.branches) };
     });
-  }, [authenticatedIdentity, hydratedIdentity, isDesktop]);
+  }, [authenticatedIdentity, hydratedIdentity, isDesktop, hasScopedStock]);
   // Hard execution lock for transferStock — a double-click fires two calls
   // before React re-renders, so both would read the same stale `branchStocks`
   // availability snapshot and both could pass the check. The lock rejects the
@@ -327,14 +339,16 @@ export function AutoPartsProProvider({ children }: { children: ReactNode }) {
     if (patches?.length) {
       skipAuthoritativeSaleReconcileRef.current = true;
       const byKey = new Map(patches.map((row) => [`${row.branchId}:${row.productId}`, row]));
-      setBranchStocks((current) => {
-        const next = current.map((row) => byKey.get(`${row.branchId}:${row.productId}`) ?? row);
-        const existingKeys = new Set(current.map(row => `${row.branchId}:${row.productId}`));
-        next.push(...patches.filter(row => !existingKeys.has(`${row.branchId}:${row.productId}`)));
-        adoptCommittedStorageRows({}, { branchStocks: next });
-        branchStocksRef.current = next;
-        return next;
-      });
+      const current = branchStocksRef.current;
+      const next = current.map((row) => byKey.get(`${row.branchId}:${row.productId}`) ?? row);
+      const existingKeys = new Set(current.map(row => `${row.branchId}:${row.productId}`));
+      next.push(...patches.filter(row => !existingKeys.has(`${row.branchId}:${row.productId}`)));
+      adoptCommittedStorageRows({}, { branchStocks: next });
+      // A second return can run before React commits this update. Its source
+      // allocation must include the first reversal, including shutdown readers.
+      branchStocksRef.current = next;
+      persistenceRef.current = { ...persistenceRef.current, branchStocks: next };
+      setBranchStocks(next);
       return;
     }
     const stored = lsGet<BranchStock[]>("branchStocks", []);
@@ -361,6 +375,7 @@ export function AutoPartsProProvider({ children }: { children: ReactNode }) {
       skipAuthoritativeSaleReconcileRef.current = false;
       return;
     }
+    if (hasScopedStock) return;
     phase9Mark("branch-stock-reconcile-effect-start", {
       products: products.length,
       branches: branches.length,
@@ -370,15 +385,15 @@ export function AutoPartsProProvider({ children }: { children: ReactNode }) {
       const next = reconcileBranchStocks(current, products, branches);
       phase9Mark("branch-stock-reconcile-calculation-complete");
       const currentByKey = new Map(
-        current.map((row) => [`${row.branchId}:${row.productId}`, row.quantity]),
+        current.map((row) => [`${row.branchId}:${row.productId}`, `${row.quantity}:${row.looseQuantity??0}`]),
       );
       const unchanged = current.length === next.length && next.every(
-        (row) => currentByKey.get(`${row.branchId}:${row.productId}`) === row.quantity,
+        (row) => currentByKey.get(`${row.branchId}:${row.productId}`) === `${row.quantity}:${row.looseQuantity??0}`,
       );
       phase9Mark("branch-stock-reconcile-complete");
       return unchanged ? current : next;
     });
-  }, [products, branches, authenticatedIdentity, hydratedIdentity, isDesktop]);
+  }, [products, branches, authenticatedIdentity, hydratedIdentity, isDesktop, hasScopedStock]);
 
   useEffect(() => {
     if (isDesktop && (
@@ -480,8 +495,8 @@ export function AutoPartsProProvider({ children }: { children: ReactNode }) {
   }, [logAudit]);
 
   const branchStockQuantityByKey = useMemo(
-    () => new Map(branchStocks.map((row) => [`${row.branchId}:${row.productId}`, row.quantity])),
-    [branchStocks],
+    () => new Map(branchStocks.map((row) => [`${row.branchId}:${row.productId}`, row.quantity+(row.looseQuantity??0)/(products.find(p=>p.id===row.productId)?.piecesPerUnit||1)])),
+    [branchStocks,products],
   );
   const branchQuantity = useCallback((branchId: string, productId: string) => (
     branchStockQuantityByKey.get(`${branchId}:${productId}`) ?? 0
@@ -490,7 +505,10 @@ export function AutoPartsProProvider({ children }: { children: ReactNode }) {
   const transferStock = useCallback((input: Omit<StockTransfer, "id" | "transferNumber" | "createdAt" | "status">) => {
     if (transferInFlightRef.current) return null;
     if (input.fromBranchId === input.toBranchId || input.quantity <= 0) return null;
-    const available = branchStocks.find((row) => row.branchId === input.fromBranchId && row.productId === input.productId)?.quantity ?? 0;
+    const product=productsRef.current.find(p=>p.id===input.productId);
+    const source=branchStocksRef.current.find(row=>row.branchId===input.fromBranchId&&row.productId===input.productId);
+    if(!product||!source)return null;
+    const available=stockBaseUnits(product,source)/(product.piecesPerUnit||1);
     if (available < input.quantity) return null;
     transferInFlightRef.current = true;
     const now = new Date().toISOString();
@@ -501,28 +519,47 @@ export function AutoPartsProProvider({ children }: { children: ReactNode }) {
       status: "completed",
       createdAt: now,
     };
-    setBranchStocks((rows) => {
-      const map = new Map(rows.map((row) => [`${row.branchId}:${row.productId}`, { ...row }]));
-      const fromKey = `${input.fromBranchId}:${input.productId}`;
-      const toKey = `${input.toBranchId}:${input.productId}`;
-      const from = map.get(fromKey)!;
-      // Re-check against the freshest state (not the closure snapshot above)
-      // and clamp to zero — a hard backstop even if the lock above is ever bypassed.
-      from.quantity = Math.max(0, from.quantity - input.quantity);
-      from.updatedAt = now;
-      const to = map.get(toKey) ?? { branchId: input.toBranchId, productId: input.productId, quantity: 0, updatedAt: now };
-      to.quantity += input.quantity;
-      to.updatedAt = now;
-      map.set(toKey, to);
-      return [...map.values()];
-    });
+    const fromRows=changeBranchLines(branchStocksRef.current,input.fromBranchId,[{productId:input.productId,quantity:input.quantity}],productsRef.current,-1);
+    const next=changeBranchLines(fromRows,input.toBranchId,[{productId:input.productId,quantity:input.quantity}],productsRef.current,1);
+    branchStocksRef.current=next;
+    setBranchStocks(next.map(row=>row.productId===input.productId?[input.fromBranchId,input.toBranchId].includes(row.branchId)?{...row,updatedAt:now}:row:row));
     setStockTransfers((items) => [item, ...items]);
     logAudit?.("stock_transfer_created", input.productName, `تحويل مخزون: ${input.quantity} وحدة`);
     return item;
   }, [branchStocks, stockTransfers.length, logAudit]);
 
+  const transferStockAwait = useCallback<AutoPartsProContextValue["transferStockAwait"]>(async (input, operationId) => {
+    if (!window.desktopAPI) return transferStock(input);
+    const execute = window.desktopAPI.inventory?.transfer;
+    if (!execute || transferInFlightRef.current) throw new Error("تعذّر بدء التحويل");
+    transferInFlightRef.current = true;
+    try {
+      return await withPendingPersistenceCollections(["branchStocks", "stockTransfers", "stockMovements", "auditLogs"], async () => {
+        const result = await execute({ ...input, operationId }).catch(() => execute({ ...input, operationId }));
+        if (!result.ok || !result.transfer || !result.branchStocks) {
+          if (result.error === "stock_transfer_conflict") throw new Error("تغيّرت بيانات طلب التحويل المعلّق");
+          if (result.error === "branch_access_denied") throw new Error("لا تملك صلاحية التحويل بين هذين الفرعين");
+          return null;
+        }
+        adoptCommittedStorageRows(result.committedRows ?? {}, { branchStocks: result.branchStocks });
+        const transfers = lsGet<StockTransfer[]>("stockTransfers", []);
+        branchStocksRef.current = result.branchStocks;
+        persistenceRef.current = { ...persistenceRef.current, branchStocks: result.branchStocks, stockTransfers: transfers };
+        setBranchStocks(result.branchStocks);
+        setStockTransfers(transfers);
+        window.dispatchEvent(new Event("partflow:transfer-committed"));
+        if (result.revision !== undefined && !await window.desktopAPI?.storage.adoptFinancialRevision?.(result.revision)) {
+          throw new Error("أعد التحقق من التحويل المعلّق");
+        }
+        return result.transfer;
+      });
+    } finally {
+      transferInFlightRef.current = false;
+    }
+  }, [transferStock]);
+
   const consumeBranchStock = useCallback((branchId: string, lines: Array<{ productId: string; quantity: number }>) => {
-    setBranchStocks((rows) => branchStocksAfterSale(rows, branchId, lines));
+    setBranchStocks((rows) => branchStocksAfterSale(rows, branchId, lines,undefined,productsRef.current));
   }, []);
 
   // Routes incoming purchase-invoice stock to the branch that actually
@@ -574,9 +611,9 @@ export function AutoPartsProProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AutoPartsProContextValue>(() => ({
     customerVehicles, warrantyClaims, branches, branchStocks, stockTransfers, priceTiers,
     addCustomerVehicle, updateCustomerVehicle, archiveCustomerVehicle,
-    addWarrantyClaim, updateWarrantyClaim, addBranch, updateBranch, transferStock,
+    addWarrantyClaim, updateWarrantyClaim, addBranch, updateBranch, transferStock, transferStockAwait,
     branchQuantity, consumeBranchStock, receivePurchaseStock, addPriceTier, updatePriceTier, deletePriceTier, reloadProData,
-  }), [customerVehicles, warrantyClaims, branches, branchStocks, stockTransfers, priceTiers, addCustomerVehicle, updateCustomerVehicle, archiveCustomerVehicle, addWarrantyClaim, updateWarrantyClaim, addBranch, updateBranch, transferStock, branchQuantity, consumeBranchStock, receivePurchaseStock, addPriceTier, updatePriceTier, deletePriceTier, reloadProData]);
+  }), [customerVehicles, warrantyClaims, branches, branchStocks, stockTransfers, priceTiers, addCustomerVehicle, updateCustomerVehicle, archiveCustomerVehicle, addWarrantyClaim, updateWarrantyClaim, addBranch, updateBranch, transferStock, transferStockAwait, branchQuantity, consumeBranchStock, receivePurchaseStock, addPriceTier, updatePriceTier, deletePriceTier, reloadProData]);
 
   return <AutoPartsProContext.Provider value={value}>{children}</AutoPartsProContext.Provider>;
 }

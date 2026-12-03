@@ -1,7 +1,8 @@
-﻿import { useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { useInvoicing } from "../store/InvoicingContext";
 import { useAuth } from "../store/AuthContext";
 import { useReporting } from "../store/ReportingContext";
+import { useCatalog } from "../store/CatalogContext";
 import { InvoicePrintLayout } from "../features/invoices/InvoicePrintLayout";
 import { hasPermission } from "../lib/permissions";
 import { resolvePaymentLabel } from "../lib/format";
@@ -11,6 +12,7 @@ export function SalesInvoicePrintPage() {
   const { salesInvoices, salesReturns } = useInvoicing();
   const { currentUser, auth } = useAuth();
   const { customerBalance } = useReporting();
+  const { customers } = useCatalog();
   // The internal PDF-export window is pre-authorized by the main process, so it
   // renders without an interactive session; every other context must be an
   // authenticated user holding the salesInvoices "view" permission.
@@ -37,6 +39,8 @@ export function SalesInvoicePrintPage() {
   return (
     <InvoicePrintLayout
       kind="sales"
+      invoiceId={inv.id}
+      buyerTaxId={customers.find((c) => c.id === inv.customerId)?.taxId}
       invoiceNumber={inv.invoiceNumber}
       date={inv.date}
       partyLabel="العميل"
@@ -63,6 +67,7 @@ export function SalesInvoicePrintPage() {
       deliveryAddress={inv.deliveryAddress}
       shippingProviderName={inv.shippingProviderName}
       shippingFee={inv.shippingFee}
+      vat={inv.vat}
       collectOnDelivery={inv.collectOnDelivery}
     />
   );

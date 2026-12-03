@@ -9,17 +9,20 @@ const invoice: SalesInvoice = {
 };
 
 describe("automatic original-channel refunds", () => {
+  it("preserves fractions smaller than a cent", () => {
+    expect(getSalesRefundPayments({ ...invoice, amountReceived: 0.004 }, 0.004)).toEqual([{ paymentMethod: "cash", amount: 0.004 }]);
+  });
   it.each(["cash", "card", "instapay", "vodafone"] as PaymentMethod[])("refunds %s through its original payment method", (paymentMethod) => {
     expect(getSalesRefundPayments({ ...invoice, paymentMethod }, 100)).toEqual([{ paymentMethod, amount: 100 }]);
   });
 
-  it("splits a mixed payment proportionally with exact cents", () => {
+  it("splits a mixed payment proportionally without imposing cent rounding", () => {
     const payments = getSalesRefundPayments({ ...invoice, paymentLog: [
       { id: "one", date: invoice.date, paymentMethod: "card", amount: 100 },
       { id: "two", date: invoice.date, paymentMethod: "instapay", amount: 200 },
     ] }, 100);
-    expect(payments).toEqual([{ paymentMethod: "card", amount: 33.33 }, { paymentMethod: "instapay", amount: 66.67 }]);
-    expect(payments.reduce((sum, payment) => sum + Math.round(payment.amount * 100), 0)).toBe(10000);
+    expect(payments).toEqual([{ paymentMethod: "card", amount: 33.33333333333333 }, { paymentMethod: "instapay", amount: 66.66666666666667 }]);
+    expect(payments.reduce((sum, payment) => sum + payment.amount, 0)).toBe(100);
   });
 
   it("deducts earlier refunds exactly once and never refunds an exhausted channel", () => {

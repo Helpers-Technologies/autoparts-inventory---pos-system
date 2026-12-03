@@ -80,7 +80,7 @@ test.describe("opt-in post-login data preservation audit", () => {
       // still-current in-memory state, testing shutdown conflict semantics
       // instead of the post-login hydration race this spec is about.
       await authenticatedShellMarker(first.window).click();
-      await expect(first.window.getByPlaceholder("Login username")).toBeVisible();
+      await expect(first.window.getByPlaceholder("اسم المستخدم")).toBeVisible();
     } finally {
       await closeElectron(first);
     }

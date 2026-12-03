@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { inventoryValue, purchaseReturnValuation } from "@partflow/inventory-units";
 import { applyWeightedAverageCostDelta } from "../../../src/store/_pure";
 
 /**
@@ -89,5 +90,25 @@ describe("applyWeightedAverageCostDelta", () => {
       removeValue: 10 * 100,
     });
     expect(result).toBe(100);
+  });
+});
+
+describe("purchase return inventory valuation", () => {
+  it("retains positive cost when the supplier credit exhausts the valuation and a few loose pieces remain", () => {
+    const product = { quantity: 2, looseQuantity: 1, piecesPerUnit: 3, avgCost: 60, purchasePrice: 80 };
+    const result = purchaseReturnValuation(product, 6, 160);
+    expect(result).toEqual({
+      avgCost: 60, adjustment: { inventoryCost: 120, supplierCredit: 160, difference: 40 },
+    });
+    expect(inventoryValue({
+      ...product, quantity: 0, looseQuantity: 1, avgCost: result.avgCost, wholesalePrice: 100, retailPrice: 40,
+    }).purchase).toBe(20);
+  });
+
+  it("preserves the historical cost and zero-cost behavior when the balance does not need an adjustment", () => {
+    const product = { quantity: 6, avgCost: 60, purchasePrice: 80 };
+    expect(purchaseReturnValuation(product, 2, 160)).toEqual({ avgCost: 50 });
+    expect(purchaseReturnValuation(product, 6, 480)).toEqual({ avgCost: 60 });
+    expect(purchaseReturnValuation({ ...product, avgCost: 0, purchasePrice: 0 }, 2, 0)).toEqual({ avgCost: 0 });
   });
 });

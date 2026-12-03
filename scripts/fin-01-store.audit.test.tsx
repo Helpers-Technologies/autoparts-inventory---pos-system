@@ -4,24 +4,30 @@ import { renderHook, act, cleanup } from '@testing-library/react';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import type { ReactNode } from 'react';
+import type { Product, Customer, Supplier, SalesInvoice, PurchaseInvoice } from '../src/types';
 import { AppProvider, useApp } from '../src/store/AppContext';
 import { lsClearAll, lsGet } from '../src/lib/storage';
 import { cashBalanceByMethod } from '../src/lib/cashBalance';
 import { formatCurrency } from '../src/lib/format';
 const O=createRequire(import.meta.url)('./fin-01-oracle.cjs');
 const dir='reports/financial-accounting-audit-2026-10';
-const evidence:any[]=[];
-function compare(id:string,expected:any,actual:any,extra:any={}) {
-  const discrepancies=Object.keys(expected).filter(k=>typeof expected[k]==='number'
-    ? !Number.isFinite(actual[k]) || Math.abs(expected[k]-actual[k])>1e-8*Math.max(1,Math.abs(expected[k]))
-    : expected[k]!==actual[k]).map(field=>({field,expected:expected[field],actual:actual[field]}));
+type AuditRecord = Record<string, unknown>;
+const evidence: AuditRecord[] = [];
+function compare(id:string, expected:AuditRecord, actual:AuditRecord, extra:AuditRecord={}) {
+  const discrepancies=Object.entries(expected).flatMap(([field,wanted])=>{
+    const observed=actual[field];
+    const differs=typeof wanted==='number'
+      ? typeof observed!=='number' || !Number.isFinite(observed) || Math.abs(wanted-observed)>1e-8*Math.max(1,Math.abs(wanted))
+      : wanted!==observed;
+    return differs ? [{field,expected:wanted,actual:observed}] : [];
+  });
   evidence.push({id,layer:'real AppProvider / isolated localStorage persistence (not desktop SQLite or full UI)',expected,actual,discrepancies,...extra});
 }
 const wrapper=({children}:{children:ReactNode})=><AppProvider>{children}</AppProvider>;
 function fresh() {
   cleanup();localStorage.clear();lsClearAll();
   const h=renderHook(()=>useApp(),{wrapper});
-  let product:any,customer:any,supplier:any;
+  let product!:Product,customer!:Customer,supplier!:Supplier;
   act(()=>{
     product=h.result.current.addProduct({code:'FIN',name:'FIN audit product',category:'FIN',unit:'unit',purchasePrice:50,wholesalePrice:100,retailPrice:100,quantity:1000,looseQuantity:0,minStock:0,hasExpiry:false,archived:false});
     customer=h.result.current.addCustomer({name:'FIN customer'});
@@ -29,15 +35,15 @@ function fresh() {
   });
   return {h,product,customer,supplier,opening:h.result.current.currentCashBalance()};
 }
-const line=(product:any,q:number,p:number,id='line')=>({id,productId:product.id,productName:product.name,unit:'unit',quantity:q,price:p,subtotal:q*p});
-async function sale(f:any,q:number,p:number,received:number,discount=0) {
-  let inv:any;
+const line=(product:Product,q:number,p:number,id='line')=>({id,productId:product.id,productName:product.name,unit:'unit',quantity:q,price:p,subtotal:q*p});
+async function sale(f:ReturnType<typeof fresh>,q:number,p:number,received:number,discount=0) {
+  let inv!:SalesInvoice;
   await act(async()=>{inv=await f.h.result.current.addSalesInvoice({invoiceNumber:'FIN-S',date:'2026-10-03',customerId:f.customer.id,customerName:f.customer.name,lines:[line(f.product,q,p)],total:q*p-discount,discount,amountReceived:Math.min(received,q*p-discount),overpayment:Math.max(0,received-(q*p-discount)),paymentType:'account',priceType:'retail'});});
   return inv;
 }
-function state(f:any,id:string,kind='sales') {
-  const a=f.h.result.current,inv=(kind==='sales'?a.salesInvoices:a.purchaseInvoices).find((i:any)=>i.id===id)!;
-  return {stock:a.products.find((p:any)=>p.id===f.product.id)!.quantity,cash:a.currentCashBalance()-f.opening,balance:kind==='sales'?a.customerBalance(f.customer.id):a.supplierBalance(f.supplier.id),paid:kind==='sales'?inv.amountReceived:inv.amountPaid,remaining:inv.remaining,credit:inv.overpayment??0};
+function state(f:ReturnType<typeof fresh>,id:string,kind='sales') {
+  const a=f.h.result.current,inv=(kind==='sales'?a.salesInvoices:a.purchaseInvoices).find(i=>i.id===id)!;
+  return {stock:a.products.find(p=>p.id===f.product.id)!.quantity,cash:a.currentCashBalance()-f.opening,balance:kind==='sales'?a.customerBalance(f.customer.id):a.supplierBalance(f.supplier.id),paid:'amountReceived' in inv?inv.amountReceived:inv.amountPaid,remaining:inv.remaining,credit:inv.overpayment??0};
 }
 it('FIN-01 independently records deterministic, invalid and 300 seeded transaction chains',async()=>{
   fs.mkdirSync(dir,{recursive:true});
@@ -63,7 +69,7 @@ it('FIN-01 independently records deterministic, invalid and 300 seeded transacti
       compare('sales-payment-after-return-'+refundCash,{stock:992,cash:800,balance:0,paid:800,remaining:0,credit:0},state(f,inv.id));
     }
     for(const tender of [0,400,1000,1200]) {
-      const f=fresh();let inv:any;
+      const f=fresh();let inv!:PurchaseInvoice;
       act(()=>{inv=f.h.result.current.addPurchaseInvoice({invoiceNumber:'FIN-P',date:'2026-10-03',supplierId:f.supplier.id,supplierName:f.supplier.name,lines:[line(f.product,10,100)],total:1000,amountPaid:tender});});
       const s=O.split(O.rational(1000),O.rational(tender));
       compare('purchase-'+tender,{stock:1010,cash:-tender,balance:1000-tender,paid:s.paid,remaining:s.remaining,credit:s.credit},state(f,inv.id,'purchase'));
@@ -108,11 +114,11 @@ it('FIN-01 independently records deterministic, invalid and 300 seeded transacti
     for(let seed=1;seed<=300;seed++) {
       const f=fresh(),random=O.rng(seed),q=2+Math.floor(random()*8),p=1+Math.floor(random()*9999)/100;
       const discount=Math.floor(random()*100)/100,net=O.invoice([{price:p,quantity:q}],discount),N=O.number(net);
-      const purchasePrice=30+Math.floor(random()*7000)/100,purchasePaid=purchasePrice*2.5;let purchase:any;
+      const purchasePrice=30+Math.floor(random()*7000)/100,purchasePaid=purchasePrice*2.5;let purchase!:PurchaseInvoice;
       act(()=>{purchase=f.h.result.current.addPurchaseInvoice({invoiceNumber:'SEED-P',date:'2026-10-03',supplierId:f.supplier.id,supplierName:f.supplier.name,lines:[line(f.product,5,purchasePrice)],total:purchasePrice*5,amountPaid:purchasePaid});});
       const purchaseNet=O.invoice([{quantity:5,price:purchasePrice}]),purchaseSplit=O.split(purchaseNet,O.rational(purchasePaid));
       compare(`seed-${seed}-purchase`,{stock:1005,cash:-purchasePaid,balance:O.number(purchaseNet)-purchasePaid,paid:purchaseSplit.paid,remaining:purchaseSplit.remaining,credit:0},state(f,purchase.id,'purchase'),{seed,op:'purchase',oracleExact:O.exact(purchaseNet)});
-      let cash=O.rational(0),returned=O.rational(0);const inv=await sale(f,q,p,0,discount),steps:any[]=[];
+      let cash=O.rational(0),returned=O.rational(0);const inv=await sale(f,q,p,0,discount),steps:string[]=[];
       const reconcile=(op:string,stock:number)=>{const effective=O.sub(net,returned),C=O.number(cash),E=O.number(effective),sp=O.split(effective,cash);compare(`seed-${seed}-${op}`,{stock:stock+5,cash:O.number(O.sub(cash,O.rational(purchasePaid))),balance:E-C,paid:sp.paid,remaining:sp.remaining,credit:sp.credit},state(f,inv.id),{seed,op,oracleExact:{net:O.exact(net),cash:O.exact(cash),returned:O.exact(returned)}});steps.push(op);};
       reconcile('credit-sale',1000-q);
       const payment=Math.floor(N*random()*100)/100;cash=O.add(cash,O.rational(payment));

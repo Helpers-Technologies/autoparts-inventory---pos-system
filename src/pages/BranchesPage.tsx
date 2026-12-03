@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ArrowLeftRight, Building2, Copy, KeyRound, LockKeyhole, MapPin, MessageCircle, Plus, Search, Warehouse } from "lucide-react";
 import { AutoPartsHero } from "../components/AutoPartsHero";
 import { Badge } from "../components/ui/Badge";
@@ -50,6 +50,8 @@ export function BranchesPage() {
   const [activating, setActivating] = useState(false);
   const [creatingBranch, setCreatingBranch] = useState(false);
   const [transferDialog, setTransferDialog] = useState(false);
+  const [transferring, setTransferring] = useState(false);
+  const transferOperation = useRef<{ id: string; date: string } | null>(null);
   const [branchName, setBranchName] = useState("");
   const [branchAddress, setBranchAddress] = useState("");
   const [branchPhone, setBranchPhone] = useState("");
@@ -167,22 +169,33 @@ export function BranchesPage() {
     }
   }
 
-  function transfer() {
+  async function transfer() {
+    if (transferring) return;
     const product = products.find((item) => item.id === productId);
     if (!product || !fromBranchId || !toBranchId || quantity <= 0) {
       toast.error("أكمل بيانات التحويل");
       return;
     }
-    const item = pro.transferStock({ date: todayISO(), fromBranchId, toBranchId, productId, productName: product.name, quantity, notes: transferNotes.trim() || undefined });
-    if (!item) {
-      toast.error("تعذر التحويل", "تأكد من اختلاف الفرعين وتوفر الكمية في فرع المصدر.");
-      return;
+    transferOperation.current ??= { id: crypto.randomUUID(), date: todayISO() };
+    const operation = transferOperation.current;
+    setTransferring(true);
+    try {
+      const item = await pro.transferStockAwait({ date: operation.date, fromBranchId, toBranchId, productId, productName: product.name, quantity, notes: transferNotes.trim() || undefined }, operation.id);
+      transferOperation.current = null;
+      if (!item) {
+        toast.error("تعذر التحويل", "راجع الفرعين والكمية المتاحة في فرع المصدر.");
+        return;
+      }
+      setTransferDialog(false);
+      setProductId("");
+      setQuantity(0);
+      setTransferNotes("");
+      toast.success("تم تحويل المخزون", item.transferNumber);
+    } catch (error) {
+      toast.error("تعذر تأكيد التحويل", error instanceof Error ? error.message : undefined);
+    } finally {
+      setTransferring(false);
     }
-    setTransferDialog(false);
-    setProductId("");
-    setQuantity(0);
-    setTransferNotes("");
-    toast.success("تم تحويل المخزون", item.transferNumber);
   }
 
   return (
@@ -267,7 +280,7 @@ export function BranchesPage() {
 
       <Dialog open={branchDialog} onClose={() => setBranchDialog(false)} title="إضافة الفرع المُفعّل" subtitle="سيبدأ بدون رصيد، وسيُستهلك مكان الفرع بعد الحفظ" footer={<><Button variant="outline" onClick={() => setBranchDialog(false)}>إلغاء</Button><Button onClick={addBranch} disabled={creatingBranch}><Plus className="h-4 w-4" /> {creatingBranch ? "جارِ الإضافة..." : "إضافة الفرع"}</Button></>}><div className="space-y-4"><Field label="اسم الفرع" required><Input value={branchName} onChange={(event) => setBranchName(event.target.value)} placeholder="فرع مدينة نصر" /></Field><Field label="العنوان"><Input value={branchAddress} onChange={(event) => setBranchAddress(event.target.value)} /></Field><Field label="الهاتف"><Input value={branchPhone} onChange={(event) => setBranchPhone(event.target.value)} dir="ltr" /></Field></div></Dialog>
 
-      <Dialog open={transferDialog} onClose={() => setTransferDialog(false)} title="تحويل مخزون بين الفروع" subtitle="التحويل يعيد توزيع الرصيد ولا يغير إجمالي المنتج" width="lg" footer={<><Button variant="outline" onClick={() => setTransferDialog(false)}>إلغاء</Button><Button onClick={transfer}><ArrowLeftRight className="h-4 w-4" /> تنفيذ التحويل</Button></>}>
+      <Dialog open={transferDialog} onClose={() => { if (!transferring) setTransferDialog(false); }} title="تحويل مخزون بين الفروع" subtitle="التحويل يعيد توزيع الرصيد ولا يغير إجمالي المنتج" width="lg" footer={<><Button variant="outline" disabled={transferring} onClick={() => setTransferDialog(false)}>إلغاء</Button><Button onClick={transfer} disabled={transferring}><ArrowLeftRight className="h-4 w-4" /> تنفيذ التحويل</Button></>}>
         <div className="grid gap-4 md:grid-cols-2">
           <Field label="من فرع" required>
             <SearchableSelect

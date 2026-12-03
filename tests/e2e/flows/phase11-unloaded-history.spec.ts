@@ -30,8 +30,8 @@ test.describe("Phase 11 unloaded history durability", () => {
     };
     const loginAndReadSentinel = async (app: Awaited<ReturnType<typeof launch>>): Promise<Sentinel> => {
       const page = await app.firstWindow();
-      await expect(page.getByPlaceholder("Login username")).toBeVisible({ timeout: 180_000 });
-      await page.getByPlaceholder("Login username").fill("admin");
+      await expect(page.getByPlaceholder("اسم المستخدم")).toBeVisible({ timeout: 180_000 });
+      await page.getByPlaceholder("اسم المستخدم").fill("admin");
       await page.locator('input[type="password"]').first().fill("stress123");
       await page.getByRole("button", { name: "تسجيل الدخول" }).click();
       await expect(page.getByRole("button", { name: "تسجيل الخروج" })).toBeVisible({ timeout: 300_000 });

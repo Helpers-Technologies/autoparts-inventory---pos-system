@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useCatalog } from "../../store/CatalogContext";
+import { useAuth } from "../../store/AuthContext";
+import { hasPermission } from "../../lib/permissions";
 import { useToast } from "../../components/ui/Toast";
 import { useFeatures } from "../../lib/useFeatures";
 import type { MobileStockOp } from "./mobileStockOps";
@@ -38,6 +40,9 @@ export function useMobileStockOps(): MobileStockOpsState {
   const { applyMobileStockOps } = useCatalog();
   const toast = useToast();
   const mobileCompanionEnabled = useFeatures().isEnabled("mobileCompanion");
+  const { currentUser } = useAuth();
+  const canApplyMobileStock = hasPermission(currentUser, "inventory", "adjust") &&
+    (currentUser?.role === "owner" || !currentUser?.branchId);
 
   const [state, setState] = useState<MobileStockOpsState>({
     appliedCount: 0,
@@ -115,7 +120,7 @@ export function useMobileStockOps(): MobileStockOpsState {
   }, [toast]);
 
   useEffect(() => {
-    if (!mobileCompanionEnabled) return;
+    if (!mobileCompanionEnabled || !canApplyMobileStock) return;
     if (!window.desktopAPI?.license?.fetchMobileStockOps) return;
 
     let cancelled = false;
@@ -143,7 +148,7 @@ export function useMobileStockOps(): MobileStockOpsState {
       window.removeEventListener("focus", onFocus);
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [drainOnce, mobileCompanionEnabled]);
+  }, [canApplyMobileStock, drainOnce, mobileCompanionEnabled]);
 
   return state;
 }

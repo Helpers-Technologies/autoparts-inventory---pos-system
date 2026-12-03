@@ -23,6 +23,14 @@ function entry(partial: Partial<CashEntry> & { amount: number }): CashEntry {
 }
 
 describe("cashbox balance by method — TC-CASHSPLIT", () => {
+  it.each(["cash", "bank"] as const)("retains fractional %s net after large offsetting movements", (paymentMethod) => {
+    const rows = cashBalanceByMethod([
+      entry({ amount: 1e20, paymentMethod }),
+      entry({ amount: 0.004, paymentMethod }),
+      entry({ amount: -1e20, paymentMethod, type: "adjustment" }),
+    ], 0);
+    expect(rows.find((row) => row.method === paymentMethod)?.net).toBe(0.004);
+  });
   it("TC-CASHSPLIT-001: the opening balance is drawer cash", () => {
     const rows = cashBalanceByMethod([], 5_000);
     expect(rows).toEqual([{ method: "cash", inflow: 5_000, outflow: 0, net: 5_000 }]);

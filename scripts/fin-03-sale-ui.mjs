@@ -1,4 +1,4 @@
-﻿import fs from 'node:fs';
+import fs from 'node:fs';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {execFileSync} from 'node:child_process';
@@ -18,8 +18,8 @@ async function launch(){
  const env={...process.env,HW_E2E:'1',HW_E2E_DB_PATH:db,NODE_ENV:'test',PARTFLOW_PHASE14_WORK_ROOT:work};delete env.ELECTRON_RUN_AS_NODE;delete env.ELECTRON_RENDERER_URL;
  const app=await _electron.launch({args:[path.join(root,'scripts/hardening-electron-bootstrap.cjs')],cwd:root,env,timeout:60000});h={app,page:await app.firstWindow()};
  const p=h.page;p.setDefaultTimeout(20000);
- await p.getByPlaceholder('Login username').waitFor({timeout:60000});await p.getByPlaceholder('Login username').fill('admin');await p.locator('input[type=password]').first().fill('stress123');await p.getByRole('button',{name:'تسجيل الدخول',exact:true}).click();
- await p.waitForFunction(()=>!location.hash.startsWith('#/login')&&!document.querySelector('input[placeholder="Login username"]'),{timeout:60000});
+ await p.getByPlaceholder('اسم المستخدم').waitFor({timeout:60000});await p.getByPlaceholder('اسم المستخدم').fill('admin');await p.locator('input[type=password]').first().fill('stress123');await p.getByRole('button',{name:'تسجيل الدخول',exact:true}).click();
+ await p.waitForFunction(()=>!location.hash.startsWith('#/login')&&!document.querySelector('input[placeholder="اسم المستخدم"]'),{timeout:60000});
  const dismiss=p.getByRole('button',{name:'تمام، فهمت',exact:true});await dismiss.waitFor({state:'visible',timeout:3000}).catch(()=>{});if(await dismiss.isVisible())await dismiss.click();
  return p;
 }

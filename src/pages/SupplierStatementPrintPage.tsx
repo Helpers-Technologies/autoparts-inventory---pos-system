@@ -1,14 +1,17 @@
 ﻿import { useMemo } from "react";
 import { useParams } from "react-router-dom";
+import { createDecimalMoneyAccumulator, decimalMoneyNumber } from "@partflow/decimal-money";
 import { useInvoicing } from "../store/InvoicingContext";
 import { useCatalog } from "../store/CatalogContext";
 import { useAuth } from "../store/AuthContext";
 import { hasPermission } from "../lib/permissions";
 import { useFeatures } from "../lib/useFeatures";
 import { StatementPrintLayout, type StatementRow } from "../features/invoices/StatementPrintLayout";
+import { rowsWithOpeningBalances, useOpeningBalances } from "../features/dataImport/OpeningBalances";
 
 export function SupplierStatementPrintPage() {
   const { id } = useParams<{ id: string }>();
+  const { balances, settlements } = useOpeningBalances("suppliers", id);
   const { purchaseInvoices, purchaseReturns, cashEntries } = useInvoicing();
   const { suppliers } = useCatalog();
   const { currentUser, auth } = useAuth();
@@ -64,10 +67,10 @@ export function SupplierStatementPrintPage() {
       })),
     ].sort((a, b) => a.sortKey.localeCompare(b.sortKey));
 
-    let balance = 0;
+    const balance = createDecimalMoneyAccumulator();
     return raw.map((r) => {
-      balance += r.madin - r.daen;
-      return { ...r, balance };
+      balance.add(r.madin);balance.add(r.daen,-1);
+      return { ...r, balance: decimalMoneyNumber(balance.value()) };
     });
   }, [id, purchaseInvoices, purchaseReturns, cashEntries]);
 
@@ -92,7 +95,7 @@ export function SupplierStatementPrintPage() {
       partyName={supplier.name}
       partyCode={supplier.code}
       partyPhone={supplier.phone}
-      rows={rows}
+      rows={rowsWithOpeningBalances(rows, balances, settlements)}
     />
   );
 }

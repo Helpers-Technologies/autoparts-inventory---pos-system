@@ -47,9 +47,9 @@ test.describe("login timing breakdown", () => {
     try {
       const page = await app.firstWindow();
       await page.waitForLoadState("domcontentloaded");
-      await expect(page.getByPlaceholder("Login username")).toBeVisible({ timeout: 180_000 });
+      await expect(page.getByPlaceholder("اسم المستخدم")).toBeVisible({ timeout: 180_000 });
 
-      await page.getByPlaceholder("Login username").fill("admin");
+      await page.getByPlaceholder("اسم المستخدم").fill("admin");
       await page.locator('input[type="password"]').first().fill("stress123");
 
       const t0 = performance.now();
@@ -59,7 +59,7 @@ test.describe("login timing breakdown", () => {
 
       // 1. The credential round trip: main process verifies the password and
       //    opens a session. Pure back-end, no rendering yet.
-      await expect(page.getByPlaceholder("Login username")).toBeHidden({ timeout: 300_000 });
+      await expect(page.getByPlaceholder("اسم المستخدم")).toBeHidden({ timeout: 300_000 });
       at("loginFormGone");
 
       // 2. Everything the renderer must mount before any screen exists.

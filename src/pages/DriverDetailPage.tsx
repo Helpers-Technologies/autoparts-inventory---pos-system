@@ -17,13 +17,17 @@ import { useAuth } from "../store/AuthContext";
 import { useCatalog } from "../store/CatalogContext";
 import { useInvoicing } from "../store/InvoicingContext";
 import { useSettings } from "../store/SettingsContext";
+import { useShipping } from "../store/ShippingContext";
+import { driverDeliverySummary } from "../lib/driverDelivery";
+import { formatSalesSummaryCurrency as formatDeliveryCurrency } from "../lib/salesInvoiceSummary";
 
 export function DriverDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const toast = useToast();
   const { drivers, updateDriver } = useCatalog();
-  const { salesInvoices } = useInvoicing();
+  const { salesInvoices, cashEntries } = useInvoicing();
+  const { orders } = useShipping();
   const { currentUser } = useAuth();
   const { settings } = useSettings();
   const [editOpen, setEditOpen] = useState(false);
@@ -52,12 +56,14 @@ export function DriverDetailPage() {
     );
   }
   const driverId = driver.id;
+  const delivery = driverDeliverySummary(driverId, orders, cashEntries);
 
   const totalSales = trips.reduce((sum, invoice) => sum + invoice.total, 0);
   const totalReceived = trips.reduce((sum, invoice) => sum + invoice.amountReceived, 0);
   const totalRemaining = trips.reduce((sum, invoice) => sum + invoice.remaining, 0);
-  const cashTrips = trips.filter((invoice) => invoice.paymentType === "cash").length;
-  const accountTrips = trips.filter((invoice) => invoice.paymentType === "account").length;
+  const cashTrips = trips.filter((invoice) => !invoice.collectOnDelivery && invoice.paymentType === "cash").length;
+  const accountTrips = trips.filter((invoice) => !invoice.collectOnDelivery && invoice.paymentType === "account").length;
+  const codTrips = trips.filter((invoice) => invoice.collectOnDelivery).length;
   const averageTrip = trips.length ? totalSales / trips.length : 0;
   const uniqueCustomers = new Set(trips.map((invoice) => invoice.customerId)).size;
   const lastTrip = trips[0];
@@ -135,14 +141,22 @@ export function DriverDetailPage() {
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
         <Metric label="عدد الرحلات" value={trips.length.toString()} />
-        <Metric label="إجمالي المبيعات" value={formatCurrency(totalSales, settings.currency)} tone="green" />
-        <Metric label="المحصل" value={formatCurrency(totalReceived, settings.currency)} tone="blue" />
-        <Metric label="المتبقي" value={formatCurrency(totalRemaining, settings.currency)} tone="amber" />
-        <Metric label="متوسط الرحلة" value={formatCurrency(averageTrip, settings.currency)} />
+        <Metric label="قيمة الأوردرات" value={formatCurrency(totalSales, settings.currency)} tone="green" />
+        <Metric label="تحصيل الأوردرات" value={formatCurrency(totalReceived, settings.currency)} tone="blue" />
+        <Metric label="المتبقي على الأوردرات" value={formatCurrency(totalRemaining, settings.currency)} tone="amber" />
+        <Metric label="متوسط قيمة الأوردر" value={formatCurrency(averageTrip, settings.currency)} />
         <Metric label="عملاء مختلفون" value={uniqueCustomers.toString()} />
         <Metric label="رحلات كاش" value={cashTrips.toString()} />
         <Metric label="رحلات آجل" value={accountTrips.toString()} />
+        <Metric label="تحصيل عند التسليم" value={codTrips.toString()} />
       </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Metric label="أجر التوصيل للسائق" value={formatDeliveryCurrency(delivery.earned, settings.currency)} />
+        <Metric label="المصروف للسائق" value={formatDeliveryCurrency(delivery.paid, settings.currency)} tone="green" />
+        <Metric label="بانتظار توريد الأوردر" value={formatDeliveryCurrency(delivery.remaining, settings.currency)} tone="amber" />
+      </div>
+      <p className="text-xs text-ink-muted">قيمة الأوردرات والتحصيل تخص المحل. أجر السائق هو رسوم التوصيل، ويُصرف من الخزنة عند تأكيد التوريد.</p>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(280px,0.75fr)]">
         <Card>
@@ -181,7 +195,7 @@ export function DriverDetailPage() {
                       <TD className="text-end">
                         {invoice.remaining > 0 ? <Badge tone="amber">{formatCurrency(invoice.remaining, settings.currency)}</Badge> : <Badge tone="green">مسدد</Badge>}
                       </TD>
-                      <TD><Badge tone={invoice.paymentType === "cash" ? "green" : "indigo"}>{invoice.paymentType === "cash" ? "كاش" : "آجل"}</Badge></TD>
+                      <TD><Badge tone={invoice.collectOnDelivery ? "amber" : invoice.paymentType === "cash" ? "green" : "indigo"}>{invoice.collectOnDelivery ? "تحصيل عند التسليم" : invoice.paymentType === "cash" ? "كاش" : "آجل"}</Badge></TD>
                       <TD><Link to={`/sales/${invoice.id}`}><Button size="sm" variant="outline">فتح</Button></Link></TD>
                     </TR>
                   ))}

@@ -318,12 +318,12 @@ function zip(entries: ZipEntry[]): Uint8Array<ArrayBuffer> {
 // ── Public API ──────────────────────────────────────────────────────────────────
 
 /**
- * Trigger a browser download of a single-sheet xlsx file.
+ * Trigger a browser download of an xlsx workbook.
  * Use this when the data is already available in the renderer (no need to
  * go through AppContext / ReportingContext for the export).
  */
-export function downloadXlsxFile(sheet: XlsxSheet, filename: string): void {
-  const bytes = buildXlsx([sheet]);
+export function downloadXlsxFile(sheets: XlsxSheet | XlsxSheet[], filename: string): void {
+  const bytes = buildXlsx(Array.isArray(sheets) ? sheets : [sheets]);
   const blob = new Blob([bytes], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   });

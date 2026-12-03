@@ -1,4 +1,7 @@
 import { buildXlsx, type XlsxCell } from "../lib/xlsx";
+import { inventoryValue as valueOfStock } from "@partflow/inventory-units";
+import { branchInventoryProducts } from "../lib/branchInventoryProducts";
+import { merchandiseLineRevenue, merchandiseReportTotals, merchandiseRevenue, merchandiseReturnRevenue, merchandiseReturnLineRevenue } from "../lib/merchandiseReporting";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, ArrowLeft, BadgeDollarSign, Building2, CarFront, MapPin, PackageSearch, ShieldCheck, TrendingUp, Undo2, Download, Printer } from "lucide-react";
@@ -20,7 +23,7 @@ import { Dialog } from "../components/ui/Dialog";
 import { localISODate } from "../lib/utils";
 import { hasPermission } from "../lib/permissions";
 import { useFeatures } from "../lib/useFeatures";
-import type { Product } from "../types";
+import type { Product, SalesInvoice, SalesReturn } from "../types";
 
 const ORIGIN_LABELS: Record<string, string> = {
   CN: "الصين 🇨🇳",
@@ -64,10 +67,11 @@ export function AutoPartsReportsPage() {
   const periodSales = salesInvoices.filter((invoice) => !invoice.cancelled && (!periodStart || invoice.date.slice(0, 10) >= periodStart));
   const invoiceById = new Map(salesInvoices.map((invoice) => [invoice.id, invoice]));
   const periodReturns = salesReturns.filter((item) => !invoiceById.get(item.originalInvoiceId)?.cancelled && (!periodStart || item.date.slice(0, 10) >= periodStart));
-  const activeProducts = products.filter((product) => !product.archived);
+  const branchId = currentUser?.role !== "owner" ? currentUser?.branchId : undefined;
+  const activeProducts = branchInventoryProducts(products, pro.branchStocks, branchId).filter((product) => !product.archived);
   const fittedProductIds = new Set(vehicleCatalog.productFitments.map((fitment) => fitment.productId));
   const inventoryValue = activeProducts.reduce(
-    (sum, product) => sum + product.quantity * (product.avgCost ?? product.purchasePrice),
+    (sum, product) => sum + valueOfStock(product).purchase,
     0,
   );
   const lowStock = activeProducts.filter((product) => product.quantity > 0 && product.quantity <= product.minStock);
@@ -80,8 +84,7 @@ export function AutoPartsReportsPage() {
     const linesGross = invoice.lines.reduce((sum, line) => sum + line.subtotal, 0);
     for (const line of invoice.lines) {
       const row = salesByProduct.get(line.productId) ?? { quantity: 0, revenue: 0, profit: 0, lastDate: "" };
-      const discountShare = linesGross > 0 ? (invoice.discount ?? 0) * (line.subtotal / linesGross) : 0;
-      const netLineRevenue = line.subtotal - discountShare;
+      const netLineRevenue = merchandiseLineRevenue(invoice, line, linesGross);
       row.quantity += line.quantity;
       row.revenue += netLineRevenue;
       const rowProd = productById.get(line.productId);
@@ -100,8 +103,9 @@ export function AutoPartsReportsPage() {
     const returnProd = productById.get(line.productId);
     const cost = originalLine?.costPrice ?? returnProd?.avgCost ?? returnProd?.purchasePrice ?? 0;
     row.quantity -= line.quantity;
-    row.revenue -= line.subtotal;
-    row.profit -= line.subtotal - cost * line.quantity;
+    const netReturned = merchandiseReturnLineRevenue(line);
+    row.revenue -= netReturned;
+    row.profit -= netReturned - cost * line.quantity;
     salesByProduct.set(line.productId, row);
   }
   const lastSaleByProduct = new Map<string, string>();
@@ -150,16 +154,17 @@ export function AutoPartsReportsPage() {
   // above already existed, but nothing compared actual sales/profit earned
   // by each branch even though every sales invoice already carries branchId.
   const branchSalesPerformance = (() => {
-    const map = new Map<string, { branchName: string; invoices: number; revenue: number; profit: number }>();
+    const newBranch = (branchName?: string) => ({
+      branchName: branchName || "بدون فرع", sales: [] as SalesInvoice[], returns: [] as SalesReturn[], profit: 0,
+    });
+    const map = new Map<string, ReturnType<typeof newBranch>>();
     for (const invoice of periodSales) {
       const key = invoice.branchId || "unassigned";
-      const row = map.get(key) ?? { branchName: invoice.branchName || "بدون فرع", invoices: 0, revenue: 0, profit: 0 };
-      row.invoices += 1;
-      row.revenue += invoice.total;
+      const row = map.get(key) ?? newBranch(invoice.branchName);
+      row.sales.push(invoice);
       const linesGross = invoice.lines.reduce((sum, line) => sum + line.subtotal, 0);
       for (const line of invoice.lines) {
-        const discountShare = linesGross > 0 ? (invoice.discount ?? 0) * (line.subtotal / linesGross) : 0;
-        const netLineRevenue = line.subtotal - discountShare;
+        const netLineRevenue = merchandiseLineRevenue(invoice, line, linesGross);
         const cost = line.costPrice ?? productById.get(line.productId)?.avgCost ?? productById.get(line.productId)?.purchasePrice ?? 0;
         row.profit += netLineRevenue - cost * line.quantity;
       }
@@ -168,36 +173,40 @@ export function AutoPartsReportsPage() {
     for (const item of periodReturns) {
       const invoice = invoiceById.get(item.originalInvoiceId);
       const key = invoice?.branchId || "unassigned";
-      const row = map.get(key) ?? { branchName: invoice?.branchName || "بدون فرع", invoices: 0, revenue: 0, profit: 0 };
-      row.revenue -= item.total;
+      const row = map.get(key) ?? newBranch(invoice?.branchName);
+      row.returns.push(item);
       for (const line of item.lines) {
         const originalLine = invoice?.lines.find((entry) => entry.id === line.sourceLineId)
           ?? invoice?.lines.find((entry) => entry.productId === line.productId);
         const cost = originalLine?.costPrice ?? productById.get(line.productId)?.avgCost ?? productById.get(line.productId)?.purchasePrice ?? 0;
-        row.profit -= line.subtotal - cost * line.quantity;
+        row.profit -= merchandiseReturnLineRevenue(line) - cost * line.quantity;
       }
       map.set(key, row);
     }
-    return [...map.entries()].map(([branchId, row]) => ({ branchId, ...row })).sort((a, b) => b.revenue - a.revenue);
+    return [...map.entries()].map(([branchId, row]) => {
+      const totals = merchandiseReportTotals(row.sales, row.returns);
+      return { branchId, branchName: row.branchName, invoices: row.sales.length, revenue: totals.net,
+        shipping: totals.shipping, profit: row.profit };
+    }).sort((a, b) => b.revenue - a.revenue);
   })();
   const vehicleSales = (() => {
     const map = new Map<string, { invoices: number; revenue: number }>();
     for (const invoice of periodSales.filter((item) => item.vehicleLabel)) {
       const row = map.get(invoice.vehicleLabel!) ?? { invoices: 0, revenue: 0 };
       row.invoices += 1;
-      row.revenue += invoice.total;
+      row.revenue += merchandiseRevenue(invoice);
       map.set(invoice.vehicleLabel!, row);
     }
     for (const item of periodReturns) {
       const invoice = invoiceById.get(item.originalInvoiceId);
       if (!invoice?.vehicleLabel) continue;
       const row = map.get(invoice.vehicleLabel) ?? { invoices: 0, revenue: 0 };
-      row.revenue -= item.total;
+      row.revenue -= merchandiseReturnRevenue(item);
       map.set(invoice.vehicleLabel, row);
     }
     return [...map.entries()].map(([vehicle, row]) => ({ vehicle, ...row })).sort((a, b) => b.revenue - a.revenue).slice(0, 10);
   })();
-  const branchDistribution = pro.branches.filter((branch) => branch.active).map((branch) => {
+  const branchDistribution = pro.branches.filter((branch) => branch.active && (!branchId || branch.id === branchId)).map((branch) => {
     const rows = pro.branchStocks.filter((row) => row.branchId === branch.id);
     return {
       branch,
@@ -212,14 +221,14 @@ export function AutoPartsReportsPage() {
       const name = invoice.priceTierName || "السعر الافتراضي";
       const row = map.get(name) ?? { invoices: 0, revenue: 0 };
       row.invoices += 1;
-      row.revenue += invoice.total;
+      row.revenue += merchandiseRevenue(invoice);
       map.set(name, row);
     }
     for (const item of periodReturns) {
       const invoice = invoiceById.get(item.originalInvoiceId);
       const name = invoice?.priceTierName || "السعر الافتراضي";
       const row = map.get(name) ?? { invoices: 0, revenue: 0 };
-      row.revenue -= item.total;
+      row.revenue -= merchandiseReturnRevenue(item);
       map.set(name, row);
     }
     return [...map.entries()].map(([name, row]) => ({ name, ...row })).sort((a, b) => b.revenue - a.revenue);
@@ -399,6 +408,10 @@ export function AutoPartsReportsPage() {
                       ربح {formatCurrency(row.profit, settings.currency)} ({margin.toFixed(1)}%)
                     </span>
                   </div>
+                  {row.shipping > 0 && <div className="mt-2 flex justify-between gap-2 text-xs text-ink-muted">
+                    <span>رسوم الشحن</span>
+                    <bdi>{formatCurrency(row.shipping, settings.currency)}</bdi>
+                  </div>}
                 </div>
               );
             })}
