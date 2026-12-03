@@ -11,7 +11,7 @@ interface Props {
 
 export function SalesVatField({ value, calculated, currency, onChange }: Props) {
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_minmax(5rem,0.5fr)] gap-x-2 gap-y-1 px-3 py-2 text-sm">
+    <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_minmax(5rem,0.5fr)] gap-x-2 gap-y-1 px-3 py-2 text-sm">
       <label className="col-span-full flex flex-col gap-1 sm:col-span-1">
         <span>طريقة ضريبة القيمة المضافة</span>
         <Select
