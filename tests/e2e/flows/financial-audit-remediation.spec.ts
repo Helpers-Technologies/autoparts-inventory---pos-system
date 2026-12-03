@@ -443,12 +443,14 @@ test("optional invoice VAT is recorded in POS, ordinary sales and partial return
     await button(page, "بدء الوردية الآن").click();
     await page.getByPlaceholder("ابحث عن منتج بالاسم أو الرمز...").fill("AUD B200");
     await page.getByTestId("pos-product-tile").filter({ hasText: "AUD B200" }).click();
+    await button(page, "ضريبة القيمة المضافة").click();
     const vatMode = page.getByRole("combobox", { name: "طريقة ضريبة القيمة المضافة" });
     const vatRate = page.getByRole("spinbutton", { name: "نسبة الضريبة (%)" });
     await expect(vatMode).toHaveValue("");
     await vatMode.selectOption("exclusive");
     await vatRate.fill("14");
     await expect(page.getByText("قيمة ضريبة القيمة المضافة", { exact: true }).locator("..")).toContainText("3.50");
+    await page.getByRole("dialog", { name: "ضريبة القيمة المضافة" }).getByRole("button", { name: "تم", exact: true }).click();
     shop.fault({ channel: "sales:create", capture: true });
     await page.keyboard.press("F10");
     await expect(button(page, "عملية بيع جديدة")).toBeVisible();
@@ -466,7 +468,9 @@ test("optional invoice VAT is recorded in POS, ordinary sales and partial return
     expect(rejection).toMatchObject({ ok: false, error: "invalid_total" });
     expect(shop.inspect()).toEqual(afterPos);
     await button(page, "عملية بيع جديدة").click();
+    await button(page, "ضريبة القيمة المضافة").click();
     await expect(vatMode).toHaveValue("");
+    await page.getByRole("dialog", { name: "ضريبة القيمة المضافة" }).getByRole("button", { name: "تم", exact: true }).click();
 
     await route(page, "/sales/new");
     await button(page, "اختر العميل").click();

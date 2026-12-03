@@ -472,6 +472,7 @@ export function POSPage() {
   const paymentDueDate = dueDateDraft ?? localISODate(suggestedDueDate);
   const [discount, setDiscount] = useState<number>(0);
   const [vat, setVat] = useState<SalesVatInput>();
+  const [vatOpen, setVatOpen] = useState(false);
   const [discountCodeInput, setDiscountCodeInput] = useState("");
   const [discountCodeOpen, setDiscountCodeOpen] = useState(false);
   const [appliedDiscountCodeId, setAppliedDiscountCodeId] = useState("");
@@ -1370,6 +1371,7 @@ export function POSPage() {
   // Keyboard shortcut listener (F8 hold, F9 return, F10 checkout)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (vatOpen) return;
       if (e.key === "F8") {
         e.preventDefault();
         holdCurrentInvoice();
@@ -1516,6 +1518,10 @@ export function POSPage() {
         <div className="flex items-center gap-1.5">
           {activeShift ? (
             <>
+              <Button type="button" variant="outline" size="sm" className="h-8 text-xs px-2.5"
+                aria-label="ضريبة القيمة المضافة" onClick={() => setVatOpen(true)}>
+                الضريبة{totals.vat && <> ({formatCurrency(totals.vat.amount)})</>}
+              </Button>
               <Button
                 type="button"
                 variant="outline"
@@ -2146,7 +2152,6 @@ export function POSPage() {
               </div>
             </div>
           </section>
-          <SalesVatField value={vat} calculated={totals.vat} currency={settings.currency} onChange={setVat} />
           <div data-testid="pos-checkout-actions" className="shrink-0 grid grid-cols-[auto_minmax(0,1fr)] gap-1.5 border-t border-line bg-surface p-2.5">
             <Button
               type="button"
@@ -2602,6 +2607,10 @@ export function POSPage() {
       </Dialog>
 
       {/* ── POS Return Lookup ── */}
+      <Dialog open={vatOpen} onClose={() => setVatOpen(false)} title="ضريبة القيمة المضافة" width="sm"
+        footer={<Button type="button" onClick={() => setVatOpen(false)}>تم</Button>}>
+        <SalesVatField value={vat} calculated={totals.vat} currency={settings.currency} onChange={setVat} />
+      </Dialog>
       <POSReturnLookupDialog
         open={isReturnLookupOpen}
         onClose={() => setIsReturnLookupOpen(false)}
