@@ -199,7 +199,7 @@ export function Field({
         <div className="flex items-center gap-1.5 text-xs font-semibold text-ink-muted">
           <label htmlFor={htmlFor} className="inline-flex items-center gap-1.5">
             <span>{label}</span>
-            {required ? <span aria-hidden="true" className="text-red-500">*</span> : null}
+            {required ? <span aria-hidden="true" className="text-red-500 after:content-['*']" /> : null}
           </label>
           {hint ? <HintIcon hint={hint} label={label} /> : null}
         </div>
