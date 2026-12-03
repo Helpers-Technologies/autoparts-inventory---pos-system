@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -8,7 +8,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const require = createRequire(import.meta.url);
 const { default: afterPack } = require("../../../scripts/electron-builder-after-pack.cjs");
-const version = "10.5.8-rc.18";
+const version = "10.5.8-rc.19";
+const { publicKey: expectedLicenseKey } = generateKeyPairSync("ed25519");
+const { publicKey: unrelatedLicenseKey } = generateKeyPairSync("ed25519");
+
+function licenseModule(key = expectedLicenseKey) {
+  return 'module.exports = { LICENSE_PUBLIC_KEY: ' + JSON.stringify(key.export({ type: "spki", format: "pem" })) + ' };';
+}
 const requiredModules = [
   "electron/sahl-mysql.cjs",
   "electron/sahl-staging.cjs",
@@ -20,10 +26,14 @@ const requiredModules = [
   "node_modules/mysql2/promise.js",
 ];
 
-beforeEach(() => { vi.stubEnv("HELPERS_EXE_SETTLE_MS", "0"); });
+beforeEach(() => {
+  vi.stubEnv("HELPERS_EXE_SETTLE_MS", "0");
+  vi.stubEnv("PARTFLOW_RELEASE_LICENSE_BASELINE_SHA256",
+    createHash("sha256").update(expectedLicenseKey.export({ type: "spki", format: "der" })).digest("hex"));
+});
 afterEach(() => { vi.unstubAllEnvs(); });
 
-async function packagedApp(missing?: string) {
+async function packagedApp(missing?: string, packagedLicense = licenseModule()) {
   const root = await mkdtemp(path.join(tmpdir(), "partflow-asar-test-"));
   try {
     const source = path.join(root, "source");
@@ -38,7 +48,10 @@ async function packagedApp(missing?: string) {
       if (file === missing) continue;
       const target = path.join(source, file);
       await mkdir(path.dirname(target), { recursive: true });
-      await writeFile(target, file === "package.json" ? JSON.stringify({ version, main: "electron/main.cjs" }) : file);
+      const data = file === "package.json"
+        ? JSON.stringify({ version, main: "electron/main.cjs" })
+        : file === license ? packagedLicense : file;
+      await writeFile(target, data);
     }
     await mkdir(resources, { recursive: true });
     await writeFile(path.join(appOutDir, "PartFlow.exe"), "");
@@ -69,4 +82,21 @@ it.each([
 it("stores the digest of a complete Windows package", async () => {
   const { actual, expected } = await packagedApp();
   expect(actual).toBe(expected);
+});
+
+it("rejects a Windows package whose active key cannot verify existing licenses", async () => {
+  await expect(packagedApp(undefined, licenseModule(unrelatedLicenseKey))).rejects.toThrow(/preserve the existing Windows license key/);
+});
+
+it("accepts licence rotation only when the app's verification keys retain the previous signer", async () => {
+  const retained = [unrelatedLicenseKey, expectedLicenseKey].map(key => key.export({ type: "spki", format: "pem" }));
+  const moduleWithBothKeys = 'module.exports = { LICENSE_PUBLIC_KEYS: ' + JSON.stringify(retained) + ' };';
+  const { actual, expected } = await packagedApp(undefined, moduleWithBothKeys);
+  expect(actual).toBe(expected);
+});
+
+it("rejects a malformed verification key even when the previous signer is also present", async () => {
+  const keys = [expectedLicenseKey.export({ type: "spki", format: "pem" }), "invalid-key"];
+  const moduleWithInvalidKey = 'module.exports = { LICENSE_PUBLIC_KEYS: ' + JSON.stringify(keys) + ' };';
+  await expect(packagedApp(undefined, moduleWithInvalidKey)).rejects.toThrow(/public PEM keys/);
 });

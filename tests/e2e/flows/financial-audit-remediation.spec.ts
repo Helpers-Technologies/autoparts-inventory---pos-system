@@ -2084,11 +2084,15 @@ test("Sahl pilot settles returns from remaining debt before refunding existing c
   const candidateArchive = process.env.PARTFLOW_AUDIT_ASAR;
   let previousRuntime: AuditRuntime | undefined;
   let candidateRuntime: AuditRuntime | undefined;
+  let usesOldCheckoutControls = false;
   if (previousArchive) {
     const previousExecutable = process.env.PARTFLOW_AUDIT_PREVIOUS_ELECTRON;
     if (!previousExecutable || !candidateArchive || fs.realpathSync(previousArchive) === fs.realpathSync(candidateArchive)) {
       throw new Error("An upgrade audit requires separate app.asar payloads and the previous Electron runtime");
     }
+    const { extractFile } = require("@electron/asar") as typeof import("@electron/asar");
+    const manifest = JSON.parse(extractFile(previousArchive, "package.json").toString("utf8")) as { version: string };
+    usesOldCheckoutControls = manifest.version === "10.5.7";
     previousRuntime = { archive: previousArchive, executablePath: previousExecutable };
     candidateRuntime = { archive: candidateArchive, executablePath: electronPath };
   }
@@ -2096,7 +2100,7 @@ test("Sahl pilot settles returns from remaining debt before refunding existing c
   const backupPassword = "Audit previous release archive";
   let previousBackup: Buffer | undefined;
   try {
-    await fillSale(shop.page, { openingCash: "0", discount: "0", received: "0" }, !!previousRuntime);
+    await fillSale(shop.page, { openingCash: "0", discount: "0", received: "0" }, usesOldCheckoutControls);
     await button(shop.page, /إتمام البيع/).click();
     await expect(button(shop.page, "عملية بيع جديدة")).toBeVisible();
     const sale = shop.inspect().salesInvoices[0];
@@ -2116,8 +2120,14 @@ test("Sahl pilot settles returns from remaining debt before refunding existing c
     if (candidateRuntime) {
       expect(stock(collected)).toBe(7);
       await route(shop.page, "/backup-and-restore");
-      await shop.page.getByPlaceholder("كلمة سر النسخة (اختياري — للحماية)").fill(backupPassword);
-      previousBackup = await shop.downloadFile(() => button(shop.page, /تصدير نسخة احتياطية/).click());
+      if (usesOldCheckoutControls) {
+        await shop.page.getByPlaceholder("كلمة سر النسخة (اختياري — للحماية)").fill(backupPassword);
+        previousBackup = await shop.downloadFile(() => button(shop.page, /تصدير نسخة احتياطية/).click());
+      } else {
+        await shop.page.getByText("حماية النسخة بكلمة سر", { exact: true }).click();
+        await shop.page.getByLabel("كلمة سر النسخة (اختياري)").fill(backupPassword);
+        previousBackup = await shop.downloadFile(() => button(shop.page, "تنزيل نسخة احتياطية").click());
+      }
       await shop.restart(undefined, candidateRuntime);
       const reopened = shop.inspect();
       expect(stock(reopened)).toBe(7);
