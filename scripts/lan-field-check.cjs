@@ -67,7 +67,7 @@ async function runPackaged(exe, role, run) {
     await page.waitForFunction(() => !!window.desktopAPI?.lan, null, { timeout: 30000 });
     await poll(() => fs.existsSync(path.join(profile, "autoparts-inventory.secure.sqlite")),
       60000, "The database was not created in the isolated profile.");
-    await run(page);
+    await run(page, browser, profile);
   } finally {
     if (child.pid && child.exitCode === null) {
       try {
@@ -91,22 +91,121 @@ function save(role, receipt) {
   console.log(filename);
 }
 
-async function host(page, address, port) {
-  const runId = randomUUID();
-  const username = "lan_field_qa";
-  const password = randomBytes(18).toString("base64url");
-  console.log("Activate the disposable host window with a test license.");
-  await poll(async () => (await page.evaluate(() => window.desktopAPI.license.getStatus())).state === "active",
-    300000, "The host was not activated.");
-  const created = await page.evaluate(({ username, password }) =>
-    window.desktopAPI.setup.createOwner(username, password, true), { username, password });
-  assert.equal(created.ok, true, created.error);
+async function question(prompt) {
+  const input = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    return await input.question(prompt);
+  } finally {
+    input.close();
+  }
+}
+
+const encode = value => Buffer.from(JSON.stringify(value)).toString("base64url");
+const decode = code => JSON.parse(Buffer.from(code.trim(), "base64url").toString("utf8"));
+const validRunId = value => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value);
+
+async function project(page) {
   await page.evaluate(() => window.desktopAPI.projection.start());
   await poll(async () => {
     const status = await page.evaluate(() => window.desktopAPI.projection.getStatus());
     assert.notEqual(status.state, "FAILED", status.errorCode);
     return ["COMPLETE", "NOT_REQUIRED"].includes(status.state);
   }, 60000, "The host projection did not complete.");
+}
+
+async function prepareOwner(page, credentials) {
+  console.log("Activate the disposable host window with a test license.");
+  await poll(async () => (await page.evaluate(() => window.desktopAPI.license.getStatus())).state === "active",
+    300000, "The host was not activated.");
+  const created = await page.evaluate(({ username, password }) =>
+    window.desktopAPI.setup.createOwner(username, password, true), credentials);
+  assert.equal(created.ok, true, created.error);
+  await project(page);
+}
+
+async function pairAsOwner(page, handoff) {
+  const { runId, pairingToken, username, password } = handoff;
+  assert.ok(validRunId(runId));
+  assert.match(pairingToken, /^PFLAN\./);
+  const paired = await page.evaluate(token => window.desktopAPI.lan.pairTerminal({ pairingToken: token }), pairingToken);
+  assert.equal(paired.ok, true, paired.error);
+  const status = await poll(async () => {
+    const { client } = await page.evaluate(() => window.desktopAPI.lan.getStatus());
+    return client?.status === "connected" ? client : null;
+  }, 20000, "The terminal did not connect.");
+  const login = await page.evaluate(({ username, password }) => window.desktopAPI.auth.login(username, password), { username, password });
+  assert.equal(login.ok, true, login.error);
+  assert.equal(login.user.branchId, branchId);
+  return status.host;
+}
+
+async function startAndPair(page, address, port, handoff) {
+  const started = await page.evaluate(args => window.desktopAPI.lan.startHost(args), { port, bindAddress: address });
+  assert.equal(started.ok, true, started.error);
+  const pairing = await page.evaluate(args => window.desktopAPI.lan.createPairing(args),
+    { label: "LAN field terminal", branchId, advertiseHost: address });
+  assert.equal(pairing.ok, true, pairing.error);
+  console.log("Paste this disposable handoff into the terminal script prompt. Keep it out of the evidence files.");
+  console.log(encode({ ...handoff, pairingToken: pairing.pairingToken }));
+}
+
+async function openBackupPage(page, credentials) {
+  await page.reload();
+  const logout = page.getByRole("button", { name: "تسجيل الخروج", exact: true }).first();
+  const login = page.locator('form input[autocomplete="username"]').first();
+  await login.or(logout).first().waitFor({ state: "visible", timeout: 40000 });
+  if (await login.isVisible()) {
+    await login.fill(credentials.username);
+    await page.locator('input[autocomplete="current-password"]').first().fill(credentials.password);
+    await page.getByRole("button", { name: "تسجيل الدخول", exact: true }).click();
+  }
+  await logout.waitFor({ state: "visible", timeout: 40000 });
+  await page.getByRole("button", { name: "تمام، فهمت", exact: true }).first()
+    .evaluate(button => button.click(), undefined, { timeout: 1500 }).catch(() => {});
+  await page.evaluate(() => { location.hash = "/backup-and-restore"; });
+}
+
+async function exportBackup(page, browser, profile, runId, credentials) {
+  const passphrase = randomBytes(24).toString("base64url");
+  await openBackupPage(page, credentials);
+  await page.getByText("حماية النسخة بكلمة سر", { exact: true }).click();
+  await page.getByLabel("كلمة سر النسخة (اختياري)").fill(passphrase);
+  const session = await browser.newBrowserCDPSession();
+  await session.send("Browser.setDownloadBehavior", { behavior: "allowAndName", downloadPath: profile, eventsEnabled: true });
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "تنزيل نسخة احتياطية", exact: true }).click();
+  const download = await pending;
+  assert.equal(await download.failure(), null);
+  const content = fs.readFileSync(path.join(profile, path.basename(await download.path())), "utf8");
+  assert.equal(JSON.parse(content).enc, "aes-256-gcm");
+  const file = path.resolve(`lan-field-${runId}-backup.hwbak`);
+  fs.writeFileSync(file, content, { flag: "wx" });
+  return { file, passphrase, sha256: hash(content) };
+}
+
+async function restoreBackup(page, file, passphrase, credentials) {
+  await openBackupPage(page, credentials);
+  await page.getByRole("button", { name: "استعادة نسخة", exact: true }).click();
+  await page.locator('input[type="file"][accept=".json,.hwbak"]').setInputFiles(file);
+  await page.getByLabel("كلمة سر النسخة المحلية").fill(passphrase);
+  await page.getByRole("button", { name: "متابعة للاستعادة", exact: true }).click();
+  await Promise.all([
+    page.waitForEvent("load"),
+    page.getByRole("dialog", { name: "استعادة نسخة احتياطية" })
+      .getByRole("button", { name: "استبدال كل البيانات", exact: true }).click(),
+  ]);
+  const login = await page.evaluate(({ username, password }) =>
+    window.desktopAPI.auth.login(username, password), credentials);
+  assert.equal(login.ok, true, login.error);
+  await project(page);
+}
+
+async function host(page, address, port, browser, profile, recover) {
+  const runId = randomUUID();
+  const username = "lan_field_qa";
+  const password = randomBytes(18).toString("base64url");
+  const credentials = { username, password };
+  await prepareOwner(page, credentials);
   const createdAt = new Date().toISOString();
   const settings = { companyName: "PartFlow LAN field QA", openingBalance: 0, currency: "EGP", autoBackupEnabled: false, backupOnClose: false };
   const products = [{ id: productId, code: "LAN-QA", name: "Synthetic LAN item", category: "QA", unit: "unit",
@@ -119,18 +218,32 @@ async function host(page, address, port) {
   const stocked = await page.evaluate(args => window.desktopAPI.inventory.adjust(args),
     { productId, delta: sampleCount, reason: "Synthetic field stock", operationId: `stock-${runId}` });
   assert.equal(stocked.ok, true, stocked.error);
-  const started = await page.evaluate(args => window.desktopAPI.lan.startHost(args), { port, bindAddress: address });
-  assert.equal(started.ok, true, started.error);
-  const pairing = await page.evaluate(args => window.desktopAPI.lan.createPairing(args),
-    { label: "LAN field terminal", branchId, advertiseHost: address });
-  assert.equal(pairing.ok, true, pairing.error);
-  console.log("Paste this disposable handoff into the terminal script prompt. Keep it out of the evidence files.");
-  console.log(Buffer.from(JSON.stringify({ username, password, runId, pairingToken: pairing.pairingToken })).toString("base64url"));
-  const invoices = await poll(async () => {
+  await startAndPair(page, address, port, { ...credentials, runId, recover });
+  await poll(async () => {
+    const result = await page.evaluate(() => window.desktopAPI.query.page("salesInvoices", { page: 0 }));
+    assert.equal(result.ok, true, result.error);
+    return result.total >= sampleCount;
+  }, 600000, "The host did not commit all sales.");
+  const state = await readLedger(page);
+  let backupSha256;
+  if (recover) {
+    const archive = await exportBackup(page, browser, profile, runId, credentials);
+    backupSha256 = archive.sha256;
+    console.log(archive.file);
+    console.log("Backup transfer code (keep it outside the evidence files):");
+    console.log(encode({ ...credentials, runId, sha256: archive.sha256, passphrase: archive.passphrase }));
+  }
+  save("host", { runId, machine: await identity(page, runId), address, backupSha256, ...state });
+  await question("Press Enter once the terminal receipt is saved and you are ready to stop the original host: ");
+  assert.equal((await page.evaluate(() => window.desktopAPI.lan.stopHost())).ok, true);
+}
+
+async function readLedger(page) {
+  const invoices = await (async () => {
     const result = await page.evaluate(() => window.desktopAPI.query.page("salesInvoices", { page: 0, pageSize: 30 }));
     assert.equal(result.ok, true, result.error);
-    return result.total >= sampleCount ? result.rows.map(({ id, total }) => ({ id, total })) : null;
-  }, 600000, "The host did not commit all sales.");
+    return result.rows.map(({ id, total }) => ({ id, total }));
+  })();
   const ledger = await page.evaluate(async ({ branchId, productId, key }) => {
     const result = await window.desktopAPI.query.branchStockDetail(branchId, productId);
     const cash = await window.desktopAPI.storage.getCollection("cashEntries");
@@ -141,35 +254,46 @@ async function host(page, address, port) {
     }
     return { stock: result.row?.quantity, cashEntries: entries.length, cash: entries.reduce((total, row) => total + row.amount, 0) };
   }, { branchId, productId, key: prefix + "cashEntries" });
-  save("host", { runId, machine: await identity(page, runId), address, invoices, ...ledger });
-  const input = readline.createInterface({ input: process.stdin, output: process.stdout });
-  try {
-    await input.question("Press Enter once the terminal receipt is saved: ");
-  } finally {
-    input.close();
-  }
+  return { invoices, ...ledger };
 }
 
-async function terminal(page) {
-  const input = readline.createInterface({ input: process.stdin, output: process.stdout });
-  let handoff;
-  try {
-    handoff = JSON.parse(Buffer.from((await input.question("Disposable host handoff: ")).trim(), "base64url"));
-  } finally {
-    input.close();
-  }
-  const { runId, pairingToken, username, password } = handoff;
-  assert.match(runId, /^[0-9a-f-]{36}$/i);
-  assert.match(pairingToken, /^PFLAN\./);
-  const paired = await page.evaluate(token => window.desktopAPI.lan.pairTerminal({ pairingToken: token }), pairingToken);
-  assert.equal(paired.ok, true, paired.error);
-  const status = await poll(async () => {
+async function replacement(page, address, port, file) {
+  const { runId, sha256, passphrase, username, password } = decode(await question("Backup transfer code: "));
+  assert.ok(validRunId(runId));
+  assert.equal(hash(fs.readFileSync(file)), sha256, "The transferred archive differs from the host copy.");
+  const credentials = { username, password };
+  await prepareOwner(page, credentials);
+  await restoreBackup(page, file, passphrase, credentials);
+  const state = await readLedger(page);
+  assert.equal(state.invoices.length, sampleCount);
+  assert.deepEqual([state.stock, state.cashEntries, state.cash], [0, sampleCount, sampleCount * unitPrice]);
+  save("replacement", { runId, machine: await identity(page, runId), address, backupSha256: sha256, ...state });
+  await startAndPair(page, address, port, { ...credentials, runId });
+  await question("Press Enter once the terminal recovery receipt is saved: ");
+}
+
+async function observeRecovery(page, runId, machine, samples) {
+  await poll(async () => {
     const { client } = await page.evaluate(() => window.desktopAPI.lan.getStatus());
-    return client?.status === "connected" ? client : null;
-  }, 20000, "The terminal did not connect.");
-  const login = await page.evaluate(({ username, password }) => window.desktopAPI.auth.login(username, password), { username, password });
-  assert.equal(login.ok, true, login.error);
-  assert.equal(login.user.branchId, branchId);
+    assert.notEqual(client?.status, "revoked", "The terminal was revoked during the recovery exercise.");
+    return ["offline", "reconnecting"].includes(client?.status);
+  }, 600000, "The original host did not disconnect.");
+  const outage = performance.now();
+  const handoff = decode(await question("Replacement host handoff: "));
+  assert.equal(handoff.runId, runId);
+  const target = await pairAsOwner(page, handoff);
+  const id = samples[0].id;
+  const receipt = await page.evaluate(invoiceId => window.desktopAPI.query.detail("salesInvoices", invoiceId), id);
+  assert.equal(receipt.ok, true, receipt.error);
+  assert.equal(receipt.row?.id, id);
+  assert.equal(receipt.row?.total, unitPrice);
+  save("recovered-terminal", { runId, machine, target, invoiceId: id, amount: receipt.row.total,
+    recoveryMs: Math.round(performance.now() - outage) });
+}
+async function terminal(page) {
+  const handoff = decode(await question("Disposable host handoff: "));
+  const { runId, recover } = handoff;
+  const target = await pairAsOwner(page, handoff);
   const date = new Date().toISOString().slice(0, 10);
   const samples = [];
   for (let index = 0; index < sampleCount; index += 1) {
@@ -184,13 +308,12 @@ async function terminal(page) {
     assert.equal(result.ok, true, result.error);
     samples.push({ id: result.invoice.id, elapsedMs });
   }
-  save("terminal", { runId, machine: await identity(page, runId), target: status.host, samples });
+  const machine = await identity(page, runId);
+  save("terminal", { runId, machine, target, samples });
+  if (recover) await observeRecovery(page, runId, machine, samples);
 }
 
-function verify(hostFile, terminalFile, allowLocal) {
-  const a = JSON.parse(fs.readFileSync(hostFile, "utf8"));
-  const b = JSON.parse(fs.readFileSync(terminalFile, "utf8"));
-  assert.equal(a.role, "host"); assert.equal(b.role, "terminal");
+function reconcile(a, b, allowLocal) {
   assert.equal(a.runId, b.runId);
   assert.equal(a.address, b.target);
   assert.match(a.machine, /^[a-f0-9]{64}$/); assert.match(b.machine, /^[a-f0-9]{64}$/);
@@ -204,21 +327,59 @@ function verify(hostFile, terminalFile, allowLocal) {
   const durations = b.samples.map(row => row.elapsedMs).sort((left, right) => left - right);
   assert.ok(durations.every(value => Number.isSafeInteger(value) && value >= 0));
   const percentile = fraction => durations[Math.ceil(durations.length * fraction) - 1];
-  console.log(JSON.stringify({ separateMachineCodes, sales: sampleCount, stock: a.stock, cash: a.cash,
-    medianMs: percentile(0.50), p95Ms: percentile(0.95), maxMs: durations.at(-1) }, null, 2));
+  return { separateMachineCodes, sales: sampleCount, stock: a.stock, cash: a.cash,
+    medianMs: percentile(0.50), p95Ms: percentile(0.95), maxMs: durations.at(-1) };
 }
 
-async function main([role, arg1, arg2, arg3]) {
+function readReceipt(file, role) {
+  const data = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(data.role, role);
+  assert.ok(validRunId(data.runId));
+  assert.match(data.machine, /^[a-f0-9]{64}$/);
+  return data;
+}
+
+function verifyRecovery(files, allowLocal) {
+  const original = readReceipt(files[0], "host");
+  const terminal = readReceipt(files[1], "terminal");
+  const replacement = readReceipt(files[2], "replacement");
+  const reopened = readReceipt(files[3], "recovered-terminal");
+  const result = reconcile(original, terminal, allowLocal);
+  assert.ok([terminal, replacement, reopened].every(item => item.runId === original.runId));
+  assert.equal(reopened.target, replacement.address);
+  assert.equal(reopened.machine, terminal.machine);
+  const separateReplacement = original.machine !== replacement.machine;
+  assert.ok(separateReplacement || allowLocal, "Replacement and original host share a Windows device.");
+  assert.match(original.backupSha256, /^[a-f0-9]{64}$/);
+  assert.equal(replacement.backupSha256, original.backupSha256);
+  assert.deepEqual([replacement.stock, replacement.cashEntries, replacement.cash], [original.stock, original.cashEntries, original.cash]);
+  const sortedInvoices = rows => rows.map(row => [row.id, row.total]).sort(([a], [b]) => a.localeCompare(b));
+  assert.deepEqual(sortedInvoices(replacement.invoices), sortedInvoices(original.invoices));
+  assert.ok(original.invoices.some(row => row.id === reopened.invoiceId && row.total === reopened.amount));
+  assert.ok(Number.isSafeInteger(reopened.recoveryMs) && reopened.recoveryMs >= 0);
+  console.log(JSON.stringify({ ...result, separateReplacement, recoveryMs: reopened.recoveryMs }, null, 2));
+}
+
+async function main([role, arg1, arg2, arg3, arg4, arg5]) {
   if (role === "verify" && arg1 && arg2 && (!arg3 || arg3 === "--local-rehearsal")) {
-    return verify(arg1, arg2, Boolean(arg3));
+    return console.log(JSON.stringify(reconcile(readReceipt(arg1, "host"), readReceipt(arg2, "terminal"), Boolean(arg3)), null, 2));
   }
-  if (role === "host" && arg1 && net.isIPv4(arg2)) {
+  if (role === "verify-recovery" && arg1 && arg2 && arg3 && arg4 && (!arg5 || arg5 === "--local-rehearsal")) {
+    return verifyRecovery([arg1, arg2, arg3, arg4], Boolean(arg5));
+  }
+  if ((role === "host" || role === "host-recovery") && arg1 && net.isIPv4(arg2) && !arg4) {
     const port = arg3 ? Number(arg3) : 47845;
     assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535, "Expected an available port between 1024 and 65535.");
-    return runPackaged(path.resolve(arg1), role, page => host(page, arg2, port));
+    return runPackaged(path.resolve(arg1), "host", (page, browser, profile) =>
+      host(page, arg2, port, browser, profile, role === "host-recovery"));
   }
   if (role === "terminal" && arg1 && !arg2) return runPackaged(path.resolve(arg1), role, terminal);
-  throw new Error("Use host <PartFlow.exe> <host IPv4> [port], terminal <PartFlow.exe>, or verify <host receipt> <terminal receipt> [--local-rehearsal].");
+  if (role === "replacement" && arg1 && net.isIPv4(arg2) && arg3) {
+    const port = arg4 ? Number(arg4) : 47845;
+    assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
+    return runPackaged(path.resolve(arg1), role, page => replacement(page, arg2, port, path.resolve(arg3)));
+  }
+  throw new Error("Use host or host-recovery <PartFlow.exe> <IPv4> [port], terminal <PartFlow.exe>, replacement <PartFlow.exe> <IPv4> <archive> [port], or verify/verify-recovery with the receipts.");
 }
 
 main(process.argv.slice(2)).then(() => process.exit(0)).catch(error => {
