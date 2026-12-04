@@ -115,7 +115,11 @@ jobs:
         shell: pwsh
         run: |
           $expectedSigner = "E=info@helpers-tech.com, CN=Helpers Technologies Self-Signed Code Signing"
+          $expectedThumbprint = "E950B2D3C22831B0EDE52E0F69D7C0C422BCBE02"
           $signature = Get-AuthenticodeSignature -LiteralPath "${{ steps.find_installer.outputs.path }}"
+          if ($signature.SignerCertificate.Thumbprint -ne $expectedThumbprint) {
+            throw "Installer Authenticode signer does not match the release certificate."
+          }
           # Issuer/subject of a code-signing cert are public — they ship inside
           # every signed binary already — so logging them unconditionally (pass
           # or fail) costs nothing and turns any future failure here into a

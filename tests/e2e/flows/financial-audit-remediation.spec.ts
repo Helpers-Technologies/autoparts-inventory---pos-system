@@ -144,12 +144,11 @@ async function auditShop(scenario = "base", sahlMysqlPort?: number, setupSahlRea
       expect(result).toEqual({ ok: true });
       const printed = app.windows().find(candidate => !old.has(candidate));
       if (!printed) throw new Error("Print window did not open");
-      const rendered = await app.evaluate(async ({ BrowserWindow }, route) => {
-        const window = BrowserWindow.getAllWindows().find(candidate => new URL(candidate.webContents.getURL()).hash === "#" + route);
-        if (!window) throw new Error("Native print window did not open");
+      const printWindow = await app.browserWindow(printed);
+      const rendered = await printWindow.evaluate(async window => {
         const pdf = await window.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true });
         return pdf.toString("base64");
-      }, route);
+      });
       return { page: printed, pdf: Buffer.from(rendered, "base64") };
     },
     async downloadFile(click: () => Promise<void>, valid: (bytes: Buffer) => boolean =
@@ -1140,7 +1139,8 @@ for (const format of ["xlsx", "csv"] as const) {
       if (format === "xlsx") {
         await expect(button(shop.page, "معاينة الدفعة")).toBeDisabled();
         for (const [index, kind] of ["products", "customers", "suppliers", "stock", "dues", "cash"].entries()) {
-          const sheet = workspace.locator("details").filter({ has: shop.page.locator("summary").filter({ hasText: sheets[index].name }) });
+          const sheetName = kind === "cash" ? "خزينة سهل الافتتاحية" : sheets[index].name;
+          const sheet = workspace.locator("details").filter({ has: shop.page.locator("summary").filter({ hasText: sheetName }) });
           await sheet.locator("summary").click();
           await sheet.getByLabel("نوع البيانات").selectOption(kind);
         }
@@ -2072,8 +2072,10 @@ test("assigned employee can post and query invoices only in the assigned branch"
       ];
     });
     expect(prints).toEqual(Array.from({ length: 3 }, () => ({ ok: false, error: "branch_access_denied" })));
-    const ownPrint = await shop.page.evaluate(() => window.desktopAPI!.print.route("/sales/other-invoice/print"));
-    expect(ownPrint).toMatchObject({ ok: true });
+    const ownPrint = await shop.printDocument("/sales/other-invoice/print");
+    const printedBalance = ownPrint.page.getByText("مديونية العميل (AUD Customer)", { exact: true }).locator("..");
+    await expect(printedBalance).toContainText(/74\.99|٧٤٫٩٩/);
+    await ownPrint.page.close();
     await shop.restart();
     const ownerSearch = await shop.page.evaluate(number => window.desktopAPI!.query!.globalSearch({ q: number }), main.invoice!.invoiceNumber);
     expect(ownerSearch).toMatchObject({ ok: true, rows: [{ id: "main-invoice" }] });

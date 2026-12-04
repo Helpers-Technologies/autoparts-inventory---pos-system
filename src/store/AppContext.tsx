@@ -2129,7 +2129,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!lan?.onRemoteRevision || !auth.isAuthenticated) return;
     let timer: number | null = null;
     let cancelled = false;
+    let needsSessionCheck = false;
     const unsub = lan.onRemoteRevision((event) => {
+      if (event.type === "resync") needsSessionCheck = true;
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         timer = null;
@@ -2138,9 +2140,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
             (key) => !unloadedDeferredKeysRef.current.has(key),
           );
           try {
-            if (event.type === "resync" && !(await window.desktopAPI?.auth.getSession())?.ok) {
-              if (!cancelled) setIsLocked(true);
-              return;
+            // A later revision can replace the resync timer before it runs.
+            if (needsSessionCheck) {
+              needsSessionCheck = false;
+              if (!(await window.desktopAPI?.auth.getSession())?.ok) {
+                if (!cancelled) setIsLocked(true);
+                return;
+              }
             }
             await refreshFinancialState();
             if (!cancelled && loadedBefore.length > 0) {

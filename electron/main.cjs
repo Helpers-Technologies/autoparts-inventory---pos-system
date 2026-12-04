@@ -97,7 +97,7 @@ if (!electronRuntime.app) {
 
 const { app, BrowserWindow, dialog, ipcMain, safeStorage, shell, session } =
   electronRuntime;
-const internalPrintWebContents = new Set();
+const internalPrintWebContents = new Map();
 
 const APP_ID = "com.helperstechnologies.autoparts";
 const APP_SALT = "autoparts-inventory-system-v1-local-license";
@@ -5148,7 +5148,7 @@ function buildQuotationPrintHtml(quot, settings) {
 </html>`;
 }
 
-function buildInvoicePrintHtml(route) {
+function buildInvoicePrintHtml(route, user) {
   const { kind, invoice } = getInvoiceForPrint(route);
   const settings = getPrintSettings();
   const expiryTrackingEnabled = isPaidPrintFeatureEnabled(
@@ -5164,14 +5164,13 @@ function buildInvoicePrintHtml(route) {
   const overpayment = isSales ? Number(invoice.overpayment) || 0 : 0;
   const totalCollected = amountPaid + overpayment;
 
-  // Customer's overall outstanding balance across ALL their sales invoices.
-  // Mirrors customerBalance() in the renderer: Σ(remaining − overpayment).
-  // Positive → customer owes us (مدين); negative → customer has credit (دائن).
+  // Use the same branch scope and balance as the customer's statement.
   let customerBalanceTotal = null;
   if (isSales && invoice.customerId) {
-    queryProjection.ensureEntity(openDatabase(), "salesInvoices");
-    const raw = openDatabase().prepare("SELECT COALESCE(SUM(remaining-overpayment),0) value FROM pf_query_records WHERE entity='salesInvoices' AND party_id=? AND cancelled=0").get(invoice.customerId).value;
-    customerBalanceTotal = Math.round(Number(raw || 0) * 100) / 100;
+    customerBalanceTotal = queryProjection.statement(openDatabase(), "customer", invoice.customerId, {
+      branchId: assignedBranchId(user),
+      pageSize: 1,
+    }).balance;
   }
 
   const returnsKey = isSales
@@ -5652,7 +5651,7 @@ function buildInvoicePrintHtml(route) {
 </html>`;
 }
 
-async function openRendererPrintDocument(route, meta) {
+async function openRendererPrintDocument(route, meta, user) {
   const isDev = Boolean(process.env.ELECTRON_RENDERER_URL);
   const window = new BrowserWindow({
     show: false, width: 900, height: 1200, title: meta.windowTitle, autoHideMenuBar: true,
@@ -5665,7 +5664,7 @@ async function openRendererPrintDocument(route, meta) {
   const contents = window.webContents;
   const id = contents.id;
   const target = getRendererRouteUrl(route);
-  internalPrintWebContents.add(id);
+  internalPrintWebContents.set(id, user);
   printDocumentNames.set(id, meta.fileBaseName);
   window.once("closed", () => {
     internalPrintWebContents.delete(id);
@@ -5685,11 +5684,11 @@ async function openRendererPrintDocument(route, meta) {
   }
 }
 
-async function printRoute(route) {
+async function printRoute(route, user) {
   try {
     const { kind, invoice } = getInvoiceForPrint(route);
     if (kind !== "quotation" && (route.endsWith("/receipt") || invoice.printTemplate || getPrintSettings().printTemplates)) {
-      const printWindow = await openRendererPrintDocument(route, getInvoicePrintMeta(route));
+      const printWindow = await openRendererPrintDocument(route, getInvoicePrintMeta(route), user);
       printWindow.show();
       printWindow.focus();
       return { ok: true };
@@ -5709,7 +5708,7 @@ async function printRoute(route) {
     try {
       const isDev = Boolean(process.env.ELECTRON_RENDERER_URL);
       const meta = getInvoicePrintMeta(route);
-      const html = buildInvoicePrintHtml(route);
+      const html = buildInvoicePrintHtml(route, user);
       printWindow = new BrowserWindow({
         width: 900,
         height: 1100,
@@ -5834,6 +5833,10 @@ function registerIpc() {
       Boolean(getSessionUser(event)) ||
       internalPrintWebContents.has(event.sender.id)
     );
+  }
+
+  function rendererStorageReader(event) {
+    return getSessionUser(event) ?? internalPrintWebContents.get(event.sender.id);
   }
 
   function canMutateRendererStorage(event, key) {
@@ -5985,7 +5988,7 @@ function registerIpc() {
       event.returnValue = null;
       return;
     }
-    const view = branchStorageView(getSessionUser(event), storageGet);
+    const view = branchStorageView(rendererStorageReader(event), storageGet);
     const name = describeRendererMutationKey(key).name;
     if (importArchiveNames.has(name)) {
       event.returnValue = null;
@@ -6103,7 +6106,7 @@ function registerIpc() {
     phase9Record("storage-batch-sql", queryStarted, { rows: rows.length });
     const buildStarted = performance.now();
     const result = {};
-    const view = branchStorageView(getSessionUser(event), storageGet);
+    const view = branchStorageView(rendererStorageReader(event), storageGet);
     let valueBytes = 0;
     for (const row of rows) {
       const info = describeRendererMutationKey(row.key);
@@ -6137,7 +6140,7 @@ function registerIpc() {
     const base = `${STORE_PREFIX}${name}`;
     const info = describeRendererMutationKey(base);
     if (!isRendererStorageKey(base) || !info || info.suffix !== undefined || importArchiveNames.has(info.name)) return {};
-    const view = branchStorageView(getSessionUser(event), storageGet);
+    const view = branchStorageView(rendererStorageReader(event), storageGet);
     if (view && scopedStorageCollections.has(name)) return view.rows(name);
     const rows = openDatabase()
       .prepare("SELECT key, value FROM kv_store WHERE key = ? OR key LIKE ?")
@@ -9581,7 +9584,7 @@ function registerIpc() {
   ipcMain.handle("print:route", (event, route) => {
     const error = printAccessError(event, route);
     if (error) return { ok: false, error };
-    return printRoute(route);
+    return printRoute(route, getSessionUser(event));
   });
   ipcMain.handle("print:current-window", async (event) => {
     if (!getSession(event) && !printDocumentNames.has(event.sender.id)) return { ok: false, error: "not_authorized" };
@@ -9637,7 +9640,9 @@ function registerIpc() {
       const defaultPath = path.join(baseDir, `${meta.fileBaseName}.pdf`);
       const pdfPath = await askForPdfPath(ownerWindow, defaultPath);
       if (!pdfPath) return { ok: false, error: "cancelled" };
-      pdfWin = await openRendererPrintDocument(route, meta);
+      const currentAccessError = printAccessError(event, route);
+      if (currentAccessError) return { ok: false, error: currentAccessError };
+      pdfWin = await openRendererPrintDocument(route, meta, getSessionUser(event));
       const pdf = await pdfWin.webContents.printToPDF(getInvoicePdfOptions());
       if (!pdfWin.isDestroyed()) pdfWin.close();
       pdfWin = null;
