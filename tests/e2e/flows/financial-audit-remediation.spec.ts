@@ -2065,9 +2065,13 @@ test("assigned employee can post and query invoices only in the assigned branch"
     await expect(financialSales).toContainText("99.99 EGP", { timeout: 20_000 });
     const prints = await shop.page.evaluate(async () => {
       const print = window.desktopAPI!.print!;
-      return [await print.route("/sales/main-invoice/print"), await print.savePdfRoute!("/sales/main-invoice/print")];
+      return [
+        await print.route("/sales/main-invoice/print"),
+        await print.savePdfRoute!("/sales/main-invoice/print"),
+        await print.route("/sales/main-invoice/receipt"),
+      ];
     });
-    expect(prints).toEqual([{ ok: false, error: "branch_access_denied" }, { ok: false, error: "branch_access_denied" }]);
+    expect(prints).toEqual(Array.from({ length: 3 }, () => ({ ok: false, error: "branch_access_denied" })));
     const ownPrint = await shop.page.evaluate(() => window.desktopAPI!.print.route("/sales/other-invoice/print"));
     expect(ownPrint).toMatchObject({ ok: true });
     await shop.restart();
@@ -2435,6 +2439,9 @@ test("three inventory units conserve branch stock and purchase valuation", async
     expect(transferred.products).toEqual(returned.products);
     expect(transferred.branchStocks.find(row => row.branchId === "main" && row.productId === "A100")).toMatchObject({ quantity: 9, looseQuantity: 8 });
     expect(transferred.branchStocks.find(row => row.branchId === "other" && row.productId === "A100")).toMatchObject({ quantity: 0, looseQuantity: 5 });
+    const receipt = await shop.printDocument(`/sales/${sale.invoice!.id}/receipt`);
+    await expect(receipt.page.locator(".receipt-print-root").getByText("عبوة", { exact: true })).toBeVisible();
+    await receipt.page.close();
   } finally { await shop.close(); }
 });
 
