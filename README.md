@@ -1,333 +1,160 @@
 # PartFlow
 
-Desktop inventory and sales management system for auto-parts stores.
+**Desktop Inventory, POS, Multi-Branch Accounting & E-Invoicing System for Automotive Spare-Parts Stores — By Dar Tech**
 
 [![CI](https://github.com/Helpers-Technologies/autoparts-inventory---pos-system/actions/workflows/ci.yml/badge.svg)](https://github.com/Helpers-Technologies/autoparts-inventory---pos-system/actions/workflows/ci.yml)
 
-تطبيق Windows Desktop مستقل لمحلات وتجار قطع غيار السيارات. يدير كتالوج السيارات وتوافق القطع والبدائل والمخزون والفواتير، ويعمل أوفلاين بقاعدة SQLite محلية مشفرة.
+**الإصدار الحالي:** `11.0.0` (Windows x64 — Electron `45.5.0` · React `19` · TypeScript `6` · SQLCipher · Argon2id)
 
-**Package version:** `10.5.0`
+تطبيق سطح مكتب مستقل (`Offline-First`) موجّه لمحلات وتجار ومراكز قطع غيار السيارات. يدير كتالوج السيارات وتوافق القطع والبدائل، والمخزون متعدد الوحدات (`3+` وحدات) ومتعدد الفروع، ونقطة البيع (`POS`) والورديات، والمبيعات والمشتريات والضريبة الاختيارية (`VAT`)، والمرتجعات، والأقساط وحافظة الشيكات (`ADR 002`)، والشبكة المحلية متعددة الأجهزة (`LAN Multi-Terminal` — `ADR 001`)، والفوترة الإلكترونية (`ETA` مصر و`ZATCA` السعودية)، والترحيل المباشر من نظام «سهل» (`SAHL`)، مع قاعدة بيانات محلية مشفرة بـ `SQLCipher`.
 
-## نظرة عامة
+---
 
-`AutoParts Inventory & Sales System` نسخة مستقلة مملوكة لـ Helpers Technologies وموجهة لمحلات قطع غيار السيارات، وليست مشاركة في التخزين أو الترخيص مع نظام المخازن العام.
+## نظرة عامة وهوية النظام
 
-التطبيق يغطي دورة العمل من أول تعريف المنتجات والعملاء والموردين، مرورا بفواتير البيع والشراء والمرتجعات والخزينة، وصولا للتقارير والتحليلات والنسخ الاحتياطي والتراخيص.
+`PartFlow` منتج مستقل من **Dar Tech** ومخصّص بالكامل لقطاع قطع غيار السيارات:
 
-## المميزات الأساسية
-
-| المجال | المميزات |
+| المعرّف | القيمة |
 | --- | --- |
-| كتالوج السيارات | 352 ماركة بشعارات أوفلاين، 3,058 موديل، وتصنيف بلد/سوق المنشأ مع تخصيص نشاط المحل حسب الدول أو الماركات |
-| قطع الغيار | Part Number، أرقام OEM متعددة، ماركة وجودة وحالة القطعة، مكان التركيب، الضمان، موقع الرف والبدائل |
-| التوافق | ربط القطعة بأكثر من ماركة/موديل/جيل/محرك ومدى سنوات، مع دليل بحث حسب السيارة |
-| المنتجات والمخزون | أسعار شراء وجملة وتجزئة، قطع وأطقم، حد أدنى، كمية إعادة طلب، وحركات مخزون |
-| الاسكان | مسح موحد للباركود أو Part Number أو OEM في الكاشير والمشتريات والاستلام والجرد وإضافة المنتج |
-| المبيعات | فواتير بيع، كاش وآجل، خصم، طرق دفع متعددة، رصيد دائن، دفعات لاحقة، طباعة و PDF وواتساب |
-| المشتريات | فواتير شراء، سداد موردين، رصيد دائن، تحديث مخزون تلقائي، وطباعة |
-| المرتجعات | مرتجعات بيع وشراء مع تحديث تلقائي للمخزون والفواتير والحسابات |
-| العملاء والموردون | بيانات اتصال، أرصدة، كشوف حساب، سجل فواتير، وأرشفة واستعادة |
-| السائقون | إدارة السائقين وربطهم بفواتير البيع |
-| الخزينة | وارد وصادر، رصيد افتتاحي، تحصيلات، مدفوعات، وإضافات أو مصروفات يدوية |
-| المستحقات | متابعة ما على العملاء وما للموردين، أرصدة دائنة، وتسويات |
-| عروض الأسعار | إنشاء وتعديل وطباعة عروض أسعار وتحويلها إلى فواتير |
-| الجرد الدوري | جرد كامل للمخزون، إدخال الكميات الفعلية، واعتماد الفروقات |
-| التقارير | مبيعات، مشتريات، مخزون، أرصدة، عمولات، أرباح، وتصدير Excel |
-| التحليلات المتقدمة | ABC، دوران المخزون، المخزون الراكد، ربحية العملاء، واتجاه المبيعات |
-| المستخدمون | مالك وموظفون، صلاحيات تفصيلية، عمولات وتارجت شهري |
-| النسخ الاحتياطي | نسخ يدوية وتلقائية ومشفرة بصيغة `.hwbak`، واستعادة آمنة |
-| التراخيص | سيريال موقّع مرتبط بالجهاز، باقات مميزات، وتجديد أو ترقية من داخل التطبيق |
-| دعوة صديق | كود تلقائي لكل عميل، مشاركة وواتساب، ورصيد وسجل عمولة 5% على أول شراء مُحال |
+| **Product Brand** | `PartFlow — By Dar Tech` |
+| **Technical Application ID** | `com.helperstechnologies.autoparts` / `com.helperstechnologies.partflow.desktop` |
+| **Local Encrypted DB** | `autoparts-inventory.secure.sqlite` (SQLCipher) |
+| **Storage Namespace** | `autoparts_inventory_v1::` |
+| **Device / License / Support Codes** | `APW-…` · `APLIC.…` · `APBRN.…` · `APSUP.…` · `PFLAN.…` |
 
-## المميزات القابلة للترخيص
+---
 
-توجد طبقتان للتحكم في المميزات:
+## أبرز المميزات في الإصدار `11.0.0`
 
-1. سقف الباقة داخل السيريال الموقّع (`features`).
-2. إعدادات المالك لإظهار أو إخفاء الوحدات المسموحة.
+| المجال | القدرات الأساسية |
+| --- | --- |
+| **كتالوج السيارات والتوافق** | `352` ماركة بشعارات أوفلاين و`3,058` موديل، تصنيف بلد المنشأ، ربط القطعة بعدة ماركات/موديلات/أجيال/محركات ومدى سنوات، مستكشف قطع حسب السيارة (`PartsFinder`)، وجراج سيارات العملاء |
+| **قطع الغيار والبدائل** | `Part Number`، أرقام `OEM` متعددة، الماركة والجودة والحالة، مكان التركيب والرف، الضمان، وبدائل القطع (`Cross Reference`) |
+| **المخزون متعدد الوحدات (`3+`) والفروع** | وحدة أساسية + وحدات إضافية مسمّاة (مثل كرتونة / علبة / قطعة) مع حفظ دقيق لوحدة الأساس (`Base-Unit Conservation`) وتثبيت معامل التحويل وتكلفة الوحدة (`COGS`) تاريخيًا على المستندات، مع عزل كامل للفروع وتحويلات وجرد دوري |
+| **نقطة البيع (`POS`) والورديات** | بيع سريع بعميل نقدي افتراضي واختصارات (`F8` تعليق / `F9` مرتجع / `F10` اعتماد محمي ضد التكرار)، باركود/OEM، تعليق فواتير متعددة، ورديات الكاشير (`Z-Report`) وفصل نقدي الدرج عن وسائل الدفع الإلكترونية |
+| **المبيعات والمشتريات والضريبة (`VAT`)** | حساب عشري دقيق بالـ `BigInt` (`decimal-money.cjs`)، ضريبة قيمة مضافة اختيارية (شاملة/غير شاملة)، أكواد خصم بحدود استخدام مفهرسة `O(1)`، مستويات أسعار متعددة (بما فيها أسعار سهل الـ 4)، ومتوسط تكلفة مرجّح (`WAC`) |
+| **المرتجعات وحماية المستندات** | مرتجع مبيعات آجل بقاعدة «الخصم من الدين أولًا» ثم رد التحصيل بوسيلته الأصلية ومزامنة الأقساط، مرتجع مشتريات مع حفظ `WAC` وتسجيل فروقات التكلفة، وقفل التعديل المالي للفواتير المرتبطة بدفعة أو مرتجع أو شيك أو قسط أو فاتورة إلكترونية |
+| **الأقساط وحافظة الشيكات (`ADR 002`)** | جداول أقساط ذرية ومتساوية بدقة عشرية كاملة، تخصيص دفعات `FIFO`، تتبع الشيكات الواردة والصادرة (إنشاء / إيداع / تحصيل / ارتداد / إلغاء) مع عكس كامل للخزينة والذمم والأقساط عند الارتداد |
+| **شبكة المحل (`LAN Multi-Terminal` — `ADR 001`)** | ربط عدة أجهزة بيع على الشبكة المحلية عبر `HTTPS` بشهادة `ECDSA P-256` مثبتة البصمة (`TLS Pinning`)، رموز اقتران أحادية الاستخدام (`PFLAN.`)، مزامنة فورية عبر `SSE`، وإلغاء فوري للجهاز مع قفل جلسة العميل |
+| **الطباعة والقوالب المخصصة (`ADR 003`)** | قوالب بإصدارات مثبتة على كل فاتورة معتمدة (`A4` / `A5` / `DotMatrix` / إيصال حراري `80mm` و`57mm`)، تصدير `PDF` مباشر مع عزل فروع كامل ودعم عربي `RTL` |
+| **الفوترة الإلكترونية (`ETA` / `ZATCA`)** | تكامل ضريبي رسمي لمصلحة الضرائب المصرية (`ETA` — توقيع رقمي وتسلسل) وهيئة الزكاة والضريبة السعودية (`ZATCA` — `CSR` / `UBL` / `TLV` / `XMLDSig`) مع طابور إرسال وإعادة محاولة وقفل ضريبي |
+| **الانتقال من نظام «سهل» (`SAHL Migration`)** | سحب مباشر للقراءة فقط من `MySQL` (أو استيراد `Excel/CSV`) للأصناف والعملاء والموردين ووحدات `items_units` والأسعار الأربعة والأرصدة، معاينة فروقات للقراءة فقط، تحديث بالموافقة الصريحة (`selectedUpdateKeys`)، ونسخة احتياطية ذرية `before-import-*` قبل الكتابة |
+| **الشحن والتوصيل و«بوسطه»** | إدارة التوصيل بسائقي الفرع وشركات الشحن، تسوية `COD` وصرف أجر السائق ذريًا، وتكامل مباشر مع `Bosta` (أسعار، إنشاء شحنة، تتبع، `Webhook`) |
+| **التقارير والتحليلات والرواتب** | تقارير مالية ومخزنية وفصل إيراد البضاعة عن الشحن والضريبة، تحليلات متقدمة (`ABC`، دوران المخزون، المخزون الراكد، ربحية العملاء)، عمولات الموردين والموظفين، رواتب، مساعد المشتريات الذكي، مركز الضمان، ومركز التسويق |
+| **النسخ الاحتياطي والسحابة والموبايل** | نسخ مشفرة `.hwbak` بـ `AES-256-GCM` واستعادة ذرية آمنة، أرشيف سحابي مشفر بكلمة مرور المالك، وتطبيق موبايل مرافق (`Flutter`) لمسح وجرد المخزون عبر طابور عمليات ذري (`idempotent`) |
 
-مفاتيح المميزات الحالية:
+---
 
-```text
-pos, salesInvoices, purchaseInvoices, quotations, returns, products, inventory,
-stocktakes, alerts, customers, suppliers, drivers, cashbox, dues, dataImport,
-reports, excelExport, employeesReport, advancedAnalytics, marketingHub,
-whatsappIntegration, darkMode, activityLog, advancedAlerts, advancedSecurity,
-twoFactorAuth, barcodeSystem, multiSalePrices, creditPayment, creditSales,
-expiryTracking, partAlternatives, vehicleCatalog, warrantyCenter, pricingRules,
-supplierCommissions, purchasingAssistant, bulkProductTools, posMultiHold,
-employeePayroll, shippingManagement, bostaIntegration, mobileCompanion,
-cloudBackup
+## نظام الباقات والتراخيص
+
+تعمل بوابات الميزات بطبقتين متزامنتين (في `Main Process` والواجهة):
+1. **سقف الترخيص الموقّع (`Ed25519`):** مرتبط ببصمة الجهاز (`APW-…`) مع حماية ساعة النظام (`clock_tampered` رتيبة ضد التلاعب).
+2. **تفضيلات المالك:** تفعيل أو إخفاء الوحدات المسموحة من الإعدادات.
+
+- **الباقة الأساسية (`basic`):** `pos`, `salesInvoices`, `purchaseInvoices`, `quotations`, `returns`, `products`, `inventory`, `stocktakes`, `alerts`, `customers`, `suppliers`, `drivers`, `cashbox`, `dues`, `reports`.
+- **الباقة الاحترافية (`pro` — تضيف على الأساسية):** `vehicleCatalog`, `barcodeSystem`, `multiSalePrices`, `creditSales`, `partAlternatives`, `expiryTracking`, `excelExport`, `dataImport`, `employeesReport`, `pricingRules`, `supplierCommissions`, `purchasingAssistant`, `bulkProductTools`, `posMultiHold`, `employeePayroll`, `shippingManagement`.
+- **الباقة الشاملة (`full` — تضيف على الاحترافية):** `warrantyCenter`, `advancedAnalytics`, `marketingHub`, `whatsappIntegration`, `advancedSecurity`, `twoFactorAuth`, `activityLog`, `advancedAlerts`, `darkMode`, `bostaIntegration`.
+- **إضافات مستقلة (`standalone`):** `mobileCompanion`, `cloudBackup` (+ توسيع الفروع عبر `APBRN.…`).
+
+المصدر المرجعي الواحد للقائمة هو [src/lib/features.ts](src/lib/features.ts).
+
+---
+
+## نموذج الأمان وسلامة البيانات
+
+| الطبقة | التنفيذ الفعلي في `11.0.0` |
+| --- | --- |
+| **قاعدة البيانات** | `SQLCipher` عبر `better-sqlite3-multiple-ciphers` مع معاملات `BEGIN IMMEDIATE` وجداول `idempotency` دائمة |
+| **كلمات المرور والمصادقة** | `Argon2id` (`m=65536, t=3, p=4`)، مصادقة ثنائية `TOTP 2FA` بأكواد استرداد أحادية الاستخدام، وقفل متصاعد لمحاولات الدخول مخزن في SQLite مع تسلسل الطلبات المتزامنة |
+| **الجلسات وعزل العمليات** | `contextIsolation: true` · `nodeIntegration: false` · `sandbox: true` · `webSecurity: true` · `CSP` صارم، صلاحية جلسة زمنية وإبطال فوري للجلسات عند تغيير كلمة المرور |
+| **حماية التخزين والتدقيق** | `storage-mutation-policy.cjs` يمنع التلاعب المباشر بالجداول المحمية ويفرض إشارات قيود الخزينة وسجل `auditLogs` للذيل الأقدم فقط، مع عزل صارم للفروع عبر كل قنوات الـ IPC والطباعة والفوترة |
+| **حماية الأسرار والنسخ** | `safeStorage` (`Windows DPAPI`) لأسرار `MFA` و`Cloud Archive` و`LAN` و`Bosta` و`SAHL`، وتشفير `.hwbak` بـ `AES-256-GCM` مع تقييد معاملات `scrypt` |
+| **سلامة الحزمة والتوقيع** | فحص `app.asar` بـ `original-fs` بوضع `Fail-Closed` مقابل `asar-integrity.sha256` + توقيع `Authenticode` وختم زمني `RFC-3161` عبر `scripts/sign-win.cjs` وبوابة `afterPack` للتحقق من مفتاح ترخيص `rc.16` |
+
+---
+
+## التقنية المستخدمة
+
+| الطبقة | التقنية والإصدار |
+| --- | --- |
+| **Desktop Runtime** | Electron `45.5.0` |
+| **UI Framework** | React `19.2` + TypeScript `6.0` + React Router `7` |
+| **Styling & Charts** | Tailwind CSS `3.4` + `lucide-react` + `recharts` |
+| **Database & Native Crypto** | `better-sqlite3-multiple-ciphers` (`13.2.0`) · `argon2` (`0.44.0`) · `mysql2` (`3.26.0`) |
+| **Build & Packaging** | Vite `8` + `electron-builder` `26` (Windows NSIS x64 / Linux `.deb` & `AppImage`) |
+| **Testing** | Vitest `4.1` (`172` ملف / `1,729` اختبار) + Playwright Electron E2E (`@playwright/test`) |
+
+---
+
+## التشغيل المحلي وأوامر التطوير
+
+### المتطلبات
+- **Windows 10/11 64-bit** للتطبيق النهائي والتغليف.
+- **Node.js 22+** و**npm 10+**.
+- وجود `electron/license-public-key.cjs` (للتطوير المحلي يمكن النسخ من المثال):
+  ```powershell
+  copy electron\license-public-key.example.cjs electron\license-public-key.cjs
+  ```
+
+### الأوامر الأساسية
+```powershell
+npm install                  # تثبيت الاعتماديات
+npm run dev                  # تشغيل واجهة Vite فقط
+npm run electron:dev         # تشغيل التطبيق كاملًا داخل Electron
+npm run build                # فحص أنواع src وبناء dist (tsc -b && vite build)
+npm run typecheck:tests      # فحص أنواع شجرة الاختبارات
+npm run lint                 # فحص ESLint
+npm test                     # تشغيل كامل مجموعة Vitest
+npm run test:coverage        # تقارير التغطية
+npm run test:e2e             # تشغيل Playwright Electron E2E
+npm run test:smoke:e2e       # مجموعة الدخان E2E
+npm run catalog:sync         # تحديث كتالوج السيارات
+npm run dist:win             # بناء وتوقيع مثبّت Windows NSIS (PartFlow-11.0.0-Setup.exe)
 ```
 
-المصدر الوحيد لهذه القائمة هو `src/lib/features.ts` — أي مفتاح هنا مأخوذ منها.
+> **ملاحظة على Node 25+:** عند تشغيل `vitest` على بيئة Node 25+، استخدم `NODE_OPTIONS=--no-experimental-webstorage` لتوافق `jsdom` مع `localStorage`.
 
-## تطبيق الموبايل ومزامنة المخزن
+---
 
-تطبيق Flutter مرافق (`flutter_app/`، ريبو منفصل) يعمل على أندرويد و iOS و PWA، ويتصل ببوابة التراخيص وليس بقاعدة البيانات المحلية مباشرة.
-
-| القدرة | التفاصيل |
-| --- | --- |
-| لوحة المتابعة | مبيعات وطلبات وعملاء وتنبيهات، للقراءة فقط، من لقطة يرفعها الكمبيوتر |
-| سكان المخزن | مسح باركود القطعة أو رقم OEM، وإضافة أو خصم أو تسجيل جرد من قدام الرف |
-| الربط | كود تفعيل لمرة واحدة من الكمبيوتر + كلمة مرور + 2FA، وجهاز موثوق بعدها |
-| الإشعارات | FCM لتنبيهات المخزون والطلبات |
-
-**قاعدة التصميم:** الموبايل لا يكتب مخزونًا أبدًا. يسجّل *نيّة* في طابور على البوابة، والكمبيوتر يسحبها ويطبّقها من نفس المسار الذي يكتب حركة المخزون وسجل العمليات ورصيد الفرع معًا — وإلا لظهرت كمية لا يستطيع الدفتر تفسيرها.
-
-ثلاث قواعد مبنية في المسار:
-
-- رقم العملية يُولَّد على الهاتف قبل الإرسال، فإعادة المحاولة بعد انقطاع الشبكة لا تخصم القطعة مرتين.
-- الخصم بأكثر من المتاح **يُرفض** ولا يُقصّ إلى صفر؛ الفرق بين الرف والدفتر هو المعلومة المفيدة، ومحوها أسوأ من رفض العملية.
-- الجرد يتحوّل إلى *فرق* عن الرصيد الحالي، فيترك حركة تشرح التغيير بدل الكتابة فوق رقم.
-
-كل عملية مطبَّقة تترك سطرًا في سجل العمليات باسم الجهاز واسم من نفّذها.
-
-## نموذج الأمان
-
-| الطبقة | التنفيذ |
-| --- | --- |
-| قاعدة البيانات | SQLCipher عبر `better-sqlite3-multiple-ciphers` |
-| كلمات المرور | Argon2id داخل Electron main process |
-| التراخيص | Ed25519 signed tokens مرتبطة بـ machine hash |
-| النسخ الاحتياطي | AES-256-GCM لملفات `.hwbak` |
-| Electron | Context isolation, sandbox, no nodeIntegration, CSP, restricted preload API |
-| التخزين | مفاتيح داخلية محمية، وإخفاء `passwordHash` عن الواجهة والتصدير |
-| الحزمة | ASAR packaging و Electron fuses |
-| الحماية من التخمين | Rate limiting لتسجيل الدخول وأكواد الدعم |
-
-راجع [SECURITY.md](SECURITY.md) للتفاصيل والملفات التي لا يجب رفعها.
-
-## التقنية
-
-| الطبقة | التقنية |
-| --- | --- |
-| Desktop shell | Electron 39 |
-| Renderer | React 19 + TypeScript 6 |
-| Styling | Tailwind CSS + Radix UI + lucide-react |
-| Routing | React Router v6 |
-| Database | Encrypted SQLite |
-| Native modules | `argon2`, `better-sqlite3-multiple-ciphers` |
-| Charts | Recharts |
-| Build | Vite 8 + electron-builder |
-| Tests | Vitest + Playwright |
-
-## المتطلبات
-
-- Windows 10/11 64-bit للتطبيق النهائي.
-- Node.js 22 أو أحدث للتطوير المحلي المفضل.
-- npm 10 أو أحدث.
-- ملف `electron/license-public-key.cjs` في بيئة التطوير أو البناء.
-
-## التشغيل المحلي
-
-ثبت الاعتماديات:
-
-```bash
-npm install
-```
-
-جهز مفتاح الترخيص العام المحلي:
+## البناء النهائي والتوقيع (`Windows`)
 
 ```powershell
-copy electron\license-public-key.example.cjs electron\license-public-key.cjs
-```
-
-شغل الواجهة فقط:
-
-```bash
-npm run dev
-```
-
-شغل التطبيق كاملا داخل Electron:
-
-```bash
-npm run electron:dev
-```
-
-## أوامر التطوير
-
-```bash
-npm run dev              # Vite renderer فقط
-npm run electron:dev     # Vite + Electron
-npm run dev:live         # تشغيل تطوير مساعد
-npm run build            # TypeScript build + Vite build
-npm run lint             # ESLint
-npm run test             # Vitest
-npm run test:watch       # Vitest watch
-npm run test:coverage    # Coverage
-npm run test:e2e         # Playwright E2E
-npm run test:smoke:e2e   # E2E smoke subset
-npm run typecheck:tests  # فحص أنواع شجرة الاختبارات (tsc -b يغطي src فقط)
-npm run catalog:sync     # إعادة توليد كتالوج السيارات
-npm run dist:win         # Windows NSIS installer
-```
-
-## البناء النهائي
-
-```bash
+$env:PARTFLOW_REQUIRE_SIGNING = "1"
 npm run dist:win
 ```
 
-الناتج يظهر داخل:
-
-```text
-release/
-```
-
-اسم المثبت يعتمد على `productName` و `version` في `package.json`:
-
-```text
-PartFlow-10.0.7-Setup.exe
-```
-
-البناء يستخدم:
-
-- `scripts/prepare-dist-win.cjs`
-- `electron-builder`
-- `scripts/electron-builder-after-pack.cjs`
-- `scripts/sign-win.cjs`
-- شهادة توقيع Windows ببصمة `E950B2D3C22831B0EDE52E0F69D7C0C422BCBE02`
-
-## License Studio
-
-أدوات التفعيل موجودة في المشروع المرافق:
-
-```text
-../autoparts-license-studio/
-```
-
-أوامر متاحة من هنا:
-
-```bash
+تُحفظ حزمة الإخراج في `release/` باسم `PartFlow-11.0.0-Setup.exe` (وتمر عبر `scripts/prepare-dist-win.cjs` → `electron-builder` → `scripts/electron-builder-after-pack.cjs` → `scripts/sign-win.cjs` مع التحقق من بصمة مفتاح ترخيص `rc.16` `d91dd950...` وتوقيع `SHA-256` مع ختم زمني `DigiCert`).
+لإصدار التراخيص من المشروع المرافق (`../autoparts-license-studio`):
+```powershell
 npm run license:studio
 npm run license:generate -- --help
-npm run license:init
 ```
 
-مثال إصدار سيريال بباقة:
+---
 
-```powershell
-npm run license:generate -- ^
-  --machine APW-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX ^
-  --months 12 ^
-  --warranty-months 12 ^
-  --plan pro ^
-  --features salesInvoices,purchaseInvoices,products,inventory,customers,suppliers,cashbox,returns,reports,dues
-```
-
-> توليد زوج مفاتيح جديد يبطّل السيريالات القديمة ويتطلب تحديث المفتاح العام وإعادة بناء التطبيق.
-
-## بنية المشروع
+## بنية المستودع والتوثيق
 
 ```text
-autoparts-inventory-system/
-├── .github/      GitHub Actions و PR/Issue templates
-├── build/        أيقونات التطبيق والمثبت
-├── docs/         توثيق تركيب العميل
-├── electron/     Electron main/preload/print/license/storage/backup
-├── public/       أصول ثابتة للواجهة
-├── scripts/      سكربتات البناء والتوقيع
-├── src/          كود React/TypeScript
-├── tests/        Unit + component + integration + e2e
-└── package.json  الاعتماديات والسكريبتات وإعداد electron-builder
+PartFlow/
+├── .github/workflows/       # CI / Nightly / Windows Release EXE
+├── build/                   # أيقونات التطبيق وملفات Linux AppArmor
+├── docs/
+│   ├── SRS.md               # وثيقة مواصفات متطلبات النظام الكاملة (SRS)
+│   ├── adr/                 # قرارات معمارية (ADR 001 LAN، ADR 002 أقساط/شيكات، ADR 003 وحدات/طباعة)
+│   ├── updates/             # سجل المرشحات وتقارير المطابقة مع سهل (rc.17 → rc.25)
+│   └── client-installation-guide-ar.md
+├── electron/                # 67 وحدة Main Process (SQLCipher، IPC، LAN، فواتير إلكترونية، سهل، طباعة، ترخيص)
+├── scripts/                 # سكربتات البناء والتوقيع وفحوصات الدخان الأصلية
+├── src/                     # 66 صفحة React و15 وحدة features و15 سياق store
+├── tests/                   # Unit + Component + Integration + Playwright Electron E2E
+├── AI_SYSTEM_CONTEXT.md     # الدليل الهندسي الشامل المخصص لوكلاء الذكاء الاصطناعي
+├── SYSTEM_IDENTITY.md       # بطاقة هوية النظام
+└── SECURITY.md              # سياسة الأمان والملفات الحساسة
 ```
 
-الكتالوج يُحدّث بالأمر `npm run catalog:sync`. راجع
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) لمصادر بيانات السيارات والشعارات،
-و[`docs/AUTOPARTS_IMPLEMENTATION_PLAN_AR.md`](docs/AUTOPARTS_IMPLEMENTATION_PLAN_AR.md)
-لخطة المنتج وقواعد القبول.
+---
 
-### ملفات محورية
+## ملفات حساسة لا تُرفع أبدًا
 
-| الملف | الغرض |
-| --- | --- |
-| `src/App.tsx` | تدفق التفعيل، الإعداد الأول، الدخول، والصفحات |
-| `src/types/index.ts` | نماذج البيانات الرئيسية |
-| `src/store/AppContext.tsx` | عمليات البيانات والحسابات والتخزين |
-| `src/store/_pure.ts` | دوال حسابية خالصة ومختبرة |
-| `src/lib/features.ts` | تعريف المميزات والباقات |
-| `src/lib/permissions.ts` | صلاحيات المستخدمين |
-| `src/lib/analytics.ts` | التحليلات المتقدمة |
-| `src/lib/xlsx.ts` | كاتب Excel داخلي بدون مكتبات خارجية |
-| `electron/main.cjs` | قاعدة البيانات، الترخيص، المصادقة، IPC، الطباعة، والنسخ الاحتياطي |
-| `electron/preload.cjs` | `window.desktopAPI` المسموح للواجهة |
-
-## الاختبارات
-
-```bash
-npm run lint
-npm run build
-npm run test
-npm run test:coverage
-npm run test:e2e
-```
-
-تصنيفات الاختبارات:
-
-- `tests/unit/`: دوال `src/lib` و `src/store/_pure.ts`.
-- `tests/component/`: مكونات وصفحات React داخل JSDOM.
-- `tests/integration/`: تدفقات بيانات كاملة عبر الـ store و IPC mocks.
-- `tests/e2e/`: تشغيل Electron عبر Playwright.
-
-## CI
-
-يوجد Workflow أساسي:
-
-- `.github/workflows/ci.yml`: lint + build + coverage.
-- `.github/workflows/nightly.yml`: regression suite يومي + E2E smoke.
-
-## تركيب العميل
-
-الدليل العربي للفنيين:
-
-```text
-docs/client-installation-guide-ar.md
-```
-
-حزمة التسليم الميداني تتضمن عادة:
-
-- مثبت Windows.
-- شهادة الناشر.
-- سكربت تثبيت الشهادة.
-- دليل تثبيت وتفعيل.
-
-## ملفات حساسة
-
-لا ترفع أو توزع عشوائيا:
-
-- `electron/license-public-key.cjs` الحقيقي إذا كان خاصا بالتوزيع.
-- `.license/`
-- `*.pfx`, `*.p12`, `*.pem`, `*.key`
-- قواعد بيانات العملاء.
-- ملفات backup.
-- سيريالات العملاء.
-- `release/`, `dist/`, `coverage/`, `test-results/`.
-
-## أول تشغيل
-
-لا توجد بيانات دخول افتراضية. عند أول تشغيل:
-
-1. يجب تفعيل النسخة بسيريال صالح.
-2. يتم إنشاء حساب المدير.
-3. يتم ضبط بيانات الشركة والخزينة ومجلدات النسخ الاحتياطي والفواتير.
-4. بعدها يبدأ الاستخدام من لوحة التحكم.
-
-## توثيق إضافي
-
-- [../SYSTEM_OVERVIEW.md](../SYSTEM_OVERVIEW.md): وصف شامل للمنظومة كلها.
-- [SECURITY.md](SECURITY.md): تفاصيل الأمان.
-- [docs/client-installation-guide-ar.md](docs/client-installation-guide-ar.md): دليل تركيب العميل.
-- [../autoparts-license-studio/README.md](../autoparts-license-studio/README.md): أداة التفعيل والترخيص المنفصلة.
-
-## التواصل
-
-| البند | التفاصيل |
-| --- | --- |
-| الشركة | Helpers Technologies |
-| واتساب | [+201118445625](https://wa.me/201118445625) |
-| الموقع | [helpers-tech.com](https://helpers-tech.com) |
-
-## الترخيص
-
-Proprietary. All rights reserved by Helpers Technologies.
+- `electron/license-public-key.cjs` الخاص بالتوزيع الفعلي (عند استخدام مفاتيح إنتاجية خاصة).
+- مجلد `.license/` أو أي مفاتيح خاصة `.pem` / `.pfx` أو قواعد بيانات عملاء حقيقية أو ملفات `.hwbak`.
