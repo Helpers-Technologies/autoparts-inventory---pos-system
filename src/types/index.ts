@@ -834,7 +834,91 @@ export type CashEntryType =
 
 export type PaymentMethod =
   // "other" and "bank" are retained only for historical records; new payments reject them.
-  "cash" | "bank" | "card" | "vodafone" | "instapay" | "other" | "credit";
+  "cash" | "bank" | "card" | "vodafone" | "instapay" | "cheque" | "other" | "credit";
+
+export interface InstallmentAllocation {
+  paymentOperationId: string;
+  amount: number;
+  date: string;
+  chequeId?: string;
+}
+
+export interface InstallmentItem {
+  id: string;
+  sequence: number;
+  dueDate: string;
+  amount: number;
+  paidAmount: number;
+  remaining: number;
+  status: "pending" | "partial" | "paid" | "overdue" | "cancelled";
+  allocations: InstallmentAllocation[];
+}
+
+export interface InstallmentAdjustment {
+  id: string;
+  at: string;
+  reason: "sales_return" | "cheque_bounced" | "manual_reschedule";
+  returnId?: string;
+  chequeId?: string;
+  paymentOperationId?: string;
+  delta: number;
+  actorId: string;
+}
+
+export interface InstallmentSchedule {
+  id: string;
+  invoiceId: string;
+  invoiceNumber?: string;
+  customerId: string;
+  customerName: string;
+  branchId: string;
+  originalScheduledTotal: number;
+  items: InstallmentItem[];
+  adjustments: InstallmentAdjustment[];
+  createdByUserId: string;
+  createdByUserName: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ChequeStatus = "received" | "issued" | "deposited" | "cleared" | "bounced" | "cancelled";
+
+export interface ChequeHistoryEntry {
+  from?: ChequeStatus;
+  to: ChequeStatus;
+  at: string;
+  userId: string;
+  userName: string;
+  note?: string;
+}
+
+export interface ChequeRecord {
+  id: string;
+  direction: "incoming" | "outgoing";
+  chequeNumber: string;
+  bankName: string;
+  partyId: string;
+  partyName: string;
+  invoiceId?: string;
+  invoiceNumber?: string;
+  branchId: string;
+  amount: number;
+  issueDate: string;
+  dueDate: string;
+  status: ChequeStatus;
+  notes?: string;
+  clearedAt?: string;
+  bouncedAt?: string;
+  clearingOperationId?: string;
+  clearingCashEntryId?: string;
+  reversalOperationId?: string;
+  reversalCashEntryId?: string;
+  createdByUserId: string;
+  createdByUserName: string;
+  createdAt: string;
+  updatedAt: string;
+  history: ChequeHistoryEntry[];
+}
 
 export type ExpectedCollectionMethod = "cash" | "card" | "instapay" | "vodafone";
 

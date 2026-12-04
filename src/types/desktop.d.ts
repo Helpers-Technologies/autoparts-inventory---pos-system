@@ -151,6 +151,60 @@ declare global {
       platform: "electron";
       dataImport: import("./dataImport").DataImportApi;
       openingBalances: import("./dataImport").OpeningBalancesApi;
+      installments?: {
+        list: (filter?: { invoiceId?: string; customerId?: string }) => Promise<
+          { ok: true; schedules: import("./index").InstallmentSchedule[] } | { ok: false; error: string }
+        >;
+        createSchedule: (command: {
+          operationId: string;
+          invoiceId: string;
+          count?: number;
+          firstDueDate?: string;
+          intervalDays?: number;
+          customItems?: Array<{ dueDate: string; amount: number }>;
+        }) => Promise<
+          { ok: true; schedule: import("./index").InstallmentSchedule; replayed?: boolean; revision?: number }
+          | { ok: false; error: string }
+        >;
+      };
+      cheques?: {
+        list: (filter?: { direction?: "incoming" | "outgoing"; status?: string; partyId?: string }) => Promise<
+          { ok: true; cheques: import("./index").ChequeRecord[] } | { ok: false; error: string }
+        >;
+        create: (command: {
+          operationId: string;
+          direction: "incoming" | "outgoing";
+          chequeNumber: string;
+          bankName: string;
+          partyId: string;
+          partyName?: string;
+          invoiceId?: string;
+          branchId?: string;
+          amount: number;
+          issueDate?: string;
+          dueDate: string;
+          notes?: string;
+        }) => Promise<
+          { ok: true; cheque: import("./index").ChequeRecord; replayed?: boolean; revision?: number }
+          | { ok: false; error: string }
+        >;
+        deposit: (command: { operationId: string; chequeId: string; note?: string }) => Promise<
+          { ok: true; cheque: import("./index").ChequeRecord; replayed?: boolean; revision?: number }
+          | { ok: false; error: string }
+        >;
+        clear: (command: { operationId: string; chequeId: string; note?: string }) => Promise<
+          { ok: true; cheque: import("./index").ChequeRecord; replayed?: boolean; revision?: number }
+          | { ok: false; error: string }
+        >;
+        bounce: (command: { operationId: string; chequeId: string; note?: string }) => Promise<
+          { ok: true; cheque: import("./index").ChequeRecord; replayed?: boolean; revision?: number }
+          | { ok: false; error: string }
+        >;
+        cancel: (command: { operationId: string; chequeId: string; note?: string }) => Promise<
+          { ok: true; cheque: import("./index").ChequeRecord; replayed?: boolean; revision?: number }
+          | { ok: false; error: string }
+        >;
+      };
       /**
        * True only inside the hidden renderer that the main process spawns to
        * render a document for PDF export. That window is authorized by the

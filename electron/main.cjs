@@ -1,4 +1,4 @@
-const { splitSalesTender, moneySubtract, moneyMultiply, moneySum } = require("./decimal-money.cjs");
+const { splitSalesTender, moneyAdd, moneySubtract, moneyMultiply, moneySum } = require("./decimal-money.cjs");
 const { calculateDeliverySettlement } = require("./delivery-settlement.cjs");
 const { assertMoney } = require("./money-safety.cjs");
 const path = require("node:path");
@@ -6509,6 +6509,22 @@ function registerIpc() {
               cashEntries: readEffectiveCollection("cashEntries"),
               postedEntries: readEffectiveCollection("cashEntries", allowed),
             });
+            // ADR 002: keep linked installment schedule synchronized with settled remaining debt
+            const schedules = readEffectiveCollection("installmentSchedules");
+            const schedIdx = schedules.findIndex(item => item.invoiceId === document.originalInvoiceId);
+            if (schedIdx !== -1) {
+              const { applyReturnToSchedule } = require("./installments-cheques.cjs");
+              const { schedule: nextSchedule, reduced } = applyReturnToSchedule(schedules[schedIdx], {
+                returnId: document.id,
+                newInvoiceRemaining: settled.remaining,
+                actorId: mutationUser.id,
+                at: new Date().toISOString(),
+              });
+              if (reduced > 0) {
+                const nextSchedules = schedules.map((item, idx) => (idx === schedIdx ? nextSchedule : item));
+                getStmtSet().run(`${STORE_PREFIX}installmentSchedules`, JSON.stringify(nextSchedules), new Date().toISOString());
+              }
+            }
           }
           receipt = { entity, documentId };
         }
@@ -6774,6 +6790,23 @@ function registerIpc() {
           for (const [collection, stage] of [[name, "after_invoice"], ["cashEntries", "after_cash"], ["auditLogs", "after_audit"]]) {
             for (const [key, value] of Object.entries(allowed)) if (key === STORE_PREFIX + collection || key.startsWith(STORE_PREFIX + collection + "#")) getStmtSet().run(key, value, timestamp);
             point(stage);
+          }
+          // ADR 002: allocate recorded sale payment into linked installment schedule in the same IMMEDIATE transaction
+          if (paymentKind === "sale") {
+            const schedules = readEffectiveCollection("installmentSchedules");
+            const schedIdx = schedules.findIndex(item => item.invoiceId === invoice.id);
+            if (schedIdx !== -1) {
+              const { allocatePaymentToSchedule } = require("./installments-cheques.cjs");
+              const { schedule: nextSchedule, allocated } = allocatePaymentToSchedule(schedules[schedIdx], {
+                amount: effectiveCommand.amount,
+                paymentOperationId: effectiveCommand.operationId,
+                date: timestamp,
+              });
+              if (allocated > 0) {
+                const nextSchedules = schedules.map((item, idx) => (idx === schedIdx ? nextSchedule : item));
+                getStmtSet().run(`${STORE_PREFIX}installmentSchedules`, JSON.stringify(nextSchedules), timestamp);
+              }
+            }
           }
           queryProjection.syncChangedEntities(db, allowed, previous);
           for (const collection of [name, "cashEntries"]) {
@@ -7584,6 +7617,539 @@ function registerIpc() {
       if (!result.replayed) financialRevision += 1;
       return { ...result, revision: financialRevision };
     } catch (error) { return { ok: false, error: error.message || "opening_settlement_failed" }; }
+  });
+
+  // ── ADR 002: Installment Schedules & Cheques (Atomic + Idempotent) ────────
+  ipcMain.handle("installments:list", (event, filter = {}) => {
+    const user = getSessionUser(event);
+    if (!user || !sessionCanViewModule(event, "salesInvoices")) return { ok: false, error: "not_authorized" };
+    const { withComputedOverdueStatus } = require("./installments-cheques.cjs");
+    const scope = assignedBranchId(user);
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const schedules = readEffectiveCollection("installmentSchedules")
+      .filter((s) => (!scope || !s.branchId || s.branchId === scope) &&
+        (!filter?.invoiceId || s.invoiceId === filter.invoiceId) &&
+        (!filter?.customerId || s.customerId === filter.customerId))
+      .map((s) => withComputedOverdueStatus(s, todayIso));
+    return { ok: true, schedules };
+  });
+
+  ipcMain.handle("installments:create-schedule", (event, command = {}) => {
+    if (!sessionCanMutateModule(event, "salesInvoices", "edit") && !sessionCanMutateModule(event, "salesInvoices", "receive")) {
+      return { ok: false, error: "not_authorized" };
+    }
+    const user = getSessionUser(event);
+    if (!user) return { ok: false, error: "not_authorized" };
+    try {
+      const {
+        assertOperationId,
+        createInstallmentSchedule,
+        lookupOperation,
+        recordOperation,
+      } = require("./installments-cheques.cjs");
+      const opId = assertOperationId(command?.operationId);
+      const invoiceId = String(command?.invoiceId || "").trim();
+      if (!invoiceId) throw new Error("invoice_not_found");
+      const db = openDatabase();
+      const identity = JSON.stringify({
+        invoiceId,
+        count: command?.count ?? null,
+        firstDueDate: command?.firstDueDate ?? null,
+        intervalDays: command?.intervalDays ?? 30,
+        customItems: command?.customItems ?? null,
+        actorId: user.id,
+      });
+      const result = db.transaction(() => {
+        const prior = lookupOperation(db, opId, "installments:create-schedule", identity);
+        if (prior) return { ok: true, replayed: true, schedule: prior.schedule };
+
+        const invoice = readEffectiveCollection("salesInvoices").find((inv) => inv.id === invoiceId);
+        if (!invoice) throw new Error("invoice_not_found");
+        requireBranchAccess(user, invoice.branchId);
+
+        const schedules = readEffectiveCollection("installmentSchedules");
+        if (schedules.some((s) => s.invoiceId === invoice.id)) {
+          throw new Error("installment_schedule_already_exists");
+        }
+        const now = new Date().toISOString();
+        const schedule = createInstallmentSchedule({
+          invoice,
+          count: command?.count,
+          firstDueDate: command?.firstDueDate,
+          intervalDays: command?.intervalDays ?? 30,
+          customItems: command?.customItems,
+          actor: user,
+          now,
+        });
+        const rows = {
+          [`${STORE_PREFIX}installmentSchedules`]: JSON.stringify([schedule, ...schedules]),
+        };
+        appendChunkedRows("auditLogs", [{
+          id: `audit_${crypto.randomUUID()}`,
+          action: "invoice_sale_updated",
+          entityLabel: invoice.invoiceNumber || invoice.id,
+          userId: user.id,
+          userName: user.name,
+          timestamp: now,
+          details: `جدولة ${schedule.items.length} أقساط بإجمالي ${schedule.originalScheduledTotal}`,
+        }], rows);
+        persistStockOperation(db, rows, now);
+        recordOperation(db, opId, "installments:create-schedule", identity, { schedule }, now);
+        return { ok: true, replayed: false, schedule };
+      }).immediate();
+      if (!result.replayed) financialRevision += 1;
+      return { ...result, revision: financialRevision };
+    } catch (error) {
+      return { ok: false, error: error?.message || "installment_schedule_failed" };
+    }
+  });
+
+  ipcMain.handle("cheques:list", (event, filter = {}) => {
+    const user = getSessionUser(event);
+    if (!user || (!sessionCanViewModule(event, "salesInvoices") && !sessionCanViewModule(event, "purchaseInvoices") && !sessionCanViewModule(event, "cashbox"))) {
+      return { ok: false, error: "not_authorized" };
+    }
+    const scope = assignedBranchId(user);
+    const cheques = readEffectiveCollection("cheques").filter((c) =>
+      (!scope || !c.branchId || c.branchId === scope) &&
+      (!filter?.direction || c.direction === filter.direction) &&
+      (!filter?.status || c.status === filter.status) &&
+      (!filter?.partyId || c.partyId === filter.partyId),
+    );
+    return { ok: true, cheques };
+  });
+
+  ipcMain.handle("cheques:create", (event, command = {}) => {
+    const user = getSessionUser(event);
+    const direction = command?.direction;
+    if (!user || !["incoming", "outgoing"].includes(direction)) return { ok: false, error: "invalid_cheque_direction" };
+    const allowed = direction === "incoming"
+      ? sessionCanMutateModule(event, "salesInvoices", "receive")
+      : sessionCanMutateModule(event, "purchaseInvoices", "pay");
+    if (!allowed) return { ok: false, error: "not_authorized" };
+    try {
+      const { assertOperationId, createChequeRecord, lookupOperation, recordOperation } = require("./installments-cheques.cjs");
+      const opId = assertOperationId(command?.operationId);
+      const branchId = String(command?.branchId || assignedBranchId(user) || readEffectiveCollection("branches").find((b) => b.isMain)?.id || "main");
+      requireBranchAccess(user, branchId);
+      const db = openDatabase();
+      const identity = JSON.stringify({
+        direction,
+        chequeNumber: String(command?.chequeNumber || "").trim(),
+        bankName: String(command?.bankName || "").trim(),
+        partyId: String(command?.partyId || "").trim(),
+        invoiceId: String(command?.invoiceId || "").trim(),
+        branchId,
+        amount: Number(command?.amount),
+        dueDate: command?.dueDate,
+        actorId: user.id,
+      });
+      const result = db.transaction(() => {
+        const prior = lookupOperation(db, opId, "cheques:create", identity);
+        if (prior) return { ok: true, replayed: true, cheque: prior.cheque };
+
+        let invoiceNumber = "";
+        if (command?.invoiceId) {
+          const invCollection = direction === "incoming" ? "salesInvoices" : "purchaseInvoices";
+          const inv = readEffectiveCollection(invCollection).find((item) => item.id === command.invoiceId);
+          if (!inv) throw new Error("invoice_not_found");
+          requireBranchAccess(user, inv.branchId);
+          invoiceNumber = inv.invoiceNumber || "";
+        }
+        const now = new Date().toISOString();
+        const cheque = createChequeRecord({
+          ...command,
+          branchId,
+          invoiceNumber,
+          actor: user,
+          now,
+        });
+        const cheques = readEffectiveCollection("cheques");
+        const rows = { [`${STORE_PREFIX}cheques`]: JSON.stringify([cheque, ...cheques]) };
+        appendChunkedRows("auditLogs", [{
+          id: `audit_${crypto.randomUUID()}`,
+          action: direction === "incoming" ? "invoice_sale_updated" : "invoice_purchase_updated",
+          entityLabel: `شيك ${cheque.chequeNumber}`,
+          userId: user.id,
+          userName: user.name,
+          timestamp: now,
+          details: `تسجيل شيك ${direction === "incoming" ? "وارد" : "صادر"} بمبلغ ${cheque.amount} استحقاق ${cheque.dueDate}`,
+        }], rows);
+        persistStockOperation(db, rows, now);
+        recordOperation(db, opId, "cheques:create", identity, { cheque }, now);
+        return { ok: true, replayed: false, cheque };
+      }).immediate();
+      if (!result.replayed) financialRevision += 1;
+      return { ...result, revision: financialRevision };
+    } catch (error) {
+      return { ok: false, error: error?.message || "cheque_create_failed" };
+    }
+  });
+
+  ipcMain.handle("cheques:deposit", (event, command = {}) => {
+    const user = getSessionUser(event);
+    if (!user || !sessionCanMutateModule(event, "salesInvoices", "receive")) return { ok: false, error: "not_authorized" };
+    try {
+      const { assertOperationId, transitionChequeRecord, lookupOperation, recordOperation } = require("./installments-cheques.cjs");
+      const opId = assertOperationId(command?.operationId);
+      const chequeId = String(command?.chequeId || "").trim();
+      const db = openDatabase();
+      const identity = JSON.stringify({ chequeId, note: String(command?.note || "").trim(), actorId: user.id });
+      const result = db.transaction(() => {
+        const prior = lookupOperation(db, opId, "cheques:deposit", identity);
+        if (prior) return { ok: true, replayed: true, cheque: prior.cheque };
+        const cheques = readEffectiveCollection("cheques");
+        const idx = cheques.findIndex((c) => c.id === chequeId);
+        if (idx === -1) throw new Error("cheque_not_found");
+        requireBranchAccess(user, cheques[idx].branchId);
+        const now = new Date().toISOString();
+        const next = transitionChequeRecord(cheques[idx], "deposited", {
+          actor: user,
+          at: now,
+          note: command?.note || "إيداع الشيك للتحصيل بالبنك",
+        });
+        const nextList = cheques.map((c, i) => (i === idx ? next : c));
+        const rows = { [`${STORE_PREFIX}cheques`]: JSON.stringify(nextList) };
+        persistStockOperation(db, rows, now);
+        recordOperation(db, opId, "cheques:deposit", identity, { cheque: next }, now);
+        return { ok: true, replayed: false, cheque: next };
+      }).immediate();
+      if (!result.replayed) financialRevision += 1;
+      return { ...result, revision: financialRevision };
+    } catch (error) {
+      return { ok: false, error: error?.message || "cheque_deposit_failed" };
+    }
+  });
+
+  ipcMain.handle("cheques:clear", (event, command = {}) => {
+    const user = getSessionUser(event);
+    if (!user) return { ok: false, error: "not_authorized" };
+    try {
+      const {
+        assertOperationId,
+        transitionChequeRecord,
+        allocatePaymentToSchedule,
+        lookupOperation,
+        recordOperation,
+      } = require("./installments-cheques.cjs");
+      const opId = assertOperationId(command?.operationId);
+      const chequeId = String(command?.chequeId || "").trim();
+      const db = openDatabase();
+      const identity = JSON.stringify({ chequeId, note: String(command?.note || "").trim(), actorId: user.id });
+      const result = db.transaction(() => {
+        const prior = lookupOperation(db, opId, "cheques:clear", identity);
+        if (prior) return { ok: true, replayed: true, ...prior };
+
+        const cheques = readEffectiveCollection("cheques");
+        const idx = cheques.findIndex((c) => c.id === chequeId);
+        if (idx === -1) throw new Error("cheque_not_found");
+        const cheque = cheques[idx];
+        requireBranchAccess(user, cheque.branchId);
+        const incoming = cheque.direction === "incoming";
+        const allowed = incoming
+          ? sessionCanMutateModule(event, "salesInvoices", "receive")
+          : sessionCanMutateModule(event, "purchaseInvoices", "pay");
+        if (!allowed) throw new Error("not_authorized");
+
+        const now = new Date().toISOString();
+        const dateIso = now.slice(0, 10);
+        const rows = {};
+        let updatedInvoice = null;
+        let updatedSchedule = null;
+
+        if (cheque.invoiceId) {
+          const invCollection = incoming ? "salesInvoices" : "purchaseInvoices";
+          const invoice = readEffectiveCollection(invCollection).find((inv) => inv.id === cheque.invoiceId);
+          if (!invoice) throw new Error("invoice_not_found");
+          if (invoice.cancelled) throw new Error("invoice_cancelled");
+          requireBranchAccess(user, invoice.branchId);
+          const applied = Math.min(cheque.amount, invoice.remaining);
+          const over = moneySubtract(cheque.amount, applied);
+          const nextRemaining = Math.max(0, moneySubtract(invoice.remaining, applied));
+          const logEntry = {
+            id: `pay_${opId}`,
+            date: now,
+            amount: cheque.amount,
+            paymentMethod: "cheque",
+            notes: `تحصيل شيك رقم ${cheque.chequeNumber} (${cheque.bankName})`,
+            recordedByUserId: user.id,
+            operationId: opId,
+            chequeId: cheque.id,
+          };
+          if (incoming) {
+            updatedInvoice = {
+              ...invoice,
+              amountReceived: moneyAdd(invoice.amountReceived ?? 0, applied),
+              remaining: nextRemaining,
+              overpayment: moneyAdd(invoice.overpayment ?? 0, over),
+              status: nextRemaining === 0 ? "paid" : "partial",
+              paymentLog: [...(invoice.paymentLog ?? []), logEntry],
+              updatedAt: now,
+            };
+          } else {
+            updatedInvoice = {
+              ...invoice,
+              amountPaid: moneyAdd(invoice.amountPaid ?? 0, applied),
+              remaining: nextRemaining,
+              status: nextRemaining === 0 ? "paid" : "partial",
+              paymentLog: [...(invoice.paymentLog ?? []), logEntry],
+              updatedAt: now,
+            };
+          }
+          updateCanonicalRecords(invCollection, new Map([[updatedInvoice.id, updatedInvoice]]), rows);
+
+          if (incoming) {
+            const schedules = readEffectiveCollection("installmentSchedules");
+            const sIdx = schedules.findIndex((s) => s.invoiceId === updatedInvoice.id);
+            if (sIdx !== -1) {
+              const allocRes = allocatePaymentToSchedule(schedules[sIdx], {
+                amount: cheque.amount,
+                paymentOperationId: opId,
+                date: now,
+                chequeId: cheque.id,
+              });
+              updatedSchedule = allocRes.schedule;
+              rows[`${STORE_PREFIX}installmentSchedules`] = JSON.stringify(
+                schedules.map((s, i) => (i === sIdx ? updatedSchedule : s)),
+              );
+            }
+          }
+        }
+
+        const cashEntry = {
+          id: `chqcash_${opId}`,
+          amount: incoming ? cheque.amount : -cheque.amount,
+          type: incoming ? "sales-receipt" : "purchase-payment",
+          date: dateIso,
+          createdAt: now,
+          description: `${incoming ? "تحصيل شيك وارد" : "صرف شيك صادر"} رقم ${cheque.chequeNumber} (${cheque.bankName})`,
+          branchId: cheque.branchId,
+          shiftId: postingShift(user, cheque.branchId),
+          referenceId: cheque.invoiceId || cheque.id,
+          createdByUserId: user.id,
+          paymentMethod: "cheque",
+        };
+        appendChunkedRows("cashEntries", [cashEntry], rows);
+        appendChunkedRows("auditLogs", [{
+          id: `chqaudit_${opId}`,
+          action: incoming ? "invoice_sale_updated" : "invoice_purchase_updated",
+          entityLabel: `شيك ${cheque.chequeNumber}`,
+          userId: user.id,
+          userName: user.name,
+          timestamp: now,
+          details: `تأكيد تسوية الشيك بمبلغ ${cheque.amount}`,
+        }], rows);
+
+        const nextCheque = transitionChequeRecord(cheque, "cleared", {
+          actor: user,
+          at: now,
+          note: command?.note || "تم التحصيل والتسوية البنكية",
+          extra: {
+            clearedAt: now,
+            clearingOperationId: opId,
+            clearingCashEntryId: cashEntry.id,
+          },
+        });
+        rows[`${STORE_PREFIX}cheques`] = JSON.stringify(cheques.map((c, i) => (i === idx ? nextCheque : c)));
+        persistStockOperation(db, rows, now);
+        const receipt = { cheque: nextCheque, invoice: updatedInvoice, schedule: updatedSchedule, cashEntry };
+        recordOperation(db, opId, "cheques:clear", identity, receipt, now);
+        return { ok: true, replayed: false, ...receipt };
+      }).immediate();
+      if (!result.replayed) financialRevision += 1;
+      return { ...result, revision: financialRevision };
+    } catch (error) {
+      return { ok: false, error: error?.message || "cheque_clear_failed" };
+    }
+  });
+
+  ipcMain.handle("cheques:bounce", (event, command = {}) => {
+    const user = getSessionUser(event);
+    if (!user) return { ok: false, error: "not_authorized" };
+    try {
+      const {
+        assertOperationId,
+        transitionChequeRecord,
+        reversePaymentFromSchedule,
+        lookupOperation,
+        recordOperation,
+      } = require("./installments-cheques.cjs");
+      const opId = assertOperationId(command?.operationId);
+      const chequeId = String(command?.chequeId || "").trim();
+      const db = openDatabase();
+      const identity = JSON.stringify({ chequeId, note: String(command?.note || "").trim(), actorId: user.id });
+      const result = db.transaction(() => {
+        const prior = lookupOperation(db, opId, "cheques:bounce", identity);
+        if (prior) return { ok: true, replayed: true, ...prior };
+
+        const cheques = readEffectiveCollection("cheques");
+        const idx = cheques.findIndex((c) => c.id === chequeId);
+        if (idx === -1) throw new Error("cheque_not_found");
+        const cheque = cheques[idx];
+        requireBranchAccess(user, cheque.branchId);
+        const incoming = cheque.direction === "incoming";
+        const allowed = incoming
+          ? sessionCanMutateModule(event, "salesInvoices", "receive")
+          : sessionCanMutateModule(event, "purchaseInvoices", "pay");
+        if (!allowed) throw new Error("not_authorized");
+
+        const now = new Date().toISOString();
+        const dateIso = now.slice(0, 10);
+        const rows = {};
+        let updatedInvoice = null;
+        let updatedSchedule = null;
+        let reversalCashEntry = null;
+
+        if (cheque.status === "cleared") {
+          reversalCashEntry = {
+            id: `chqrev_${opId}`,
+            amount: incoming ? -cheque.amount : cheque.amount,
+            type: "adjustment",
+            date: dateIso,
+            createdAt: now,
+            description: `عكس تسوية شيك مرتد رقم ${cheque.chequeNumber} (${cheque.bankName})`,
+            branchId: cheque.branchId,
+            shiftId: postingShift(user, cheque.branchId),
+            referenceId: cheque.invoiceId || cheque.id,
+            createdByUserId: user.id,
+            paymentMethod: "cheque",
+          };
+          appendChunkedRows("cashEntries", [reversalCashEntry], rows);
+
+          if (cheque.invoiceId) {
+            const invCollection = incoming ? "salesInvoices" : "purchaseInvoices";
+            const invoice = readEffectiveCollection(invCollection).find((inv) => inv.id === cheque.invoiceId);
+            if (invoice) {
+              const revLog = {
+                id: `rev_${opId}`,
+                date: now,
+                amount: -cheque.amount,
+                paymentMethod: "cheque",
+                notes: `عكس شيك مرتد رقم ${cheque.chequeNumber}`,
+                recordedByUserId: user.id,
+                operationId: opId,
+                chequeId: cheque.id,
+              };
+              if (incoming) {
+                const overUndo = Math.min(cheque.amount, invoice.overpayment ?? 0);
+                const recUndo = moneySubtract(cheque.amount, overUndo);
+                const nextReceived = Math.max(0, moneySubtract(invoice.amountReceived ?? 0, recUndo));
+                const nextOver = Math.max(0, moneySubtract(invoice.overpayment ?? 0, overUndo));
+                const nextRemaining = moneyAdd(invoice.remaining ?? 0, recUndo);
+                updatedInvoice = {
+                  ...invoice,
+                  amountReceived: nextReceived,
+                  overpayment: nextOver,
+                  remaining: nextRemaining,
+                  status: nextRemaining === 0 ? "paid" : nextReceived === 0 ? "unpaid" : "partial",
+                  paymentLog: [...(invoice.paymentLog ?? []), revLog],
+                  updatedAt: now,
+                };
+              } else {
+                const nextPaid = Math.max(0, moneySubtract(invoice.amountPaid ?? 0, cheque.amount));
+                const nextRemaining = moneyAdd(invoice.remaining ?? 0, cheque.amount);
+                updatedInvoice = {
+                  ...invoice,
+                  amountPaid: nextPaid,
+                  remaining: nextRemaining,
+                  status: nextRemaining === 0 ? "paid" : nextPaid === 0 ? "unpaid" : "partial",
+                  paymentLog: [...(invoice.paymentLog ?? []), revLog],
+                  updatedAt: now,
+                };
+              }
+              updateCanonicalRecords(invCollection, new Map([[updatedInvoice.id, updatedInvoice]]), rows);
+
+              if (incoming && cheque.clearingOperationId) {
+                const schedules = readEffectiveCollection("installmentSchedules");
+                const sIdx = schedules.findIndex((s) => s.invoiceId === updatedInvoice.id);
+                if (sIdx !== -1) {
+                  const revRes = reversePaymentFromSchedule(schedules[sIdx], cheque.clearingOperationId, {
+                    reason: "cheque_bounced",
+                    chequeId: cheque.id,
+                    actorId: user.id,
+                    at: now,
+                  });
+                  updatedSchedule = revRes.schedule;
+                  rows[`${STORE_PREFIX}installmentSchedules`] = JSON.stringify(
+                    schedules.map((s, i) => (i === sIdx ? updatedSchedule : s)),
+                  );
+                }
+              }
+            }
+          }
+        }
+
+        appendChunkedRows("auditLogs", [{
+          id: `chqbounce_${opId}`,
+          action: incoming ? "invoice_sale_updated" : "invoice_purchase_updated",
+          entityLabel: `شيك ${cheque.chequeNumber}`,
+          userId: user.id,
+          userName: user.name,
+          timestamp: now,
+          details: cheque.status === "cleared"
+            ? `ارتداد شيك بعد التسوية وعكس مبلغ ${cheque.amount}`
+            : `تسجيل ارتداد شيك قبل التسوية (${cheque.amount})`,
+        }], rows);
+
+        const nextCheque = transitionChequeRecord(cheque, "bounced", {
+          actor: user,
+          at: now,
+          note: command?.note || "شيك مرتد",
+          extra: {
+            bouncedAt: now,
+            ...(reversalCashEntry ? { reversalOperationId: opId, reversalCashEntryId: reversalCashEntry.id } : {}),
+          },
+        });
+        rows[`${STORE_PREFIX}cheques`] = JSON.stringify(cheques.map((c, i) => (i === idx ? nextCheque : c)));
+        persistStockOperation(db, rows, now);
+        const receipt = { cheque: nextCheque, invoice: updatedInvoice, schedule: updatedSchedule, reversalCashEntry };
+        recordOperation(db, opId, "cheques:bounce", identity, receipt, now);
+        return { ok: true, replayed: false, ...receipt };
+      }).immediate();
+      if (!result.replayed) financialRevision += 1;
+      return { ...result, revision: financialRevision };
+    } catch (error) {
+      return { ok: false, error: error?.message || "cheque_bounce_failed" };
+    }
+  });
+
+  ipcMain.handle("cheques:cancel", (event, command = {}) => {
+    const user = getSessionUser(event);
+    if (!user) return { ok: false, error: "not_authorized" };
+    try {
+      const { assertOperationId, transitionChequeRecord, lookupOperation, recordOperation } = require("./installments-cheques.cjs");
+      const opId = assertOperationId(command?.operationId);
+      const chequeId = String(command?.chequeId || "").trim();
+      const db = openDatabase();
+      const identity = JSON.stringify({ chequeId, note: String(command?.note || "").trim(), actorId: user.id });
+      const result = db.transaction(() => {
+        const prior = lookupOperation(db, opId, "cheques:cancel", identity);
+        if (prior) return { ok: true, replayed: true, cheque: prior.cheque };
+        const cheques = readEffectiveCollection("cheques");
+        const idx = cheques.findIndex((c) => c.id === chequeId);
+        if (idx === -1) throw new Error("cheque_not_found");
+        requireBranchAccess(user, cheques[idx].branchId);
+        const incoming = cheques[idx].direction === "incoming";
+        const allowed = incoming
+          ? sessionCanMutateModule(event, "salesInvoices", "receive")
+          : sessionCanMutateModule(event, "purchaseInvoices", "pay");
+        if (!allowed) throw new Error("not_authorized");
+        const now = new Date().toISOString();
+        const next = transitionChequeRecord(cheques[idx], "cancelled", {
+          actor: user,
+          at: now,
+          note: command?.note || "إلغاء شيك قبل التحصيل",
+        });
+        const rows = { [`${STORE_PREFIX}cheques`]: JSON.stringify(cheques.map((c, i) => (i === idx ? next : c))) };
+        persistStockOperation(db, rows, now);
+        recordOperation(db, opId, "cheques:cancel", identity, { cheque: next }, now);
+        return { ok: true, replayed: false, cheque: next };
+      }).immediate();
+      if (!result.replayed) financialRevision += 1;
+      return { ...result, revision: financialRevision };
+    } catch (error) {
+      return { ok: false, error: error?.message || "cheque_cancel_failed" };
+    }
   });
 
   function persistedStockRows(db, names) {
