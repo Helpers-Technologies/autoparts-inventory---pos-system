@@ -138,7 +138,7 @@ export interface LanPairingResult {
 }
 
 export interface LanRemoteRevisionEvent {
-  type: "revision";
+  type: "revision" | "resync";
   financialRevision: number;
   channel: string;
   sourceTerminalId: string;

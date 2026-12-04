@@ -16,6 +16,9 @@ export function translateLanError(code?: string | null): string {
       return "محاولات ربط كثيرة متتالية. انتظر دقيقة واحدة ثم حاول مجددًا.";
     case "lan_tls_fingerprint_mismatch":
       return "فشل التحقق الأمني من شهادة السيرفر الرئيسي (بصمة TLS غير مطابقة).";
+    case "lan_safe_storage_unavailable":
+    case "lan_cert_safe_storage_unavailable":
+      return "تعذّر فتح التخزين المشفّر على هذا الجهاز. أعد المحاولة من حساب Windows نفسه.";
     case "lan_host_unreachable":
       return "تعذر الوصول إلى الجهاز الرئيسي على الشبكة المحلية. تأكد من تشغيله واتصالك بنفس الشبكة.";
     case "terminal_revoked":

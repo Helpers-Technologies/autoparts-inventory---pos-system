@@ -2128,7 +2128,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (!lan?.onRemoteRevision || !auth.isAuthenticated) return;
     let timer: number | null = null;
     let cancelled = false;
-    const unsub = lan.onRemoteRevision(() => {
+    const unsub = lan.onRemoteRevision((event) => {
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         timer = null;
@@ -2137,6 +2137,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
             (key) => !unloadedDeferredKeysRef.current.has(key),
           );
           try {
+            if (event.type === "resync" && !(await window.desktopAPI?.auth.getSession())?.ok) {
+              if (!cancelled) setIsLocked(true);
+              return;
+            }
             await refreshFinancialState();
             if (!cancelled && loadedBefore.length > 0) {
               await hydrateCollections(loadedBefore);

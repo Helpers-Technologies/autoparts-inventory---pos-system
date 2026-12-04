@@ -22,7 +22,7 @@ const OWNER_USERNAME = "lan_owner";
 const OWNER_PASSWORD = "Owner!Lan2026";
 
 test("E2E-LAN-001: real Host + Client Electron pairing, TLS sync, and immediate revocation", async () => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
 
   const hostHandle = await launchElectron({ isolatedProfile: true });
   let clientHandle: Awaited<ReturnType<typeof launchElectron>> | null = null;
@@ -92,7 +92,21 @@ test("E2E-LAN-001: real Host + Client Electron pairing, TLS sync, and immediate 
     const terminalId = hostList.terminals![0].id;
     expect(hostList.terminals![0].status).toBe("online");
 
-    // ── 4. Revoke Terminal from Host → Client immediately revoked ─────────
+      const port = startRes.host.port!;
+    expect((await hostWin.evaluate(() => window.desktopAPI!.lan!.stopHost())).ok).toBe(true);
+    await expect(clientWin.getByTestId("topbar-lan-pill")).toContainText("غير متصل بالرئيسي");
+    expect((await hostWin.evaluate((serverPort) =>
+      window.desktopAPI!.lan!.startHost({ port: serverPort, bindAddress: "127.0.0.1" }), port)).ok).toBe(true);
+    const unlock = clientWin.getByRole("button", { name: "فتح الجلسة" });
+    await expect(unlock).toBeVisible({ timeout: 20_000 });
+    await clientWin.locator('input[autocomplete="username"]').fill(OWNER_USERNAME);
+    await clientWin.locator('input[autocomplete="current-password"]').fill(OWNER_PASSWORD);
+    await unlock.click();
+    await expect(unlock).toBeHidden();
+    await expect(clientWin.getByTestId("topbar-lan-pill")).toContainText("نقطة بيع • متصل");
+    await expect.poll(() => clientWin.evaluate(async () => (await window.desktopAPI!.auth.getSession()).ok)).toBe(true);
+
+  // ── 4. Revoke Terminal from Host → Client immediately revoked ─────────
     const revokeRes = await hostWin.evaluate(async (id: string) => {
       return window.desktopAPI!.lan!.revokeTerminal(id);
     }, terminalId);

@@ -2,6 +2,7 @@
 
 const crypto = require("node:crypto");
 const https = require("node:https");
+const tls = require("node:tls");
 const fs = require("node:fs");
 const path = require("node:path");
 const { loadOrCreateLanHostCert, normalizeFingerprint, listLocalIpv4Addresses } = require("./lan-cert.cjs");
@@ -195,6 +196,7 @@ function saveLanConfig(configPath, config, safeStorage) {
   const clone = JSON.parse(JSON.stringify(config || { mode: "standalone" }));
   if (clone.client && typeof clone.client.terminalSecret === "string") {
     const encrypted = Boolean(safeStorage?.isEncryptionAvailable());
+    if (safeStorage && !encrypted) throw new Error("lan_safe_storage_unavailable");
     if (encrypted) {
       clone.client.secretEncrypted = true;
       clone.client.secretData = safeStorage.encryptString(clone.client.terminalSecret).toString("base64");
@@ -273,7 +275,7 @@ function createLanHostController(deps) {
     return { ok: true, terminal };
   }
 
-  function purgeTerminalSessions(terminalId) {
+  function disconnectTerminal(terminalId, revoked = false) {
     for (const [token, info] of activeSessions.entries()) {
       if (info.terminalId === terminalId) {
         activeSessions.delete(token);
@@ -288,7 +290,7 @@ function createLanHostController(deps) {
     if (streams) {
       for (const res of streams) {
         try {
-          res.write(`event: revoked\ndata: ${JSON.stringify({ terminalId })}\n\n`);
+          if (revoked) res.write(`event: revoked\ndata: ${JSON.stringify({ terminalId })}\n\n`);
           res.end();
         } catch {
           // Ignore broken pipe
@@ -359,7 +361,7 @@ function createLanHostController(deps) {
       };
       writeTerminals(terminals);
     }
-    purgeTerminalSessions(terminalId);
+    disconnectTerminal(terminalId, true);
     return { ok: true, terminal: sanitizeTerminal(terminals[idx]) };
   }
 
@@ -546,7 +548,7 @@ function createLanHostController(deps) {
       }, SSE_HEARTBEAT_MS);
       if (typeof hb.unref === "function") hb.unref();
 
-      req.on("close", () => {
+      res.on("close", () => {
         clearInterval(hb);
         const current = sseClients.get(auth.terminal.id);
         if (current) {
@@ -558,8 +560,9 @@ function createLanHostController(deps) {
     }
 
     if (req.method === "POST" && url.pathname === "/api/lan/rpc") {
-      const auth = authenticateTerminalRequest(req);
-      if (!auth.ok) return sendJson(res, auth.status, { ok: false, error: auth.error });
+      // Check credentials again after reading the body. The terminal can be revoked while the request is arriving.
+      const initialAuth = authenticateTerminalRequest(req);
+      if (!initialAuth.ok) return sendJson(res, initialAuth.status, { ok: false, error: initialAuth.error });
 
       let body;
       try {
@@ -568,6 +571,8 @@ function createLanHostController(deps) {
         return sendJson(res, err.statusCode || 400, { ok: false, error: err.message });
       }
 
+      const auth = authenticateTerminalRequest(req);
+      if (!auth.ok) return sendJson(res, auth.status, { ok: false, error: auth.error });
       const channel = String(body?.channel || "").trim();
       const args = Array.isArray(body?.args) ? body.args : [];
       if (!LAN_ALLOWED_CHANNELS.has(channel)) {
@@ -581,17 +586,17 @@ function createLanHostController(deps) {
         sessionToken = "";
       }
 
-      if (!sessionEntry) {
-        if (!LAN_PRE_AUTH_CHANNELS.has(channel)) {
-          return sendJson(res, 401, { ok: false, error: "not_authenticated" });
-        }
+      if (!LAN_PRE_AUTH_CHANNELS.has(channel) && (!sessionEntry || !getSessionUserBySenderId(sessionEntry.senderId))) {
+        return sendJson(res, 401, { ok: false, error: "not_authenticated" });
+      }
+      if (!sessionEntry && channel === "auth:login") {
         sessionToken = crypto.randomBytes(24).toString("base64url");
-        const senderId = `lan:${auth.terminal.id}:${crypto.randomUUID().slice(0, 8)}`;
-        sessionEntry = { terminalId: auth.terminal.id, senderId, createdAt: Date.now() };
+        sessionEntry = { terminalId: auth.terminal.id, senderId: `lan:${auth.terminal.id}:${crypto.randomUUID()}` };
         activeSessions.set(sessionToken, sessionEntry);
       }
 
-      const syntheticEvent = makeSyntheticEvent(sessionEntry.senderId, auth.terminal);
+      const senderId = sessionEntry?.senderId;
+      const syntheticEvent = makeSyntheticEvent(senderId, auth.terminal);
 
       // Enforce branch restriction on commands that explicitly target a branchId
       if (auth.terminal.branchId && args[0] && typeof args[0] === "object") {
@@ -604,12 +609,16 @@ function createLanHostController(deps) {
       const revisionBefore = Number(getFinancialRevision?.() || 0);
       try {
         const result = await invokeHandler(channel, syntheticEvent, args);
+        if (sessionEntry && activeSessions.get(sessionToken) !== sessionEntry) {
+          clearSenderSession(senderId);
+          return sendJson(res, 401, { ok: false, error: "not_authenticated" });
+        }
 
         // Enforce terminal branch compatibility immediately after login / MFA
         if ((channel === "auth:login" || channel === "auth:verify-second-factor") && auth.terminal.branchId) {
-          const loggedInUser = getSessionUserBySenderId(sessionEntry.senderId);
+          const loggedInUser = getSessionUserBySenderId(senderId);
           if (loggedInUser && loggedInUser.role !== "owner" && loggedInUser.branchId && loggedInUser.branchId !== auth.terminal.branchId) {
-            clearSenderSession(sessionEntry.senderId);
+            clearSenderSession(senderId);
             activeSessions.delete(sessionToken);
             return sendJson(res, 403, {
               ok: false,
@@ -619,11 +628,12 @@ function createLanHostController(deps) {
           }
         }
 
-        if (channel === "auth:logout") {
+        const currentUser = senderId ? getSessionUserBySenderId(senderId) : null;
+        const keepLoginSession = Boolean(currentUser || result?.requiresSecondFactor || result?.requiresMfaEnrollment);
+        if (channel === "auth:logout" || (channel === "auth:login" && !keepLoginSession)) {
           activeSessions.delete(sessionToken);
+          if (senderId) clearSenderSession(senderId);
         }
-
-        const currentUser = getSessionUserBySenderId(sessionEntry.senderId);
         touchTerminal(auth.terminal.id, currentUser);
 
         const revisionAfter = Number(getFinancialRevision?.() || 0);
@@ -631,11 +641,14 @@ function createLanHostController(deps) {
           broadcastRevision({ channel, sourceTerminalId: auth.terminal.id });
         }
 
+        const scopedResult = channel.startsWith("auth:") && auth.terminal.branchId && result?.user
+          ? { ...result, user: { ...result.user, branchId: auth.terminal.branchId } }
+          : result;
         return sendJson(res, 200, {
           ok: true,
-          sessionToken: channel === "auth:logout" ? "" : sessionToken,
+          ...(channel === "auth:login" && keepLoginSession ? { sessionToken } : {}),
           financialRevision: revisionAfter,
-          result,
+          result: scopedResult,
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err || "lan_rpc_error");
@@ -701,9 +714,8 @@ function createLanHostController(deps) {
   }
 
   async function stop() {
-    for (const terminalId of [...sseClients.keys()]) {
-      purgeTerminalSessions(terminalId);
-    }
+    const terminals = new Set([...sseClients.keys(), ...Array.from(activeSessions.values(), entry => entry.terminalId)]);
+    for (const terminalId of terminals) disconnectTerminal(terminalId);
     pendingPairings.clear();
     if (!server) return { ok: true, running: false };
     const closing = server;
@@ -748,6 +760,29 @@ function createLanHostController(deps) {
  * Low-level TLS-pinned HTTPS request helper. Strictly enforces SHA-256 certificate
  * fingerprint pinning against the paired host's self-signed X.509 certificate.
  */
+function pinnedConnection(expected, timeoutMs) {
+  return ({ host, port }, callback) => {
+    const socket = tls.connect({ host, port, rejectUnauthorized: false, minVersion: "TLSv1.2" });
+    const timer = setTimeout(() => socket.destroy(new Error("lan_request_timeout")), timeoutMs);
+    const fail = (error) => {
+      clearTimeout(timer);
+      callback(error);
+    };
+    socket.once("error", fail);
+    socket.once("secureConnect", () => {
+      const actual = normalizeFingerprint(socket.getPeerCertificate()?.fingerprint256);
+      if (!actual || !safeEqualHex(actual, expected)) {
+        socket.destroy(new Error("lan_tls_fingerprint_mismatch"));
+        return;
+      }
+      clearTimeout(timer);
+      socket.removeListener("error", fail);
+      // Node queues the HTTP request until this verified socket is handed over.
+      callback(null, socket);
+    });
+  };
+}
+
 function pinnedHttpsRequest({ host, port, method, reqPath, headers = {}, body = null, expectedFingerprint, timeoutMs = 15_000 }) {
   const expected = normalizeFingerprint(expectedFingerprint);
   if (expected.length !== 64) {
@@ -768,17 +803,10 @@ function pinnedHttpsRequest({ host, port, method, reqPath, headers = {}, body = 
         method,
         path: reqPath,
         headers,
-        rejectUnauthorized: false,
-        checkServerIdentity: () => undefined,
+        createConnection: pinnedConnection(expected, timeoutMs),
         timeout: timeoutMs,
       },
       (res) => {
-        const peer = res.socket?.getPeerCertificate?.(true);
-        const actual = normalizeFingerprint(peer?.fingerprint256);
-        if (!actual || !safeEqualHex(actual, expected)) {
-          res.destroy();
-          return finish(reject, new Error("lan_tls_fingerprint_mismatch"));
-        }
         const chunks = [];
         res.on("data", (c) => chunks.push(c));
         res.on("end", () => {
@@ -794,16 +822,6 @@ function pinnedHttpsRequest({ host, port, method, reqPath, headers = {}, body = 
         res.on("error", (err) => finish(reject, err));
       },
     );
-
-    req.on("socket", (socket) => {
-      socket.once("secureConnect", () => {
-        const peer = socket.getPeerCertificate?.(true);
-        const actual = normalizeFingerprint(peer?.fingerprint256);
-        if (!actual || !safeEqualHex(actual, expected)) {
-          req.destroy(new Error("lan_tls_fingerprint_mismatch"));
-        }
-      });
-    });
 
     req.on("timeout", () => {
       req.destroy(new Error("lan_request_timeout"));
@@ -869,6 +887,7 @@ function createLanClient(config, callbacks = {}) {
   let status = "connecting"; // connecting | connected | reconnecting | offline | revoked
   let lastError = null;
   let lastRevision = 0;
+  let hasConnected = false;
   let stopped = false;
   let sseReq = null;
   let reconnectTimer = null;
@@ -900,14 +919,13 @@ function createLanClient(config, callbacks = {}) {
 
   function connectEvents() {
     if (stopped || status === "revoked") return;
-    if (sseReq) {
-      try {
-        sseReq.destroy();
-      } catch {
-        // Ignore
-      }
-      sseReq = null;
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
     }
+    const previous = sseReq;
+    sseReq = null;
+    previous?.destroy();
 
     const expected = normalizeFingerprint(config.fingerprint);
     const req = https.request(
@@ -921,15 +939,11 @@ function createLanClient(config, callbacks = {}) {
           Authorization: `Bearer ${config.terminalSecret}`,
           Accept: "text/event-stream",
         },
-        rejectUnauthorized: false,
-        checkServerIdentity: () => undefined,
+        createConnection: pinnedConnection(expected, 15_000),
       },
       (res) => {
-        const peer = res.socket?.getPeerCertificate?.(true);
-        const actual = normalizeFingerprint(peer?.fingerprint256);
-        if (!actual || !safeEqualHex(actual, expected)) {
+        if (sseReq !== req) {
           res.destroy();
-          setStatus("offline", "lan_tls_fingerprint_mismatch");
           return;
         }
         if (res.statusCode === 403) {
@@ -977,10 +991,14 @@ function createLanClient(config, callbacks = {}) {
             }
             if (eventName === "connected" || eventName === "revision") {
               const rev = Number(parsed?.financialRevision || 0);
-              if (rev > lastRevision) lastRevision = rev;
-              if (eventName === "revision") {
+              const refresh = eventName === "revision" || hasConnected;
+              lastRevision = rev;
+              hasConnected = true;
+              if (refresh) {
                 try {
-                  onRevision(parsed);
+                  onRevision(eventName === "connected"
+                    ? { type: "resync", financialRevision: rev, channel: "", sourceTerminalId: "host", at: new Date().toISOString() }
+                    : parsed);
                 } catch {
                   // Ignore callback errors
                 }
@@ -988,41 +1006,26 @@ function createLanClient(config, callbacks = {}) {
             }
           }
         });
-        res.on("end", () => {
-          if (!stopped && status !== "revoked") {
-            lastError = "lan_connection_closed";
-            scheduleReconnect();
-          }
-        });
-        res.on("error", (err) => {
-          if (!stopped && status !== "revoked") {
-            lastError = err?.message || "lan_connection_error";
-            scheduleReconnect();
-          }
+        res.on("error", (err) => { lastError = err.message; });
+        res.once("close", () => {
+          if (sseReq !== req || stopped || status === "revoked") return;
+          sseReq = null;
+          lastError ||= "lan_connection_closed";
+          scheduleReconnect();
         });
       },
     );
 
-    req.on("socket", (socket) => {
-      socket.once("secureConnect", () => {
-        const peer = socket.getPeerCertificate?.(true);
-        const actual = normalizeFingerprint(peer?.fingerprint256);
-        if (!actual || !safeEqualHex(actual, expected)) {
-          req.destroy(new Error("lan_tls_fingerprint_mismatch"));
-        }
-      });
-    });
-
     req.on("error", (err) => {
-      if (!stopped && status !== "revoked") {
-        lastError = err?.message || "lan_host_unreachable";
-        setStatus("offline", lastError);
-        scheduleReconnect();
-      }
+      if (sseReq !== req || stopped || status === "revoked") return;
+      sseReq = null;
+      lastError = err?.message || "lan_host_unreachable";
+      setStatus("offline", lastError);
+      if (lastError !== "lan_tls_fingerprint_mismatch") scheduleReconnect();
     });
 
-    req.end();
     sseReq = req;
+    req.end();
   }
 
   async function invoke(channel, args = [], options = {}) {
@@ -1036,7 +1039,8 @@ function createLanClient(config, callbacks = {}) {
       "X-PartFlow-Terminal-Id": config.terminalId,
       Authorization: `Bearer ${config.terminalSecret}`,
     };
-    if (sessionToken) headers["X-PartFlow-Session"] = sessionToken;
+    const requestSessionToken = sessionToken;
+    if (requestSessionToken) headers["X-PartFlow-Session"] = requestSessionToken;
 
     let res;
     try {
@@ -1056,6 +1060,9 @@ function createLanClient(config, callbacks = {}) {
       throw new Error(code);
     }
 
+    if (status === "revoked") throw new Error("terminal_revoked");
+    if (stopped) throw new Error("lan_client_changed");
+
     if (dropNextReply && (!dropNextReply.channel || dropNextReply.channel === channel)) {
       dropNextReply = null;
       setStatus("reconnecting", "lan_reply_dropped_after_commit");
@@ -1068,9 +1075,8 @@ function createLanClient(config, callbacks = {}) {
       throw new Error("terminal_revoked");
     }
 
-    if (res.body && typeof res.body.sessionToken === "string") {
-      sessionToken = res.body.sessionToken;
-    }
+    if (res.body && typeof res.body.sessionToken === "string") sessionToken = res.body.sessionToken;
+    if ((channel === "auth:logout" || res.statusCode === 401) && sessionToken === requestSessionToken) sessionToken = "";
     if (typeof res.body?.financialRevision === "number" && res.body.financialRevision > lastRevision) {
       lastRevision = res.body.financialRevision;
     }
@@ -1097,14 +1103,9 @@ function createLanClient(config, callbacks = {}) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
-    if (sseReq) {
-      try {
-        sseReq.destroy();
-      } catch {
-        // Ignore
-      }
-      sseReq = null;
-    }
+    const previous = sseReq;
+    sseReq = null;
+    previous?.destroy();
   }
 
   function getStatus() {

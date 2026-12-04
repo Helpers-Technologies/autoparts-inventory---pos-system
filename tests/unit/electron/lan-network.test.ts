@@ -362,9 +362,11 @@ describe("ADR 001 LAN Multi-Terminal protocol & acceptance gates", () => {
       { username: "owner", password: "Pass!1234" },
     ]);
     expect(ownerLogin.ok).toBe(true);
+    expect(ownerLogin.user.branchId).toBe("branch-cairo");
 
     const session = await cairoTerm.client.invoke("auth:get-session", []);
     expect(session.effectiveBranchId).toBe("branch-cairo");
+    expect(session.user.branchId).toBe("branch-cairo");
 
     // Owner on Cairo-pinned terminal CANNOT sell from branch-alex
     await expect(
@@ -378,6 +380,27 @@ describe("ADR 001 LAN Multi-Terminal protocol & acceptance gates", () => {
       { operationId: "op-same-branch", productId: "prod-oil-filter", quantity: 1, branchId: "branch-cairo", unitPrice: 125 },
     ]);
     expect(okSale.ok).toBe(true);
+  });
+
+  it("keeps devices paired after a host restart and clears every host session", async () => {
+    const { host, started, pairClient } = await createRealSqlLanHarness();
+    const streaming = await pairClient({ label: "streaming" });
+    const rpcOnly = await pairClient({ label: "rpc only" });
+    const login = [{ username: "owner", password: "Pass!1234" }];
+    await streaming.client.invoke("auth:login", login);
+    await rpcOnly.client.invoke("auth:login", login);
+    streaming.client.connectEvents();
+    await expect.poll(() => host.getStatus().onlineCount).toBe(1);
+
+    await host.stop();
+    expect(streaming.getRevokedCount()).toBe(0);
+    expect(host.listTerminals().every((terminal: { revokedAt: string | null }) => !terminal.revokedAt)).toBe(true);
+    await host.start({ port: started.port, bindAddress: "127.0.0.1" });
+    await expect(rpcOnly.client.invoke("storage:get-batch")).rejects.toThrow("not_authenticated");
+    await expect.poll(() => host.getStatus().onlineCount, { timeout: 5000 }).toBe(1);
+    await expect.poll(() => streaming.revisions).toHaveLength(1);
+    expect(streaming.revisions[0]).toMatchObject({ type: "resync" });
+    expect((await streaming.client.invoke("auth:login", login)).ok).toBe(true);
   });
 
   it("Gate 7: broadcasts live SSE revision events to other connected terminals on mutation & encrypts saved config", async () => {
@@ -406,6 +429,10 @@ describe("ADR 001 LAN Multi-Terminal protocol & acceptance gates", () => {
       encryptString: (s: string) => Buffer.from(`sealed:${s}`, "utf8"),
       decryptString: (b: Buffer) => b.toString("utf8").replace(/^sealed:/, ""),
     };
+    const missingEncryption = { ...mockSafe, isEncryptionAvailable: () => false };
+    expect(() => saveLanConfig(cfgPath, { mode: "client", client: termA.paired }, missingEncryption))
+      .toThrow("lan_safe_storage_unavailable");
+    expect(fs.existsSync(cfgPath)).toBe(false);
     saveLanConfig(cfgPath, { mode: "client", client: termA.paired }, mockSafe);
     const rawText = fs.readFileSync(cfgPath, "utf8");
     expect(rawText).not.toContain(termA.paired.terminalSecret);

@@ -240,6 +240,7 @@ function generateSelfSignedLanCert(options = {}) {
  */
 function loadOrCreateLanHostCert(certPath, options = {}) {
   const safeStorage = options.safeStorage || null;
+  if (safeStorage && !safeStorage.isEncryptionAvailable()) throw new Error("lan_cert_safe_storage_unavailable");
   try {
     if (fs.existsSync(certPath)) {
       const stored = JSON.parse(fs.readFileSync(certPath, "utf8"));

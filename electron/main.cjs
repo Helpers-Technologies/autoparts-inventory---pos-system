@@ -5730,7 +5730,9 @@ function registerIpc() {
     ipcHandlerRegistry.set(channel, handler);
     return rawIpcHandle(channel, async (event, ...args) => {
       if (lanMode === "client" && lanClient && LAN_ALLOWED_CHANNELS.has(channel)) {
-        const result = await lanClient.invoke(channel, args);
+        const client = lanClient;
+        const result = await client.invoke(channel, args);
+        if (client !== lanClient) throw new Error("lan_client_changed");
         if (channel === "storage:get-batch" && result && typeof result === "object") {
           clientStorageCache = { ...result };
         } else if (channel === "storage:set" && result && typeof args[0] === "string") {
@@ -9266,6 +9268,7 @@ function registerIpc() {
     clearSenderSession: (senderId) => {
       rendererSessions.delete(senderId);
       rendererFinancialRevisions.delete(senderId);
+      revokeSenderChallenges(senderId);
     },
     getFinancialRevision: () => financialRevision,
     getShopName: () => {
@@ -9290,7 +9293,10 @@ function registerIpc() {
     lanClient = createLanClient(clientConfig, {
       onStatusChange: () => broadcastLanStatus(),
       onRevision: (payload) => broadcastLanRemoteRevision(payload),
-      onRevoked: () => broadcastLanStatus(),
+      onRevoked: () => {
+        clientStorageCache = {};
+        broadcastLanStatus();
+      },
     });
     lanClient.connectEvents();
     broadcastLanStatus();
@@ -9378,6 +9384,7 @@ function registerIpc() {
     const pairingToken = String(payload?.pairingToken || "").trim();
     const label = String(payload?.label || "").trim();
     if (!pairingToken) return { ok: false, error: "lan_invalid_pairing_token" };
+    if (!HW_E2E && !safeStorage.isEncryptionAvailable()) return { ok: false, error: "lan_safe_storage_unavailable" };
     try {
       const paired = await pairWithLanHost({ pairingToken, label });
       saveLanConfig(
