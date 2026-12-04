@@ -724,6 +724,7 @@ export function SalesInvoiceDetailPage() {
             <InvoicePrintLayout
               kind="sales"
               invoiceId={inv.id}
+              printTemplate={inv.printTemplate}
               buyerTaxId={customer?.taxId}
               invoiceNumber={inv.invoiceNumber}
               date={inv.date}

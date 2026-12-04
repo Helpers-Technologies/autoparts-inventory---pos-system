@@ -401,6 +401,7 @@ export interface InvoiceLine {
 }
 
 export interface PurchaseInvoice {
+  printTemplate?: import("@partflow/print-template").PrintTemplateSnapshot;
   id: ID;
   invoiceNumber: string;
   date: string;
@@ -432,6 +433,7 @@ export interface SalesVat extends SalesVatInput {
 }
 
 export interface SalesInvoice {
+  printTemplate?: import("@partflow/print-template").PrintTemplateSnapshot;
   id: ID;
   invoiceNumber: string;
   date: string;
@@ -969,6 +971,7 @@ export interface Settings {
   arabicLabels: boolean;
   openingBalance: number;
   printPaperSize: "A4" | "A5";
+  printTemplates?: Partial<import("@partflow/print-template").PrintTemplateSnapshot>;
   logoText: string;
   logoImage: string;
   autoBackupEnabled: boolean;

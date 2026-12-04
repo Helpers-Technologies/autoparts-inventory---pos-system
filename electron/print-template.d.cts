@@ -1,0 +1,10 @@
+export type PrintField = "logo" | "partNumber" | "notes" | "footer";
+export type PrintColumn = "product" | "quantity" | "price" | "total";
+export type PrintPaper = "A4" | "A5" | "dotMatrix" | "80mm" | "57mm";
+export type PrintTemplateKind = "invoice" | "receipt";
+export type InvoicePrintTemplate = { version: 1; paper: PrintPaper; fields: PrintField[]; columns: PrintColumn[] };
+export type PrintTemplateSnapshot = Record<PrintTemplateKind, InvoicePrintTemplate>;
+export const printFields: readonly PrintField[];
+export const printColumns: readonly PrintColumn[];
+export function resolveInvoicePrintTemplate(settings: { printPaperSize?: string; printTemplates?: unknown }, kind: PrintTemplateKind, snapshot?: PrintTemplateSnapshot): InvoicePrintTemplate & { widthMm: number; heightMm?: number };
+export function snapshotPrintTemplates(settings: { printPaperSize?: string; printTemplates?: unknown }): PrintTemplateSnapshot;

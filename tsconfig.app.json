@@ -16,6 +16,7 @@
     "paths": {
       "@partflow/customer-phone": ["./electron/customer-phone.d.cts"],
       "@partflow/decimal-money": ["./electron/decimal-money.d.cts"],
+      "@partflow/print-template": ["./electron/print-template.d.cts"],
       "@partflow/inventory-units": ["./electron/inventory-units.d.cts"],
       "@partflow/invoice-edit-protection": ["./electron/invoice-edit-protection.d.cts"],
       "@partflow/pos-walk-in": ["./electron/pos-walk-in.d.cts"],

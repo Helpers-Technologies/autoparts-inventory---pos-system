@@ -36,6 +36,8 @@ import {
 import { MfaPolicyCard } from "../components/security/MfaPolicyCard";
 import { TwoFactorSecurityPanel } from "../components/security/TwoFactorSecurityPanel";
 import { InvoicePrintLayout } from "../features/invoices/InvoicePrintLayout";
+import { PrintTemplateEditor } from "../features/invoices/PrintTemplateEditor";
+import { resolveInvoicePrintTemplate } from "../lib/invoicePrintTemplate";
 import { ReceiptPrintLayout } from "../features/invoices/ReceiptPrintLayout";
 
 const SUPPORT_WHATSAPP = "201118445625";
@@ -890,17 +892,7 @@ export function SettingsPage() {
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <Field label="مقاس الورق">
-                  <Select
-                    value={form.printPaperSize}
-                    onChange={(e) => setForm({ ...form, printPaperSize: e.target.value as "A4" | "A5" })}
-                  >
-                    <option value="A4">A4</option>
-                    <option value="A5">A5</option>
-                  </Select>
-                </Field>
-
-                <Field label="مجلد حفظ PDF" className="sm:col-span-2">
+                <Field label="مجلد حفظ PDF" className="sm:col-span-3">
                   <div className="flex gap-2">
                     <Input
                       value={form.invoicesSavePath}
@@ -925,6 +917,14 @@ export function SettingsPage() {
                     </Button>
                   </div>
                 </Field>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                {(["invoice", "receipt"] as const).map(kind => <PrintTemplateEditor key={kind} kind={kind} settings={form}
+                  onChange={template => setForm(current => ({ ...current,
+                    printPaperSize: kind === "invoice" && (template.paper === "A4" || template.paper === "A5") ? template.paper : current.printPaperSize,
+                    printTemplates: { ...current.printTemplates, [kind]: template },
+                  }))} />)}
               </div>
 
               <Field label="نص ذيل الفاتورة" hint="رسالة قصيرة تظهر أسفل كل فاتورة">
@@ -1195,7 +1195,7 @@ export function SettingsPage() {
                     : "border-transparent text-ink-muted hover:text-ink"
                 )}
               >
-                معاينة الفاتورة المطبوعة ({form.printPaperSize})
+                معاينة الفاتورة المطبوعة ({resolveInvoicePrintTemplate(form, "invoice").paper})
               </button>
               <button
                 type="button"
@@ -1207,7 +1207,7 @@ export function SettingsPage() {
                     : "border-transparent text-ink-muted hover:text-ink"
                 )}
               >
-                معاينة الريسيت (80mm)
+                معاينة الإيصال ({resolveInvoicePrintTemplate(form, "receipt").widthMm} مم)
               </button>
               <button
                 type="button"

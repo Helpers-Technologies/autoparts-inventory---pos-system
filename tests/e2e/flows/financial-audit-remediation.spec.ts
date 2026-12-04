@@ -138,6 +138,20 @@ async function auditShop(scenario = "base", sahlMysqlPort?: number, setupSahlRea
     },
     async close() { await app.close().catch(() => {}); },
     inspect,
+    async printDocument(route: string) {
+      const old = new Set(app.windows());
+      const result = await page.evaluate(value => window.desktopAPI!.print.route(value), route);
+      expect(result).toEqual({ ok: true });
+      const printed = app.windows().find(candidate => !old.has(candidate));
+      if (!printed) throw new Error("Print window did not open");
+      const rendered = await app.evaluate(async ({ BrowserWindow }, route) => {
+        const window = BrowserWindow.getAllWindows().find(candidate => new URL(candidate.webContents.getURL()).hash === "#" + route);
+        if (!window) throw new Error("Native print window did not open");
+        const pdf = await window.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true });
+        return pdf.toString("base64");
+      }, route);
+      return { page: printed, pdf: Buffer.from(rendered, "base64") };
+    },
     async downloadFile(click: () => Promise<void>, valid: (bytes: Buffer) => boolean =
       bytes => JSON.parse(bytes.toString("utf8")).enc === "aes-256-gcm") {
       const target = path.join(root, "captured-download-" + crypto.randomUUID());
@@ -444,6 +458,53 @@ test("POS pins checkout and saves expected collection separately from the actual
     expect(settled.salesInvoices[0]).toMatchObject({ remaining: 0, paymentLog: [{ amount: 140000, paymentMethod: "card" }] });
     expect(settled.cashEntries).toMatchObject([{ amount: 140000, paymentMethod: "card", referenceId: invoice.id }]);
   } finally { await shop.close(); }
+});
+
+test("configured receipt and DotMatrix invoice preserve posted amounts and PDF page dimensions", async () => {
+  test.setTimeout(180_000);
+  const shop = await auditShop("print-templates");
+  try {
+    const sale = await shop.page.evaluate(() => window.desktopAPI!.sales!.create({
+      operationId: crypto.randomUUID(),
+      invoice: {
+        date: new Date().toISOString().slice(0, 10), customerId: "customer", customerName: "AUD Customer",
+        branchId: "main", paymentType: "cash", paymentMethod: "cash", priceType: "wholesale",
+        lines: [{ id: "line", productId: "A100", productName: "AUD A100", quantity: 2, price: 73.25, subtotal: 146.5, unit: "قطعة" }],
+        total: 146.5, amountReceived: 146.5,
+      },
+    }));
+    expect(sale.ok).toBe(true);
+    const id = sale.invoice!.id;
+    expect(sale.invoice).toMatchObject({
+      printTemplate: { invoice: { version: 1, paper: "dotMatrix" }, receipt: { version: 1, paper: "57mm" } },
+    });
+    const changed = await shop.page.evaluate(storeKey => {
+      const storage = window.desktopAPI!.storage;
+      const settings = JSON.parse(storage.get(storeKey) ?? "{}");
+      settings.printTemplates = undefined;
+      settings.printPaperSize = "A5";
+      return storage.set(storeKey, JSON.stringify(settings));
+    }, key + "settings");
+    expect(changed).toBe(true);
+    const assertPage = async (routePath: string, selector: string, widthMm: number, heightMm?: number) => {
+      const { page, pdf } = await shop.printDocument(routePath);
+      const paper = page.locator(selector);
+      await expect(paper).toHaveAttribute("data-print-width-mm", String(widthMm));
+      await expect(paper).toHaveCSS("direction", "rtl");
+      await expect(paper.getByText(/صمام عربي للاختبار/)).toBeVisible();
+      await expect(paper.getByText(/[١1][٤4][٦6][٫.][٥5][٠0]/).first()).toBeVisible();
+      expect(await paper.locator("thead").first().getByRole("columnheader").allTextContents()).toContain("الإجمالي");
+      const match = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]/.exec(pdf.toString("latin1"));
+      expect(match).toBeTruthy();
+      expect(Math.abs(Number(match?.[1]) - widthMm * 72 / 25.4)).toBeLessThan(2);
+      if (heightMm) expect(Math.abs(Number(match?.[2]) - heightMm * 72 / 25.4)).toBeLessThan(2);
+      await page.close();
+    };
+    await assertPage(`/sales/${id}/receipt`, ".receipt-print-root", 57);
+    await assertPage(`/sales/${id}/print`, ".invoice-page", 210, 279.4);
+  } finally {
+    await shop.close();
+  }
 });
 
 test("optional invoice VAT is recorded in POS, ordinary sales and partial returns", async () => {

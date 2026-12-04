@@ -40,6 +40,7 @@ export function SalesInvoicePrintPage() {
     <InvoicePrintLayout
       kind="sales"
       invoiceId={inv.id}
+      printTemplate={inv.printTemplate}
       buyerTaxId={customers.find((c) => c.id === inv.customerId)?.taxId}
       invoiceNumber={inv.invoiceNumber}
       date={inv.date}

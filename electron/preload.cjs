@@ -180,6 +180,8 @@ contextBridge.exposeInMainWorld("desktopAPI", {
       ipcRenderer.invoke("mfa:reset-user", { userId, ownerPassword, verificationCode }),
   },
   print: {
+    current: () => ipcRenderer.invoke("print:current-window"),
+    saveCurrentPdf: () => ipcRenderer.invoke("print:save-current-pdf"),
     route: (route) => ipcRenderer.invoke("print:route", route),
     savePdfRoute: (route) => ipcRenderer.invoke("print:save-pdf-route", route),
   },

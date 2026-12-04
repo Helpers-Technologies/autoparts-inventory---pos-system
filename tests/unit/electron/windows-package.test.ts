@@ -18,6 +18,7 @@ function licenseModule(key = expectedLicenseKey) {
 }
 const requiredModules = [
   "electron/sahl-mysql.cjs",
+  "electron/print-template.cjs",
   "electron/sahl-catalog-reconciliation.cjs",
   "electron/sahl-staging.cjs",
   "electron/lan-cert.cjs",
@@ -81,6 +82,7 @@ async function packagedApp(missing?: string, packagedLicense = licenseModule()) 
 
 it.each([
   "electron/sahl-mysql.cjs",
+  "electron/print-template.cjs",
   "electron/sahl-catalog-reconciliation.cjs",
   "electron/sahl-staging.cjs",
   "electron/lan-cert.cjs",

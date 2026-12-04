@@ -43,6 +43,7 @@ export function SalesInvoiceReceiptPrintPage() {
   return (
     <ReceiptPrintLayout
       invoiceId={inv.id}
+      printTemplate={inv.printTemplate}
       buyerTaxId={customers.find((c) => c.id === inv.customerId)?.taxId}
       invoiceNumber={inv.invoiceNumber}
       date={inv.date}
@@ -67,6 +68,7 @@ export function SalesInvoiceReceiptPrintPage() {
       deliveryAddress={inv.deliveryAddress}
       shippingProviderName={inv.shippingProviderName}
       shippingFee={inv.shippingFee}
+      vat={inv.vat}
     />
   );
 }

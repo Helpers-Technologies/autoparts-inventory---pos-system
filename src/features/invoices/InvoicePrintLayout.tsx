@@ -1,4 +1,6 @@
 import { useEffect } from "react";
+import { printColumnLabels, resolveInvoicePrintTemplate, type PrintTemplateSnapshot } from "../../lib/invoicePrintTemplate";
+import { printCurrentDocument } from "../../lib/print";
 import { useSettings } from "../../store/SettingsContext";
 import { formatCurrency, formatDate, resolvePaymentLabel } from "../../lib/format";
 import type { CustomerAddressSnapshot, DeliveryMethod, InvoiceLine, PaymentLogEntry, ReturnLine, SalesVat, Settings } from "../../types";
@@ -41,11 +43,15 @@ interface Props {
   paymentType?: "cash" | "account";
   settingsOverride?: Settings;
   showToolbar?: boolean;
+  printTemplate?: PrintTemplateSnapshot;
 }
 
 export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...props }: Props) {
   const { settings: contextSettings } = useSettings();
   const settings = settingsOverride ?? contextSettings;
+  const template = resolveInvoicePrintTemplate(settings, "invoice", props.printTemplate);
+  const { fields, columns, widthMm, heightMm } = template;
+  const dotMatrix = template.paper === "dotMatrix";
   const { isEnabled } = useFeatures();
   const expiryTrackingEnabled = isEnabled("expiryTracking");
   const creditSalesEnabled = isEnabled("creditSales");
@@ -83,13 +89,22 @@ export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...pr
       <style dangerouslySetInnerHTML={{
         __html: `
           @media print {
-            @page { size: ${settings.printPaperSize} portrait; margin: 0; }
+            @page { size: ${widthMm}mm ${heightMm}mm; margin: 0; }
             body { background: white; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
             .no-print { display: none !important; }
             .invoice-page { box-shadow: none !important; border-radius: 0 !important; }
+            .invoice-page thead { display: table-header-group; }
+            .invoice-page tr { break-inside: avoid; }
           }
           @media screen {
-            .invoice-page { width: ${settings.printPaperSize === "A4" ? "210mm" : "148mm"}; max-width: 100%; }
+            .invoice-page { width: ${widthMm}mm; max-width: 100%; }
+          }
+          .invoice-page.dot-matrix, .invoice-page.dot-matrix * {
+            color: #000 !important;
+            background: transparent !important;
+            border-color: #000 !important;
+            box-shadow: none !important;
+            font-family: ui-monospace, "Cairo", monospace;
           }
         `
       }} />
@@ -103,17 +118,20 @@ export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...pr
           ← رجوع
         </button>
         <button
-          onClick={() => window.print()}
+          onClick={() => void printCurrentDocument()}
           className="h-9 px-6 bg-brand-600 text-white rounded-lg text-sm font-medium hover:bg-brand-700"
         >
           طباعة
         </button>
+        {window.desktopAPI?.print?.saveCurrentPdf && <button type="button" className="rounded border px-3 py-1 text-sm"
+          onClick={() => void window.desktopAPI?.print?.saveCurrentPdf?.()}>حفظ PDF</button>}
       </div> : null}
 
       {/* Invoice page */}
       <div
-        className="force-light invoice-page mx-auto bg-surface shadow-xl print:shadow-none"
-        style={{ width: settings.printPaperSize === "A4" ? "210mm" : "148mm", maxWidth: "100%", minHeight: settings.printPaperSize === "A4" ? "297mm" : "210mm", display: "flex", flexDirection: "column" }}
+        className={`force-light invoice-page mx-auto bg-surface shadow-xl print:shadow-none ${dotMatrix ? "dot-matrix" : ""}`}
+        data-print-template={template.version} data-print-width-mm={widthMm} data-print-height-mm={heightMm}
+        style={{ width: widthMm + "mm", maxWidth: "100%", minHeight: heightMm + "mm", display: "flex", flexDirection: "column" }}
       >
         {/* Page body with padding */}
         <div style={{ padding: "15mm 14mm 9mm", display: "flex", flexDirection: "column", flex: 1 }}>
@@ -122,7 +140,7 @@ export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...pr
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 10, paddingBottom: 10, borderBottom: "2px solid #1e3a5f" }}>
             {/* Company info */}
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-              <div style={{
+              {fields.includes("logo") && <div style={{
                 width: 72, height: 72, borderRadius: 12, overflow: "hidden", flexShrink: 0,
                 background: settings.logoImage ? "transparent" : "linear-gradient(135deg, #1e3a5f 0%, #2563eb 100%)",
                 display: "flex", alignItems: "center", justifyContent: "center",
@@ -131,7 +149,7 @@ export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...pr
                 {settings.logoImage
                   ? <img src={settings.logoImage} alt="شعار المحل" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
                   : settings.logoText}
-              </div>
+              </div>}
               <div>
                 <div style={{ fontWeight: 800, fontSize: 18, color: "#0f172a", lineHeight: 1.2 }}>
                   {settings.arabicLabels ? settings.companyNameAr : settings.companyName}
@@ -201,19 +219,15 @@ export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...pr
               <thead>
                 <tr>
                   <Th center style={{ width: 28 }}>#</Th>
-                  <Th>الصنف</Th>
-                  <Th center style={{ width: 52 }}>الكمية</Th>
-                  <Th center style={{ width: 108 }}>السعر</Th>
-                  <Th center style={{ width: 124 }}>الإجمالي</Th>
+                  {columns.map(column => <Th key={column} center={column !== "product"} style={{ width: column === "product" ? undefined : column === "quantity" ? 65 : 108 }}>{printColumnLabels[column]}</Th>)}
                 </tr>
               </thead>
               <tbody>
-                {props.lines.map((l, idx) => (
-                  <tr key={l.id} style={{ background: idx % 2 === 1 ? "#f8fafc" : "#ffffff" }}>
-                    <Td center muted>{idx + 1}</Td>
-                    <Td>
+                {props.lines.map((l, idx) => {
+                  const cells = {
+                    product: <Td key="product">
                       <span style={{ fontWeight: 600, color: "#0f172a" }}>{l.productName}</span>
-                      {l.partNumber && (
+                      {fields.includes("partNumber") && l.partNumber && (
                         <span style={{ display: "block", fontSize: 10, color: "#64748b", direction: "ltr", textAlign: "right" }}>
                           {l.partNumber}{l.partBrand ? ` · ${l.partBrand}` : ""}{l.warrantyMonths ? ` · ضمان ${l.warrantyMonths} شهر` : ""}
                         </span>
@@ -223,12 +237,16 @@ export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...pr
                           صلاحية: {formatDate(l.expiryDate)}
                         </span>
                       )}
-                    </Td>
-                    <Td center bold>{l.quantity}</Td>
-                    <Td center>{formatCurrency(l.price, settings.currency)}</Td>
-                    <Td center bold accent>{formatCurrency(l.subtotal, settings.currency)}</Td>
-                  </tr>
-                ))}
+                    </Td>,
+                    quantity: <Td key="quantity" center bold>{l.quantity} {l.unit}</Td>,
+                    price: <Td key="price" center>{formatCurrency(l.price, settings.currency)}</Td>,
+                    total: <Td key="total" center bold accent>{formatCurrency(l.subtotal, settings.currency)}</Td>,
+                  };
+                  return <tr key={l.id} style={{ background: idx % 2 === 1 ? "#f8fafc" : "#ffffff" }}>
+                    <Td center muted>{idx + 1}</Td>
+                    {columns.map(column => cells[column])}
+                  </tr>;
+                })}
               </tbody>
             </table>
           </div>
@@ -368,7 +386,7 @@ export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...pr
           </div>
 
           {/* Notes */}
-          {props.notes && (
+          {fields.includes("notes") && props.notes && (
             <div style={{ marginTop: 12, padding: "8px 10px", background: "#fefce8", border: "1px solid #fde68a", borderRadius: 6, fontSize: 11, color: "#78350f" }}>
               <span style={{ fontWeight: 700 }}>ملاحظات: </span>
               {props.notes}
@@ -389,7 +407,7 @@ export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...pr
 
           {/* Footer */}
           <div style={{ marginTop: 10, paddingTop: 7, borderTop: "1px solid #e2e8f0" }}>
-            {settings.invoiceFooter && (
+            {fields.includes("footer") && settings.invoiceFooter && (
               <div style={{ textAlign: "center", fontSize: 10, color: "#64748b", whiteSpace: "pre-line", marginBottom: 5 }}>
                 {settings.invoiceFooter}
               </div>
