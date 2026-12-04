@@ -7227,7 +7227,8 @@ function registerIpc() {
         readSahlMysqlDatabase, readOptionsIniHints, loadSahlReadProfile, normalizeSahlReadProfile, saveSahlReadProfile,
       } = require("./sahl-mysql.cjs");
       const automatic = command?.connection === "automatic";
-      const remember = !automatic && command?.rememberConnection === true;
+      const catalogReconciliation = command?.purpose === "catalog-reconciliation";
+      const remember = !catalogReconciliation && !automatic && command?.rememberConnection === true;
       const profileOptions = sahlProfileOptions();
       const target = automatic || remember ? readOptionsIniHints() : undefined;
       const config = automatic
@@ -7247,13 +7248,14 @@ function registerIpc() {
           database: config?.database,
         },
         {
-          includeInactive: command?.includeInactive === true,
+          includeInactive: !catalogReconciliation && command?.includeInactive === true,
           includeOpeningBalances: command?.includeOpeningBalances !== false,
+          catalogReconciliation,
           requireReadOnlyAccount: automatic || remember,
         },
       );
       if (!importCanRun(event) || getSession(event).userId !== ownerId) return { ok: false, error: "not_authorized" };
-      if (!pulled.sheets.length) return { ok: false, error: "import_empty" };
+      if (!catalogReconciliation && !pulled.sheets.length) return { ok: false, error: "import_empty" };
       if (remember) {
         try {
           saveSahlReadProfile(profileOptions.file, profileOptions.safeStorage, config);
@@ -7262,6 +7264,22 @@ function registerIpc() {
         }
       }
       const inputId = crypto.randomUUID();
+      if (catalogReconciliation) {
+        const { reconcileSahlCatalog } = require("./sahl-catalog-reconciliation.cjs");
+        const { review, sheets, mappings } = reconcileSahlCatalog(pulled, {
+          products: readEffectiveCollection("products"),
+          customers: readEffectiveCollection("customers"),
+        });
+        if (sheets.length) {
+          importInputs.set(senderId, { inputId, ownerId, sheets, mappings, source: "sahl-catalog" });
+          event.sender.once("destroyed", () => importInputs.delete(senderId));
+        }
+        return {
+          ok: true, inputId, sheets: summarizeImportSheets(sheets), suggestedMappings: mappings,
+          suggestedBranchMapping: {}, branches: [], diagnostics: pulled.diagnostics,
+          database: pulled.database, serverVersion: pulled.serverVersion, catalogReview: review,
+        };
+      }
       importInputs.set(senderId, { inputId, ownerId, sheets: pulled.sheets, source: "sahl-mysql" });
       event.sender.once("destroyed", () => importInputs.delete(senderId));
 
@@ -7328,6 +7346,7 @@ function registerIpc() {
     if (!input || input.ownerId !== getSession(event).userId || input.inputId !== command?.inputId) {
       return { ok: false, error: "import_preview_expired" };
     }
+    if (input.source === "sahl-catalog") return { ok: false, error: "import_invalid_plan" };
     try {
       const { applyStagingEdits } = require("./sahl-staging.cjs");
       const previewErrors = input.preview?.plan?.errors ?? [];
@@ -7352,6 +7371,10 @@ function registerIpc() {
     }
     try {
       const { buildImportPlan } = require("./import-plan.cjs");
+      if (input.source === "sahl-catalog") {
+        if (command.mode !== "daily") return { ok: false, error: "import_invalid_plan" };
+        command = { inputId: command.inputId, mode: "daily", date: command.date, mappings: input.mappings, branchMapping: {} };
+      }
       const state = importState();
       const settings = readJsonKey(`${STORE_PREFIX}settings`, {});
       if (command.mode === "migration" && (Number(settings.openingBalance ?? 0) !== 0 ||
@@ -7361,6 +7384,7 @@ function registerIpc() {
       const plan = buildImportPlan({
         ...command, mergeSahlOpeningStock, sheets: input.sheets, currency: settings.currency, batchId: previewId,
       }, state, now);
+      if (input.source === "sahl-catalog" && plan.errors.length) return { ok: false, error: "import_preview_stale" };
       const branchLabels = [...new Set(command.mappings.filter(mapping => Number.isInteger(mapping.columns.branch)).flatMap(mapping =>
         input.sheets.find(sheet => sheet.id === mapping.sheetId).rows.slice(1)
           .map(row => String(row.cells[mapping.columns.branch] ?? "").trim()).filter(Boolean)))];

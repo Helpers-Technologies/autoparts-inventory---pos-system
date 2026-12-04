@@ -762,6 +762,7 @@ test("Sahl account report adds contacts to an active store without changing open
     await route(shop.page, "/backup-and-restore?mode=migration");
     await button(shop.page, "ملفات Excel من سهل").click();
     const workspace = shop.page.getByRole("region", { name: "مساحة عمل النقل من نظام آخر" });
+    await workspace.getByRole("checkbox", { name: /استخراج الذمم الافتتاحية/ }).uncheck();
     await workspace.getByLabel("اختر ملفات Excel أو CSV").setInputFiles({
       name: "sahl-example.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       buffer: Buffer.from(buildXlsx([
@@ -778,6 +779,7 @@ test("Sahl account report adds contacts to an active store without changing open
         ] },
       ])),
     });
+    await button(shop.page, "الرجوع للمصدر").click();
     await expect(workspace.getByText(/تقرير بضاعة المخزن المرفق يفتقد كود الصنف/)).toBeVisible();
     await expect(workspace.getByLabel("تاريخ بداية الأرصدة في PartFlow")).toBeHidden();
     await button(shop.page, "مراجعة إضافة العملاء والموردين").click();
@@ -815,6 +817,81 @@ test("backup workspace downloads Excel for an existing dataset", async () => {
     expect(sheets[0].rows.some((row: { cells: string[] }) => row.cells.includes("AUD A100"))).toBe(true);
     await expect(shop.page.getByRole("status").filter({ hasText: "تم تجهيز ملف Excel للتنزيل" })).toBeVisible();
   } finally { await shop.close(); }
+});
+
+test("SAHL catalog reconciliation previews safely and applies the same additions only once", async () => {
+  test.setTimeout(180_000);
+  const { launchSahlMysqlFixture } = require("../helpers/sahlMysqlFixture.cjs") as {
+    launchSahlMysqlFixture(): Promise<{ port: number; queries: string[]; renameItem(title: string): void; close(): Promise<void> }>;
+  };
+  const mysql = await launchSahlMysqlFixture();
+  try {
+    const shop = await auditShop("external-migration", mysql.port);
+    try {
+      const { page } = shop;
+      const before = shop.inspect();
+      await route(page, "/backup-and-restore");
+      await button(page, "الانتقال من سهل").click();
+      await button(page, "طابق الأصناف والعملاء من سهل").click();
+      await expect(page.getByLabel("تاريخ بداية الأرصدة في PartFlow")).toHaveCount(0);
+      const pull = async () => {
+        await page.getByText("إعدادات الدعم الفني", { exact: true }).click();
+        await button(page, "اسحب بالبيانات اليدوية").click();
+        await expect(page.getByRole("region", { name: "جدول مطابقة سهل" })).toBeVisible();
+      };
+      await pull();
+      await expect(page.getByRole("row", { name: /ITEM-21.*جديد/ })).toBeVisible();
+      await expect(page.getByRole("row", { name: /C2.*جديد/ })).toBeVisible();
+      expect(shop.inspect()).toEqual(before);
+
+      await button(page, "راجع الإضافات للاعتماد").click();
+      await button(page, "متابعة للاعتماد").click();
+      shop.fault({ channel: "data-import:commit", failureStage: "after_write" });
+      await button(page, "اعتماد الدفعة").click();
+      await expect(page.getByRole("alert")).toContainText("injected_import_write");
+      expect(shop.inspect()).toEqual(before);
+      await button(page, "اعتماد الدفعة").click();
+      await expect(page.getByText("تم حفظ الدفعة", { exact: true })).toBeVisible();
+      const applied = shop.inspect();
+      const receipt = applied.importReceipts[0];
+      expect(receipt).toMatchObject({ mode: "daily", summary: { counts: { products: 1, customers: 1 } } });
+      expect(receipt.backupName).toMatch(/^before-import-/);
+      expect(applied.products).toMatchObject([{ code: "ITEM-21", name: "Synthetic stock", quantity: 0, retailPrice: 108.25 }]);
+      expect(applied.customers.map(row => row.code)).toEqual([...before.customers.map(row => row.code), "C2"]);
+      for (const field of ["suppliers", "branchStocks", "stockMovements", "openingBalances", "cashEntries"] as const) {
+        expect(applied[field]).toEqual(before[field]);
+      }
+      const replay = await page.evaluate(command => window.desktopAPI!.dataImport!.commit(command),
+        { previewId: receipt.id, fingerprint: receipt.fingerprint });
+      expect(replay).toMatchObject({ ok: true, replayed: true });
+
+      mysql.renameItem("Changed in SAHL");
+      await shop.restart();
+      await route(shop.page, "/backup-and-restore?mode=migration");
+      await expect(shop.page.getByText("تم حفظ الدفعة", { exact: true })).toBeVisible();
+      await button(shop.page, "دفعة جديدة").click();
+      await button(shop.page, "طابق الأصناف والعملاء من سهل").click();
+      const beforeSecondPull = shop.inspect();
+      await shop.page.getByText("إعدادات الدعم الفني", { exact: true }).click();
+      await button(shop.page, "اسحب بالبيانات اليدوية").click();
+      const changed = shop.page.getByRole("row", { name: /ITEM-21.*مختلف/ });
+      await expect(changed).toContainText("PartFlow Synthetic stock");
+      await expect(changed).toContainText("سهل Changed in SAHL");
+      await expect(shop.page.getByRole("row", { name: /C2.*مطابق/ })).toBeVisible();
+      await expect(button(shop.page, "راجع الإضافات للاعتماد")).toHaveCount(0);
+      const afterSecondPull = shop.inspect();
+      expect(afterSecondPull).toEqual(beforeSecondPull);
+      for (const field of ["products", "customers", "suppliers", "stockMovements", "openingBalances", "cashEntries", "importReceipts"] as const) {
+        expect(afterSecondPull[field]).toEqual(applied[field]);
+      }
+      expect(mysql.queries.filter(query => / LIMIT 50001$/.test(query))).toHaveLength(6);
+      expect(mysql.queries.some(query => /FROM `(?:stores_items|money|banks)`|`(?:balance_in|balance_out)`/.test(query))).toBe(false);
+    } finally {
+      await shop.close();
+    }
+  } finally {
+    await mysql.close();
+  }
 });
 
 test("direct SAHL migration confirms warehouse merging and saves the full reconciled balance", async () => {

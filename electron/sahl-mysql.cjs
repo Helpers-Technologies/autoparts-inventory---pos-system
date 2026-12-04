@@ -267,7 +267,8 @@ function makeSheet(id, name, suggestedKind, headers, dataRows) {
  */
 function transformSahlMysqlRowsToSheets(raw, options = {}) {
   const includeInactive = options.includeInactive === true;
-  const includeOpeningBalances = options.includeOpeningBalances !== false;
+  const catalogReconciliation = options.catalogReconciliation === true;
+  const includeOpeningBalances = !catalogReconciliation && options.includeOpeningBalances !== false;
 
   const stores = (raw.stores ?? []).filter(s => includeInactive || num(s.active ?? 1) !== 0);
   const storeNameById = new Map();
@@ -318,23 +319,22 @@ function transformSahlMysqlRowsToSheets(raw, options = {}) {
       skippedDeadItems++;
       continue;
     }
-    const idStr = String(num(item.id));
+    const idStr = catalogReconciliation ? cleanText(item.id) : String(num(item.id));
     let code = cleanText(item.code1);
-    if (!code) code = `SAHL-${idStr}`;
-    const codeKey = code.toLowerCase();
-    if (usedProductCodes.has(codeKey)) {
-      code = `${code}-${idStr}`;
+    if (!catalogReconciliation) {
+      if (!code) code = `SAHL-${idStr}`;
+      if (usedProductCodes.has(code.toLowerCase())) code = `${code}-${idStr}`;
+      usedProductCodes.add(code.toLowerCase());
+      productCodeByItemId.set(num(item.id), code);
     }
-    usedProductCodes.add(code.toLowerCase());
-    productCodeByItemId.set(num(item.id), code);
 
-    const partNumber = cleanText(item.code2) || code;
+    const partNumber = cleanText(item.code2) || (catalogReconciliation ? "" : code);
     const barcode = cleanText(item.barcode);
-    const name = cleanText(item.title) || `صنف ${code}`;
+    const name = cleanText(item.title) || (catalogReconciliation ? "" : `صنف ${code}`);
     const cat1 = cleanText(item.category1);
     const cat2 = cleanText(item.category2);
-    const category = [cat1, cat2].filter(Boolean).join(" / ") || "عام";
-    const unit = cleanText(item.unit) || "قطعة";
+    const category = [cat1, cat2].filter(Boolean).join(" / ") || (catalogReconciliation ? "" : "عام");
+    const unit = cleanText(item.unit) || (catalogReconciliation ? "" : "قطعة");
     const piecesPerUnit = piecesPerUnitByItem.get(num(item.id)) || "";
     const avgCost = Math.max(0, num(item.avg_cost));
     const lastCost = Math.max(0, num(item.last_cost));
@@ -355,9 +355,9 @@ function transformSahlMysqlRowsToSheets(raw, options = {}) {
       piecesPerUnit ? String(piecesPerUnit) : "",
       formatMoney(purchasePrice),
       formatMoney(openingUnitCost),
-      formatMoney(wholesalePrice),
-      formatMoney(retailPrice),
-      String(minStock),
+      catalogReconciliation ? cleanText(item.price2) : formatMoney(wholesalePrice),
+      catalogReconciliation ? cleanText(item.price1) : formatMoney(retailPrice),
+      catalogReconciliation ? cleanText(item.reorder_qty) : String(minStock),
       cleanText(item.price3),
       cleanText(item.price4),
     ]);
@@ -388,9 +388,10 @@ function transformSahlMysqlRowsToSheets(raw, options = {}) {
       unclassifiedAccounts++;
       continue;
     }
-    const idStr = String(num(acc.id));
-    const code = accountCode || idStr;
-    const name = accountTitle || (isCustomer ? `عميل ${idStr}` : `مورد ${idStr}`);
+    if (catalogReconciliation && !isCustomer) continue;
+    const idStr = catalogReconciliation ? cleanText(acc.id) : String(num(acc.id));
+    const code = accountCode || (catalogReconciliation ? "" : idStr);
+    const name = accountTitle || (catalogReconciliation ? "" : isCustomer ? `عميل ${idStr}` : `مورد ${idStr}`);
     const phone = normalizePhone(acc.phone);
     const address = [cleanText(acc.address), cleanText(acc.address2)].filter(Boolean).join(" - ");
     const notes = cleanText(acc.more);
@@ -662,12 +663,19 @@ async function readSahlMysqlDatabase(config, options = {}) {
     const serverVersion = String(verRows[0]?.version ?? "unknown");
 
     const colsByTable = await getSahlMysqlColumns(conn);
+    if (options.catalogReconciliation && (!colsByTable.has("items") || !colsByTable.has("accounts"))) {
+      throw new Error("sahl_mysql_catalog_schema_required");
+    }
 
     const raw = {};
     await conn.query("START TRANSACTION READ ONLY");
     try {
-      for (const table of Object.keys(SAFE_SELECT_COLUMNS)) {
-        const available = colsByTable.get(table);
+      const tables = options.catalogReconciliation ? ["items", "accounts", "items_units"] : Object.keys(SAFE_SELECT_COLUMNS);
+      for (const table of tables) {
+        let available = colsByTable.get(table);
+        if (available && options.catalogReconciliation) {
+          available = new Set([...available].filter(column => !["qty", "balance_in", "balance_out"].includes(column)));
+        }
         if (!available || !available.size) {
           raw[table] = [];
           continue;
@@ -677,7 +685,8 @@ async function readSahlMysqlDatabase(config, options = {}) {
           raw[table] = [];
           continue;
         }
-        const [rows] = await conn.query(sql);
+        const [rows] = await conn.query(options.catalogReconciliation ? `${sql} LIMIT 50001` : sql);
+        if (options.catalogReconciliation && rows.length > 50000) throw new Error("sahl_mysql_catalog_too_large");
         raw[table] = rows;
       }
       await conn.query("COMMIT");

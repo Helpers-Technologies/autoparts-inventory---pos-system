@@ -15,9 +15,11 @@ import type {
   ImportMode,
   ImportReceipt,
   ImportSheet,
+  SahlCatalogReview,
   SahlDetectionInfo,
   SahlMysqlDiagnostics,
 } from "../../types/dataImport";
+import { SahlCatalogReviewTable } from "./SahlCatalogReviewTable";
 import { SahlStagingReviewTable } from "./SahlStagingReviewTable";
 
 const legacyPendingKey = "partflow-data-import-pending";
@@ -55,6 +57,9 @@ const errors: Record<string, string> = {
   import_files_too_large: "الدفعة أكبر من 25 ميغابايت",
   import_unresolved_rows: "راجع الصفوف المتعارضة وأعد المعاينة",
   import_empty: "لا توجد بيانات قابلة للنقل في المصدر المحدد",
+  archived_destination: "السجل المطابق مؤرشف في PartFlow",
+  sahl_mysql_catalog_schema_required: "حساب القراءة يحتاج الوصول إلى جدولَي الأصناف والحسابات في قاعدة سهل.",
+  sahl_mysql_catalog_too_large: "أحد جداول سهل يتجاوز 50,000 صف. تعذّر إكمال المطابقة.",
   duplicate_identity: "الكود أو المعرّف الخارجي أو رقم القطعة أو الباركود أو الهاتف مكرر",
   conflicting_identifiers: "الكود والمعرّف الخارجي يشيران إلى سجلين مختلفين أو أحدهما غير موجود",
   identifier_requires_text: "احفظ الكود أو الباركود أو الهاتف كنص في Excel حتى تظل الأصفار البادئة محفوظة",
@@ -92,7 +97,7 @@ const templateHeaders = (mode: ImportMode, kind: ImportKind) =>
   fieldsFor(mode, kind).filter(([field]) => mode !== "migration" || field !== "initialQuantity").map(([, label]) => label);
 type Success<T> = Extract<Awaited<T>, { ok: true }>;
 type Step = "files" | "mapping" | "preview" | "review";
-type MigrationSource = "files" | "sahl-database" | "sahl-excel";
+type MigrationSource = "files" | "sahl-database" | "sahl-excel" | "sahl-catalog";
 const steps: { id: Step; label: string }[] = [
   { id: "files", label: "الملفات" },
   { id: "mapping", label: "ربط البيانات" },
@@ -160,6 +165,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
   const [mysqlUser, setMysqlUser] = useState("root");
   const [mysqlPassword, setMysqlPassword] = useState("");
   const [mysqlDatabase, setMysqlDatabase] = useState("sahl1");
+  const [catalogReview, setCatalogReview] = useState<SahlCatalogReview>();
   const [mysqlIncludeOpening, setMysqlIncludeOpening] = useState(true);
   const [mysqlIncludeInactive, setMysqlIncludeInactive] = useState(false);
   const [mysqlRememberConnection, setMysqlRememberConnection] = useState(false);
@@ -184,8 +190,9 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
   const [mapSaved, setMapSaved] = useState(false);
 
   const fromSahl = mode === "migration" && migrationSource !== "files";
-  const fromSahlDatabase = fromSahl && migrationSource === "sahl-database";
-  const canProvisionSahlReader = Boolean(api?.sahlProvisionReadAccount && sahlDetection?.optionsIniFound &&
+  const fromSahlCatalog = fromSahl && migrationSource === "sahl-catalog";
+  const fromSahlDatabase = fromSahl && (migrationSource === "sahl-database" || fromSahlCatalog);
+  const canProvisionSahlReader = Boolean(!fromSahlCatalog && api?.sahlProvisionReadAccount && sahlDetection?.optionsIniFound &&
     sahlDetection.mysqlReachable && sahlDetection.canSaveDirectConnection && !sahlDetection.directConnectionAvailable &&
     ["localhost", "127.0.0.1", "::1"].includes(sahlDetection.host.toLowerCase()));
   const fromSahlExcel = fromSahl && migrationSource === "sahl-excel";
@@ -258,6 +265,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
     setOpeningBalancesBlocked(false);
     setLoaded(undefined);
     setMysqlSourceDatabase(undefined);
+    setCatalogReview(undefined);
     setLoadedDiscoveredNames([]);
     setMysqlDiagnostics(undefined);
     setMappings([]);
@@ -434,7 +442,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
     }
   }
 
-  async function pullFromSahlMysql(connection: "automatic" | "manual") {
+  async function pullFromSahlMysql(connection: "automatic" | "manual", reconcile = fromSahlCatalog) {
     if (!api?.sahlMysqlRead) return;
     if (connection === "automatic" && mysqlSupportDetails.current) {
       mysqlSupportDetails.current.open = false;
@@ -445,16 +453,18 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
     setError("");
     setMysqlPullError(undefined);
     try {
-      const result = await api.sahlMysqlRead(connection === "automatic" ? { connection } : {
+      const scope = reconcile ? { purpose: "catalog-reconciliation" as const } : {};
+      const result = await api.sahlMysqlRead(connection === "automatic" ? { connection, ...scope } : {
         connection,
+        ...scope,
         host: mysqlHost.trim() || "localhost",
         port: Number.parseInt(mysqlPort, 10) || 3306,
         user: mysqlUser.trim() || "root",
         password: mysqlPassword,
         database: mysqlDatabase.trim() || "sahl1",
-        includeInactive: mysqlIncludeInactive,
-        includeOpeningBalances: mysqlIncludeOpening,
-        rememberConnection: mysqlRememberConnection,
+        includeInactive: !reconcile && mysqlIncludeInactive,
+        includeOpeningBalances: !reconcile && mysqlIncludeOpening,
+        rememberConnection: !reconcile && mysqlRememberConnection,
       });
       if (!result.ok) {
         if (connection === "automatic" && ["sahl_mysql_profile_missing", "sahl_mysql_access_denied", "sahl_mysql_read_account_required"].includes(result.error)) {
@@ -472,8 +482,17 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
       if (result.directConnectionSaved) {
         setSahlDetection(current => current && { ...current, directConnectionAvailable: true });
       }
+      if (reconcile && !result.catalogReview) {
+        setError(issueText("import_invalid_plan"));
+        return;
+      }
       setLoaded({ inputId: result.inputId, sheets: result.sheets });
       setMysqlSourceDatabase(result.database);
+      if (result.catalogReview) {
+        setCatalogReview(result.catalogReview);
+        setMappings(result.suggestedMappings);
+        return;
+      }
       setMysqlDiagnostics(result.diagnostics);
       const hasOpeningSheets = result.suggestedMappings.some(m => ["stock", "dues", "cash"].includes(m.kind));
       const effectiveMappings = hasOpeningSheets ? result.suggestedMappings : catalogOnlyMappings(result.suggestedMappings);
@@ -510,7 +529,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
     else action();
   }
 
-  async function openSahlDatabase() {
+  async function openSahlDatabase(reconcile: boolean) {
     if (!api?.sahlDetect) return;
     setSahlDetection(undefined);
     setReaderProvisioned(false);
@@ -524,7 +543,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
       setMysqlPort(String(result.port));
       setMysqlUser(result.user);
       setMysqlDatabase(result.database);
-      if (result.directConnectionAvailable && date) await pullFromSahlMysql("automatic");
+      if (result.directConnectionAvailable && (reconcile || date)) await pullFromSahlMysql("automatic", reconcile);
     } catch {
       setMysqlPullError({ connection: "automatic", message: "تعذّر تجهيز الاتصال بقاعدة بيانات سهل. راجع إعدادات الدعم الفني." });
     } finally {
@@ -567,7 +586,9 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
       }
       moveFocus.current = true;
       setSourceSelected(true);
-      if (next === "sahl-database" && (next !== migrationSource || !loaded)) void openSahlDatabase();
+      if ((next === "sahl-database" || next === "sahl-catalog") && (next !== migrationSource || !loaded)) {
+        void openSahlDatabase(next === "sahl-catalog");
+      }
       if (next === "sahl-excel") void refreshDiscoveredExports();
     };
     if (next !== migrationSource) confirmDiscard(open);
@@ -712,6 +733,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
       setPreview(undefined);
       setLoaded(undefined);
       setMysqlSourceDatabase(undefined);
+      setCatalogReview(undefined);
       setLoadedDiscoveredNames([]);
       setMysqlDiagnostics(undefined);
       setFiles([]);
@@ -770,7 +792,12 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
                 <p className="text-sm text-ink-muted">اسحب البيانات من MySQL وراجعها قبل الاعتماد.</p>
               </div>
             </div>
-            <Button type="button" onClick={() => selectMigrationSource("sahl-database")}>اسحب مباشرة من سهل</Button>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" onClick={() => selectMigrationSource("sahl-database")}>اسحب مباشرة من سهل</Button>
+              {api?.sahlMysqlRead && <Button type="button" variant="outline" onClick={() => selectMigrationSource("sahl-catalog")}>
+                طابق الأصناف والعملاء من سهل
+              </Button>}
+            </div>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line p-4">
             <div className="space-y-1">
@@ -796,10 +823,10 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
                     className="h-7 w-7 shrink-0 rounded-lg object-contain shadow-sm"
                   />
                 )}
-                <span>{fromSahlDatabase ? "نقل مباشر من سهل" : fromSahl ? "ملفات Excel من سهل" : mode === "daily" ? "إضافة بيانات جديدة" : "تجهيز ملفات النقل"}</span>
+                <span>{fromSahlCatalog ? "مطابقة الأصناف والعملاء من سهل" : fromSahlDatabase ? "نقل مباشر من سهل" : fromSahl ? "ملفات Excel من سهل" : mode === "daily" ? "إضافة بيانات جديدة" : "تجهيز ملفات النقل"}</span>
               </h2>
               {mode === "migration" && <Button type="button" size="sm" variant="ghost"
-                onClick={() => { moveFocus.current = true; setSourceSelected(false); }}>الرجوع إلى مصادر النقل</Button>}
+                disabled={busy} onClick={() => { moveFocus.current = true; setSourceSelected(false); }}>الرجوع إلى مصادر النقل</Button>}
             </div>
             {fromSahlDatabase ? <p className="text-sm text-ink-muted">
               المصدر قاعدة بيانات سهل (MySQL)
@@ -820,16 +847,16 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
                   </h3>
                   <p className="text-sm text-ink-muted">
                     {sahlDetection?.directConnectionAvailable
-                      ? "اسحب الأصناف والحسابات والأرصدة، وراجعها قبل الاعتماد."
+                      ? fromSahlCatalog ? "قارن بيانات سهل بالأصناف والعملاء في PartFlow." : "اسحب الأصناف والحسابات والأرصدة، وراجعها قبل الاعتماد."
                       : busy
                         ? "جارٍ تجهيز اتصال MySQL…"
                         : "الدعم الفني يقدر يجهّز السحب المباشر مرة واحدة على الجهاز."}
                   </p>
                 </div>
                 {sahlDetection?.directConnectionAvailable && (
-                  <Button type="button" disabled={busy || !date}
+                  <Button type="button" disabled={busy || (!fromSahlCatalog && !date)}
                     onClick={() => confirmDiscard(() => { void pullFromSahlMysql("automatic"); })}>
-                    {busy ? "جارٍ تجهيز البيانات…" : "اسحب بياناتي من سهل"}
+                    {busy ? "جارٍ تجهيز البيانات…" : fromSahlCatalog ? "حدّث المطابقة" : "اسحب بياناتي من سهل"}
                   </Button>
                 )}
               </div>
@@ -867,7 +894,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
                       />
                     </label>
                   </div>
-                  <div className="grid gap-2 text-xs text-ink">
+                  {!fromSahlCatalog && <div className="grid gap-2 text-xs text-ink">
                     <label className="flex items-center gap-2">
                       <input type="checkbox" className="focus-ring accent-brand-600"
                         checked={mysqlIncludeOpening} onChange={e => setMysqlIncludeOpening(e.target.checked)} />
@@ -885,14 +912,14 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
                         حفظ حساب القراءة للسحب المباشر على هذا الجهاز
                       </label>
                     )}
-                  </div>
+                  </div>}
                   <div className="flex flex-wrap gap-2">
                     {canProvisionSahlReader && (
                       <Button type="button" aria-describedby="sahl-reader-description" disabled={!mysqlUser.trim() || busy} onClick={() => void prepareSahlReader()}>
                         إنشاء حساب قراءة فقط
                       </Button>
                     )}
-                    <Button type="button" variant="outline" disabled={busy || (mysqlIncludeOpening && !date)}
+                    <Button type="button" variant="outline" disabled={busy || (!fromSahlCatalog && mysqlIncludeOpening && !date)}
                       onClick={() => confirmDiscard(() => { void pullFromSahlMysql("manual"); })}>
                       اسحب بالبيانات اليدوية
                     </Button>
@@ -907,7 +934,15 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
             </section>
           )}
 
-          <div className={fromSahlDatabase ? "max-w-xl" : "grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(16rem,.5fr)]"}>
+          {fromSahlCatalog && catalogReview && <section aria-label="نتيجة مطابقة سهل" className="space-y-3">
+            <p className="text-sm text-ink-muted">الاعتماد يضيف الأصناف والعملاء الجدد فقط. الفروقات والتعارضات متاحة للمراجعة.</p>
+            <SahlCatalogReviewTable review={catalogReview} fields={fields} issueText={issueText} />
+            {catalogReview.counts.new > 0 && <Button type="button" disabled={busy} onClick={() => void inspect()}>
+              راجع الإضافات للاعتماد
+            </Button>}
+          </section>}
+
+          {!fromSahlCatalog && <div className={fromSahlDatabase ? "max-w-xl" : "grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(16rem,.5fr)]"}>
             {!fromSahlDatabase && <div className="min-w-0 space-y-3">
               <div
                 onDragOver={event => {
@@ -1081,9 +1116,8 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
                 <Button type="button" size="sm" variant="outline" onClick={downloadTemplate}>{mode === "migration" ? "قالب ترحيل Excel" : "قالب Excel"}</Button>
               </div></>}
             </div>
-          </div>
-
-          {fromSahlDatabase && loadedViaMysql && !activeStoreBlocksOpening && (
+          </div>}
+          {!fromSahlCatalog && fromSahlDatabase && loadedViaMysql && !activeStoreBlocksOpening && (
             <Button type="button" disabled={previewMode === "migration" && !date} onClick={() => void inspect()}>
               مراجعة البيانات المسحوبة
             </Button>
@@ -1192,7 +1226,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
         </>}
 
         {step === "preview" && preview && <>
-          <h2 ref={heading} tabIndex={-1} className={sectionHeading}>{fromSahl ? "مراجعة وتعديل النقل" : "معاينة الدفعة"}</h2>
+          <h2 ref={heading} tabIndex={-1} className={sectionHeading}>{fromSahlCatalog ? "مراجعة الإضافات الجديدة" : fromSahl ? "مراجعة وتعديل النقل" : "معاينة الدفعة"}</h2>
           {fromSahl && previewMode === "migration" && <p className="text-sm text-ink-muted">تاريخ بداية الأرصدة: {formatOpeningDate(preview.summary.date)}</p>}
           {mysqlDiagnostics && (mysqlDiagnostics.skippedDeadItems > 0 || (mysqlDiagnostics.skippedHeaderAccounts ?? 0) > 0 ||
             mysqlDiagnostics.skippedDeadAccounts > 0 || mysqlDiagnostics.negativeStockRows > 0) && (
@@ -1206,8 +1240,8 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
             </p>
           )}
           {fromSahl && !loadedViaMysql && <p className="text-sm text-ink-muted">المصدر ملفات Excel من سهل</p>}
-          {!!missingSahlData.length && <p role="status" className={issueClass}>
-            خارج هذه الدفعة {missingSahlData.map(kind => kinds[kind]).join("، ")}.
+          {!fromSahlCatalog && !!missingSahlData.length && <p role="status" className={issueClass}>
+            خارج هذه الدفعة: {missingSahlData.map(kind => kinds[kind]).join("، ")}.
             {loadedViaMysql ? " راجع البيانات دي في سهل قبل الاعتماد." : " لو محتاج تنقلها، ارجع وأضف ملفاتها قبل الاعتماد."}
           </p>}
 
@@ -1239,7 +1273,8 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
           {/* Summary KPI strip */}
           <div className="space-y-2 text-sm">
             <p className="font-semibold text-ink">
-              {preview.summary.counts.products ?? 0} منتج · {preview.summary.counts.customers ?? 0} عميل · {preview.summary.counts.suppliers ?? 0} مورد
+              {preview.summary.counts.products ?? 0} منتج · {preview.summary.counts.customers ?? 0} عميل
+              {!fromSahlCatalog && <> · {preview.summary.counts.suppliers ?? 0} مورد</>}
             </p>
             {preview.summary.branches.map(branch => <p className="break-words text-ink-muted" key={branch.branchId}>
               {branch.name} · {branch.stockLines} صف مخزون
@@ -1261,7 +1296,9 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
           {zeroCostWarning}
 
           {/* Interactive Edit / Delete / Quick-Fix Staging Table when supported by preload */}
-          {api?.getSheetRows && api?.editRows && loaded ? (
+          {fromSahlCatalog && catalogReview ? (
+            <SahlCatalogReviewTable review={catalogReview} fields={fields} issueText={issueText} additionsOnly />
+          ) : api?.getSheetRows && api?.editRows && loaded ? (
             <SahlStagingReviewTable
               api={api}
               inputId={loaded.inputId}
@@ -1364,10 +1401,11 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
           </div> : preview && <>
             {zeroCostWarning}
             <dl className="space-y-2 rounded-lg border border-line p-3 text-sm">
-              <div className="flex gap-2"><dt className="font-semibold">المسار</dt><dd>{loadedViaMysql ? "نقل مباشر من قاعدة بيانات سهل (قراءة فقط)" : sahlOnlyParties ? "إضافة عملاء وموردين من سهل" : mode === "daily" ? "استيراد يومي" : "نقل من نظام آخر"}</dd></div>
+              <div className="flex gap-2"><dt className="font-semibold">المسار</dt><dd>{fromSahlCatalog ? "إضافة أصناف وعملاء جدد من سهل" : loadedViaMysql ? "نقل مباشر من قاعدة بيانات سهل (قراءة فقط)" : sahlOnlyParties ? "إضافة عملاء وموردين من سهل" : mode === "daily" ? "استيراد يومي" : "نقل من نظام آخر"}</dd></div>
               <div className="flex gap-2"><dt className="font-semibold">المصدر</dt><dd>{loadedViaMysql ? <>قاعدة بيانات سهل (MySQL) · <bdi>{mysqlSourceDatabase}</bdi></> : loadedDiscoveredNames.length > 0 ? `${countFormat.format(loadedDiscoveredNames.length)} ملف (مكتشف تلقائياً)` : `${countFormat.format(files.length)} ملف`}</dd></div>
               {previewMode === "migration" && <div className="flex gap-2"><dt className="font-semibold">تاريخ بداية الأرصدة</dt><dd>{formatOpeningDate(preview.summary.date)}</dd></div>}
-              <div className="flex gap-2"><dt className="font-semibold">السجلات</dt><dd>{preview.summary.counts.products ?? 0} منتج · {preview.summary.counts.customers ?? 0} عميل · {preview.summary.counts.suppliers ?? 0} مورد</dd></div>
+              <div className="flex gap-2"><dt className="font-semibold">السجلات</dt><dd>{preview.summary.counts.products ?? 0} منتج · {preview.summary.counts.customers ?? 0} عميل
+              {!fromSahlCatalog && <> · {preview.summary.counts.suppliers ?? 0} مورد</>}</dd></div>
               {previewMode === "migration" && <div className="flex gap-2"><dt className="font-semibold">الخزينة</dt><dd>{preview.summary.cash} {preview.summary.currency}</dd></div>}
               {!!preview.errors.length && <div className="flex gap-2"><dt className="font-semibold">الصفوف التي ستُتخطّى</dt><dd>{preview.errors.length}</dd></div>}
             </dl>

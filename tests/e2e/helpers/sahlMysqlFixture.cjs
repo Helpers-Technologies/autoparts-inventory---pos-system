@@ -63,7 +63,7 @@ async function launchSahlMysqlFixture({ provision = false } = {}) {
       } else if (sql.startsWith("SELECT TABLE_NAME AS table_name")) {
         connection.writeTextResult(availableColumns, columns(["table_name", "column_name"]));
       } else {
-        const selected = /^SELECT (`\w+`(?:, `\w+`)*) FROM `(\w+)`$/.exec(sql);
+        const selected = /^SELECT (`\w+`(?:, `\w+`)*) FROM `(\w+)`(?: LIMIT 50001)?$/.exec(sql);
         if (!selected || !Object.hasOwn(tables, selected[2])) {
           connection.writeError({ code: 1064, message: "Unexpected SQL in the synthetic SAHL fixture" });
           return;
@@ -83,6 +83,7 @@ async function launchSahlMysqlFixture({ provision = false } = {}) {
   return {
     port: server._server.address().port,
     queries,
+    renameItem: title => { tables.items[0].title = title; },
     close: () => new Promise(resolve => server.close(resolve)),
   };
 }

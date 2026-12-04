@@ -76,6 +76,22 @@ export type SahlMysqlReadCommand = ({
 }) & {
   includeInactive?: boolean;
   includeOpeningBalances?: boolean;
+  purpose?: "catalog-reconciliation";
+};
+export type SahlCatalogStatus = "new" | "unchanged" | "changed" | "conflict";
+export type SahlCatalogReview = {
+  counts: Record<SahlCatalogStatus, number>;
+  rows: {
+    kind: "products" | "customers";
+    sheet: string;
+    row: number;
+    code: string;
+    externalId: string;
+    name: string;
+    status: SahlCatalogStatus;
+    reason?: string;
+    changes: { field: string; before: string | number; after: string | number }[];
+  }[];
 };
 export type StagingRow = {
   number: number;
@@ -164,6 +180,7 @@ export interface DataImportApi {
     serverVersion: string;
     database: string;
     directConnectionSaved?: boolean;
+    catalogReview?: SahlCatalogReview;
   }>;
   getSheetRows?(command: {
     inputId: string;
