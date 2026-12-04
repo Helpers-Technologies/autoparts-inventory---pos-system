@@ -25,6 +25,19 @@ function userCanEInvoice(user, action) {
   return Boolean(perms[action]);
 }
 
+function hasPermission(user, module, action) {
+  if (!user) return false;
+  if (user.role === "owner") return true;
+  return user.permissions?.[module]?.[action] === true;
+}
+
+function isBranchAllowedForUser(user, branchId) {
+  const assigned = assignedBranchId(user);
+  if (!assigned) return true;
+  if (!branchId || branchId === "default") return false;
+  return branchAccessAllowed(user, branchId);
+}
+
 function registerEInvoicingIpc({
   ipcMain,
   openDatabase,
@@ -61,7 +74,11 @@ function registerEInvoicingIpc({
     const user = getSessionUser(event);
     if (!user) return { ok: false, error: "not_authenticated" };
     if (!userCanEInvoice(user, action)) return { ok: false, error: "not_authorized" };
-    if (branchId && branchId !== "default" && !branchAccessAllowed(user, branchId)) {
+    if (assignedBranchId(user)) {
+      if (!isBranchAllowedForUser(user, branchId)) {
+        return { ok: false, error: "branch_access_denied" };
+      }
+    } else if (branchId && branchId !== "default" && !branchAccessAllowed(user, branchId)) {
       return { ok: false, error: "branch_access_denied" };
     }
     return { ok: true, user };
@@ -197,11 +214,24 @@ function registerEInvoicingIpc({
   ipcMain.handle("einvoicing:get-source-status", (event, payload) => {
     const user = getSessionUser(event);
     if (!user) return { ok: false, error: "not_authenticated" };
+    if (!userCanEInvoice(user, "view") && !hasPermission(user, "salesInvoices", "view")) {
+      return { ok: false, error: "not_authorized" };
+    }
     const sourceType = payload?.sourceType === "salesReturn" ? "salesReturn" : "salesInvoice";
     const sourceId = String(payload?.sourceId || "").trim();
     if (!sourceId) return { ok: false, error: "invalid_source_id" };
     const svc = getService();
     const documents = svc.getDocumentsForSource(sourceType, sourceId);
+    if (assignedBranchId(user)) {
+      const resolved = typeof resolveSource === "function" ? resolveSource(sourceType, sourceId) : null;
+      const resolvedBranch = resolved?.source?.branchId || resolved?.originalInvoice?.branchId || documents[0]?.branchId || "default";
+      if (!isBranchAllowedForUser(user, resolvedBranch)) {
+        return { ok: false, error: "branch_access_denied" };
+      }
+      if (documents.some((doc) => !isBranchAllowedForUser(user, doc.branchId))) {
+        return { ok: false, error: "branch_access_denied" };
+      }
+    }
     const locked = svc.isFiscallyLocked(sourceId, sourceType);
     return { ok: true, locked, documents, primary: documents[0] || null };
   });
@@ -215,8 +245,8 @@ function registerEInvoicingIpc({
     const svc = getService();
     const resolved = resolveSource(parsed.data.sourceType, parsed.data.sourceId);
     if (!resolved?.source) return { ok: false, error: "source_not_found" };
-    const docBranch = resolved.source.branchId || "default";
-    if (docBranch !== "default" && !branchAccessAllowed(user, docBranch)) {
+    const docBranch = resolved.source.branchId || resolved.originalInvoice?.branchId || "default";
+    if (!isBranchAllowedForUser(user, docBranch)) {
       return { ok: false, error: "branch_access_denied" };
     }
     return svc.submitSource({ ...parsed.data, branchId: docBranch, actor: user });
@@ -232,7 +262,7 @@ function registerEInvoicingIpc({
     // Enforce branch scope on every document in batch
     for (const id of ids) {
       const doc = svc.store.getDocumentById(id);
-      if (doc && doc.branchId !== "default" && !branchAccessAllowed(user, doc.branchId)) {
+      if (doc && !isBranchAllowedForUser(user, doc.branchId)) {
         return { ok: false, error: "branch_access_denied" };
       }
     }
@@ -248,7 +278,7 @@ function registerEInvoicingIpc({
     const svc = getService();
     const doc = svc.store.getDocumentById(documentId);
     if (!doc) return { ok: false, error: "document_not_found" };
-    if (doc.branchId !== "default" && !branchAccessAllowed(user, doc.branchId)) {
+    if (!isBranchAllowedForUser(user, doc.branchId)) {
       return { ok: false, error: "branch_access_denied" };
     }
     const res = await svc.queue.processOne(documentId);
@@ -264,7 +294,7 @@ function registerEInvoicingIpc({
     const svc = getService();
     const doc = svc.store.getDocumentById(documentId);
     if (!doc) return { ok: false, error: "document_not_found" };
-    if (doc.branchId !== "default" && !branchAccessAllowed(user, doc.branchId)) {
+    if (!isBranchAllowedForUser(user, doc.branchId)) {
       return { ok: false, error: "branch_access_denied" };
     }
     return svc.checkDocumentStatus(documentId);
@@ -279,7 +309,7 @@ function registerEInvoicingIpc({
     const svc = getService();
     const doc = svc.store.getDocumentById(parsed.data.documentId);
     if (!doc) return { ok: false, error: "document_not_found" };
-    if (doc.branchId !== "default" && !branchAccessAllowed(user, doc.branchId)) {
+    if (!isBranchAllowedForUser(user, doc.branchId)) {
       return { ok: false, error: "branch_access_denied" };
     }
     return svc.cancelDocument({ ...parsed.data, actor: user });
@@ -289,7 +319,20 @@ function registerEInvoicingIpc({
     const user = getSessionUser(event);
     if (!user) return { ok: false, error: "not_authenticated" };
     if (!userCanEInvoice(user, "submit")) return { ok: false, error: "not_authorized" };
-    return { ok: true, ...(await getService().queue.drainOnce()) };
+    const svc = getService();
+    const scopedBranch = assignedBranchId(user);
+    if (scopedBranch) {
+      const due = svc.store.listDueQueueDocuments(new Date().toISOString(), 200)
+        .filter((doc) => doc.branchId === scopedBranch)
+        .slice(0, 20);
+      const results = [];
+      for (const doc of due) {
+        const res = await svc.queue.processOne(doc.id);
+        results.push({ id: doc.id, ok: res.ok, status: res.document?.status, error: res.error });
+      }
+      return { ok: true, processed: results.length, results };
+    }
+    return { ok: true, ...(await svc.queue.drainOnce()) };
   });
 
   return {

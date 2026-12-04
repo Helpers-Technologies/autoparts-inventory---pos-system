@@ -12,6 +12,8 @@ const PAIRING_TTL_MS = 10 * 60 * 1000;
 const PAIRING_PREFIX = "PFLAN.";
 const MAX_BODY_BYTES = 15 * 1024 * 1024; // 15 MiB for full collection hydration/batches
 const SSE_HEARTBEAT_MS = 20_000;
+const SESSION_ABSOLUTE_TTL_MS = 12 * 60 * 60 * 1000; // 12 hours
+const SESSION_IDLE_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
 
 /**
  * Explicit allowlist of IPC channels permitted over LAN from paired terminals.
@@ -61,7 +63,6 @@ const LAN_ALLOWED_CHANNELS = new Set([
   "stock:apply-take",
   "storage:set",
   "storage:set-batch",
-  "storage:remove",
   "storage:financial-mutation-receipt",
   "opening-balances:settle",
   "installments:create-schedule",
@@ -83,7 +84,6 @@ const LAN_MUTATING_CHANNELS = new Set([
   "stock:apply-take",
   "storage:set",
   "storage:set-batch",
-  "storage:remove",
   "opening-balances:settle",
   "installments:create-schedule",
   "cheques:create",
@@ -240,6 +240,9 @@ function createLanHostController(deps) {
     getShopName = () => "PartFlow",
     getAppVersion = () => "10.5.8",
     onRevisionBroadcast = () => {},
+    sessionAbsoluteTtlMs = SESSION_ABSOLUTE_TTL_MS,
+    sessionIdleTtlMs = SESSION_IDLE_TTL_MS,
+    now = () => Date.now(),
   } = deps;
 
   let server = null;
@@ -247,7 +250,7 @@ function createLanHostController(deps) {
   let boundAddress = null;
   let certInfo = null;
   const pendingPairings = new Map(); // code -> { code, label, branchId, createdAt, expiresAt, createdByUserId }
-  const activeSessions = new Map(); // sessionToken -> { terminalId, senderId, createdAt }
+  const activeSessions = new Map(); // sessionToken -> { terminalId, senderId, createdAt, lastActivityAt }
   const sseClients = new Map(); // terminalId -> Set<ServerResponse>
   const pairAttempts = new Map(); // ip -> { count, resetAt }
 
@@ -287,6 +290,50 @@ function createLanHostController(deps) {
       return { ok: false, status: 401, error: "lan_terminal_unauthorized" };
     }
     return { ok: true, terminal };
+  }
+
+  function isSessionExpired(entry, nowMs) {
+    if (!entry) return true;
+    if (typeof entry.createdAt === "number" && nowMs - entry.createdAt > sessionAbsoluteTtlMs) return true;
+    if (typeof entry.lastActivityAt === "number" && nowMs - entry.lastActivityAt > sessionIdleTtlMs) return true;
+    return false;
+  }
+
+  function pruneExpiredSessions(nowMs) {
+    for (const [token, entry] of activeSessions.entries()) {
+      if (isSessionExpired(entry, nowMs)) {
+        activeSessions.delete(token);
+        try {
+          clearSenderSession(entry.senderId);
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    }
+  }
+
+  function revokeUserSessions(userId) {
+    const targetId = String(userId || "").trim();
+    if (!targetId) return 0;
+    let revoked = 0;
+    for (const [token, info] of activeSessions.entries()) {
+      let user = null;
+      try {
+        user = getSessionUserBySenderId(info.senderId);
+      } catch {
+        user = null;
+      }
+      if (user && user.id === targetId) {
+        activeSessions.delete(token);
+        revoked += 1;
+        try {
+          clearSenderSession(info.senderId);
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    }
+    return revoked;
   }
 
   function disconnectTerminal(terminalId, revoked = false) {
@@ -466,14 +513,7 @@ function createLanHostController(deps) {
     const url = new URL(req.url || "/", "https://localhost");
 
     if (req.method === "GET" && url.pathname === "/api/lan/health") {
-      return sendJson(res, 200, {
-        ok: true,
-        mode: "host",
-        version: getAppVersion(),
-        shopName: getShopName(),
-        fingerprint: certInfo?.fingerprintSha256 || "",
-        financialRevision: Number(getFinancialRevision?.() || 0),
-      });
+      return sendJson(res, 200, { ok: true });
     }
 
     if (req.method === "POST" && url.pathname === "/api/lan/pair") {
@@ -593,9 +633,19 @@ function createLanHostController(deps) {
         return sendJson(res, 403, { ok: false, error: "lan_channel_forbidden", channel });
       }
 
+      const nowMs = now();
+      pruneExpiredSessions(nowMs);
       let sessionToken = String(req.headers["x-partflow-session"] || "").trim();
       let sessionEntry = sessionToken ? activeSessions.get(sessionToken) : null;
-      if (sessionEntry && sessionEntry.terminalId !== auth.terminal.id) {
+      if (sessionEntry && (sessionEntry.terminalId !== auth.terminal.id || isSessionExpired(sessionEntry, nowMs))) {
+        if (sessionEntry.terminalId === auth.terminal.id) {
+          activeSessions.delete(sessionToken);
+          try {
+            clearSenderSession(sessionEntry.senderId);
+          } catch {
+            // Ignore cleanup errors
+          }
+        }
         sessionEntry = null;
         sessionToken = "";
       }
@@ -603,9 +653,16 @@ function createLanHostController(deps) {
       if (!LAN_PRE_AUTH_CHANNELS.has(channel) && (!sessionEntry || !getSessionUserBySenderId(sessionEntry.senderId))) {
         return sendJson(res, 401, { ok: false, error: "not_authenticated" });
       }
-      if (!sessionEntry && channel === "auth:login") {
+      if (sessionEntry) {
+        sessionEntry.lastActivityAt = nowMs;
+      } else if (channel === "auth:login") {
         sessionToken = crypto.randomBytes(24).toString("base64url");
-        sessionEntry = { terminalId: auth.terminal.id, senderId: `lan:${auth.terminal.id}:${crypto.randomUUID()}` };
+        sessionEntry = {
+          terminalId: auth.terminal.id,
+          senderId: `lan:${auth.terminal.id}:${crypto.randomUUID()}`,
+          createdAt: nowMs,
+          lastActivityAt: nowMs,
+        };
         activeSessions.set(sessionToken, sessionEntry);
       }
 
@@ -766,6 +823,7 @@ function createLanHostController(deps) {
     createPairing,
     listTerminals,
     revokeTerminal,
+    revokeUserSessions,
     broadcastRevision,
   };
 }
@@ -1149,6 +1207,8 @@ function createLanClient(config, callbacks = {}) {
 module.exports = {
   DEFAULT_LAN_PORT,
   PAIRING_TTL_MS,
+  SESSION_ABSOLUTE_TTL_MS,
+  SESSION_IDLE_TTL_MS,
   LAN_ALLOWED_CHANNELS,
   LAN_MUTATING_CHANNELS,
   LAN_PRE_AUTH_CHANNELS,

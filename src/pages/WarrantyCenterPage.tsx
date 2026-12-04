@@ -46,7 +46,7 @@ function addMonths(date: string, months: number): string {
 }
 
 export function WarrantyCenterPage() {
-  const { salesInvoices, addCashEntry } = useInvoicing();
+  const { salesInvoices, addCashEntry, addCashEntryAwait } = useInvoicing();
   const { products, suppliers, adjustStock } = useCatalog();
   const { settings } = useSettings();
   const pro = useAutoPartsPro();
@@ -100,7 +100,7 @@ export function WarrantyCenterPage() {
     pro.updateWarrantyClaim(claim.id, { status });
   }
 
-  function submitCompensation() {
+  async function submitCompensation() {
     if (!compensationClaim || compensationClaim.compensationCashEntryId) return;
     if (compensationLocks.current.has(compensationClaim.id)) return;
     if (!Number.isFinite(compensationAmount) || compensationAmount <= 0) {
@@ -109,14 +109,22 @@ export function WarrantyCenterPage() {
     }
 
     compensationLocks.current.add(compensationClaim.id);
-    const cashEntry = addCashEntry({
-      type: "adjustment",
+    const entry = {
+      type: "adjustment" as const,
       amount: -compensationAmount,
       description: `تعويض نقدي لضمان ${compensationClaim.productName} — فاتورة ${compensationClaim.invoiceNumber} — ${compensationClaim.customerName}`,
       referenceId: compensationClaim.id,
       date: today,
-      paymentMethod: "cash",
-    });
+      paymentMethod: "cash" as const,
+    };
+    let cashEntry;
+    try {
+      cashEntry = addCashEntryAwait ? await addCashEntryAwait(entry) : addCashEntry(entry);
+    } catch (error) {
+      compensationLocks.current.delete(compensationClaim.id);
+      toast.error("تعذر تسجيل التعويض النقدي", error instanceof Error ? error.message : "حدث خطأ غير متوقع");
+      return;
+    }
     pro.updateWarrantyClaim(compensationClaim.id, {
       status: "compensated",
       compensationAmount,

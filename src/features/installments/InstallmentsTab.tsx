@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { CalendarClock, CheckCircle2, Plus, RefreshCw } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -8,6 +8,7 @@ import { Field, Input, Select } from "../../components/ui/Input";
 import { Table, TBody, TD, TH, THead, TR } from "../../components/ui/Table";
 import { useToast } from "../../components/ui/Toast";
 import { useInvoicing } from "../../store/InvoicingContext";
+import { HydrationContext } from "../../store/HydrationContext";
 import { useSettings } from "../../store/SettingsContext";
 import { useAuth } from "../../store/AuthContext";
 import { hasPermission } from "../../lib/permissions";
@@ -28,6 +29,7 @@ export function InstallmentsTab() {
   const { settings } = useSettings();
   const { currentUser } = useAuth();
   const { salesInvoices, recordSalesReceipt } = useInvoicing();
+  const hydration = useContext(HydrationContext);
   const api = window.desktopAPI?.installments;
   const canReceive = hasPermission(currentUser, "salesInvoices", "receive");
   const canSchedule = canReceive || hasPermission(currentUser, "salesInvoices", "edit");
@@ -58,14 +60,20 @@ export function InstallmentsTab() {
     try {
       const res = await api.list();
       if (res.ok) setSchedules(res.schedules);
+      else toast.error("تعذر تحميل جداول الأقساط", res.error);
+    } catch (err) {
+      toast.error("تعذر تحميل جداول الأقساط", err instanceof Error ? err.message : "تعذر الاتصال بالنظام");
     } finally {
       setLoading(false);
     }
-  }, [api]);
+  }, [api, toast]);
 
   useEffect(() => {
+    if (api) {
+      void hydration?.hydrateCollections(["customers", "salesInvoices", "purchaseInvoices"]);
+    }
     void loadSchedules();
-  }, [loadSchedules]);
+  }, [api, hydration, loadSchedules]);
 
   const scheduledInvoiceIds = useMemo(() => new Set(schedules.map((s) => s.invoiceId)), [schedules]);
   const eligibleInvoices = useMemo<SalesInvoice[]>(
@@ -128,6 +136,8 @@ export function InstallmentsTab() {
       setCreateOpen(false);
       setSelectedInvoiceId("");
       await loadSchedules();
+    } catch (err) {
+      toast.error("تعذر إنشاء جدول الأقساط", err instanceof Error ? err.message : "تعذر إتمام العملية");
     } finally {
       setBusy(false);
     }
@@ -359,7 +369,7 @@ export function InstallmentsTab() {
             >
               <option value="cash">نقدي</option>
               <option value="instapay">إنستاباي</option>
-              <option value="vodafone">فودافون كاش</option>
+              <option value="vodafone">محفظة إلكترونية</option>
               <option value="card">بطاقة بنكية</option>
             </Select>
           </Field>

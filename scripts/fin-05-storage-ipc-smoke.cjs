@@ -25,6 +25,8 @@ const context = vm.createContext({
   ipcMain: { handle: (name, callback) => handlers.set(name, callback) },
   isRendererStorageKey: (key) => Boolean(policy.describeKey(key)),
   canMutateRendererStorage: () => Boolean(user),
+  getSessionUser: () => user,
+  assignedBranchId: (u) => u?.branchId || "",
   hasOwnerSession: () => user?.role === "owner",
   describeRendererMutationKey: policy.describeKey,
   authorizedRendererRows: (_event, rows) => policy.authorizeStorageBatch(rows, { user, read }),
@@ -55,18 +57,15 @@ const overflow = JSON.stringify([{ id: "cash", date: "2026-10-13", type: "adjust
 assert.equal(handlers.get("storage:set")(event, P + "cashEntries#0000", overflow), false);
 assert.deepEqual(db.prepare("SELECT * FROM kv_store ORDER BY key").all(), before);
 assert.equal(report().stats.cashBalance, 0.007);
-// Maintenance removal must invalidate the previous financial snapshot.
-assert.equal(handlers.get("storage:remove")(event, P + "cashEntries#0000"), true);
-assert.throws(report, /projection_upgrade_required/);
-assert.equal(projection.inspectUpgrade(db).completionValid, false);
-// Normal persistence continues to reject a collection with a missing chunk;
-// owner maintenance must clear the broken base/manifest before replacement.
-assert.equal(handlers.get("storage:set")(event, P + "cashEntries#meta", JSON.stringify({ chunks: 0, size: 500, total: 0 })), false);
-assert.equal(handlers.get("storage:remove")(event, P + "cashEntries#meta"), true);
-assert.equal(handlers.get("storage:remove")(event, P + "cashEntries"), true);
-assert.equal(handlers.get("storage:set")(event, P + "cashEntries", "[]"), true);
-projection.runUpgrade(db);
-assert.equal(report().stats.cashBalance, 0);
+// P0-2 hardening: storage:remove rejects business/chunk keys (only UI prefs allowed).
+assert.equal(handlers.get("storage:remove")(event, P + "cashEntries#0000"), false);
+assert.equal(handlers.get("storage:remove")(event, P + "cashEntries#meta"), false);
+assert.equal(handlers.get("storage:remove")(event, P + "cashEntries"), false);
+assert.equal(handlers.get("storage:remove")(event, P + "users"), false);
+assert.equal(report().stats.cashBalance, 0.007);
+assert.equal(projection.inspectUpgrade(db).completionValid, true);
+put.run(P + "sidebarCollapsed", "true", "seed");
+assert.equal(handlers.get("storage:remove")(event, P + "sidebarCollapsed"), true);
 assert.equal(db.pragma("integrity_check", { simple: true }), "ok");
 db.close();
-console.log(JSON.stringify({ ok: true, cases: ["production-storage-set", "single-chunk-live-report", "authorization", "rejected-overflow-has-no-writes", "maintenance-removal-invalidates-report"] }));
+console.log(JSON.stringify({ ok: true, cases: ["production-storage-set", "single-chunk-live-report", "authorization", "rejected-overflow-has-no-writes", "storage-remove-hardened-to-prefs"] }));

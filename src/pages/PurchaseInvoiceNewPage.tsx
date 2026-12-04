@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { moneyMultiply, moneySum } from "@partflow/decimal-money";
 import { useBlocker, useLocation, useNavigate } from "react-router-dom";
 import { ArrowRight, Plus, Save, Trash2 } from "lucide-react";
 import { PageHeader } from "../components/layout/AppLayout";
@@ -124,7 +125,7 @@ export function PurchaseInvoiceNewPage() {
   }, []);
 
   const total = useMemo(
-    () => lines.reduce((a, l) => a + (l.quantity || 0) * (l.price || 0), 0),
+    () => moneySum(lines.map((l) => moneyMultiply(l.quantity || 0, l.price || 0))),
     [lines]
   );
 
@@ -244,7 +245,7 @@ export function PurchaseInvoiceNewPage() {
         quantity: l.quantity,
         price: l.price,
         expiryDate: expiryTrackingEnabled ? l.expiryDate : undefined,
-        subtotal: l.quantity * l.price,
+        subtotal: moneyMultiply(l.quantity, l.price),
       };
     });
 
@@ -455,7 +456,7 @@ export function PurchaseInvoiceNewPage() {
                         </TD>
                       )}
                       <TD className="text-end font-medium">
-                        {formatCurrency(l.quantity * l.price, settings.currency)}
+                        {formatCurrency(moneyMultiply(l.quantity || 0, l.price || 0), settings.currency)}
                       </TD>
                       <TD>
                         <Button

@@ -21,9 +21,6 @@ const { z } = require("zod");
  *  purpose: NTP resyncs and DST both move the clock, and a rollback measured in
  *  hours buys a trial-abuser nothing — the signed expiry is checked separately. */
 const CLOCK_SKEW_MS = 24 * 60 * 60 * 1000;
-/** A "last seen" further in the future than this is a corrupt reading, not
- *  tampering. Re-baseline rather than locking a paying customer out forever. */
-const CLOCK_TAMPER_SELF_HEAL_MS = 365 * 24 * 60 * 60 * 1000;
 const MAX_TOKEN_LENGTH = 8192;
 
 const LICENSE_TOKEN_KEY = "__license_token";
@@ -188,18 +185,20 @@ function evaluateLicense(serial, deps) {
     return buildStatus("machine_mismatch", { license });
   }
 
+  const nowMs = now.getTime();
+  const issuedAtMs = parseDateMs(license.issuedAt);
+  if (issuedAtMs !== null && nowMs + CLOCK_SKEW_MS < issuedAtMs) {
+    return buildStatus("clock_tampered", { license });
+  }
+  const subscriptionStartMs = parseDateMs(license.subscriptionStartDate);
+  if (subscriptionStartMs !== null && nowMs + CLOCK_SKEW_MS < subscriptionStartMs) {
+    return buildStatus("clock_tampered", { license });
+  }
+
   const lastSeenRaw = storageGet(LICENSE_LAST_SEEN_KEY);
-  if (lastSeenRaw) {
-    const lastSeenMs = parseDateMs(lastSeenRaw);
-    if (lastSeenMs !== null && now.getTime() + CLOCK_SKEW_MS < lastSeenMs) {
-      if (lastSeenMs - now.getTime() > CLOCK_TAMPER_SELF_HEAL_MS) {
-        // Implausibly large gap — almost certainly a corrupted/stale reading,
-        // not genuine tampering. Re-baseline instead of a permanent lock.
-        storageSet(LICENSE_LAST_SEEN_KEY, now.toISOString());
-      } else {
-        return buildStatus("clock_tampered", { license });
-      }
-    }
+  const lastSeenMs = lastSeenRaw ? parseDateMs(lastSeenRaw) : null;
+  if (lastSeenMs !== null && nowMs + CLOCK_SKEW_MS < lastSeenMs) {
+    return buildStatus("clock_tampered", { license });
   }
 
   if (storageGet(LICENSE_SERVER_STATUS_KEY) === "blocked") {
@@ -213,12 +212,13 @@ function evaluateLicense(serial, deps) {
     license.subscriptionType === "limited" &&
     (!license.subscriptionExpiresAt ||
       subscriptionExpiresMs === null ||
-      now.getTime() > subscriptionExpiresMs)
+      nowMs > subscriptionExpiresMs)
   ) {
     return buildStatus("expired", { license });
   }
 
-  if (persistSeen) {
+  // Enforce monotonic high-water mark: never overwrite lastSeen backwards inside skew tolerance.
+  if (persistSeen && (lastSeenMs === null || nowMs > lastSeenMs)) {
     storageSet(LICENSE_LAST_SEEN_KEY, now.toISOString());
   }
 
@@ -257,7 +257,6 @@ module.exports = {
   supportSchema,
   branchActivationSchema,
   CLOCK_SKEW_MS,
-  CLOCK_TAMPER_SELF_HEAL_MS,
   MAX_TOKEN_LENGTH,
   LICENSE_TOKEN_KEY,
   LICENSE_LAST_SEEN_KEY,

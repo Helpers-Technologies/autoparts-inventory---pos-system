@@ -66,7 +66,7 @@ export function DiscountCodesPage() {
   const { settings, updateSettings } = useSettings();
   const { salesInvoices } = useInvoicing();
   const toast = useToast();
-  const codes = settings.discountCodes ?? [];
+  const codes = useMemo(() => settings.discountCodes ?? [], [settings.discountCodes]);
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState("all");
   const [type, setType] = useState("all");

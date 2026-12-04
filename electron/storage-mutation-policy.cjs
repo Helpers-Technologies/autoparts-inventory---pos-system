@@ -50,6 +50,9 @@ function mayWriteKey(user, key) {
   const rules = RULES[info.name] ?? (COUNTERS[info.name] ? [[COUNTERS[info.name], "add"]] : []);
   return rules.some(([module, action]) => has(user, module, action));
 }
+const CASH_INFLOW_TYPES = new Set(["sales-receipt", "manual-add", "opening-settlement-in", "cheque-clear-in"]);
+const CASH_OUTFLOW_TYPES = new Set(["purchase-payment", "manual-remove", "sales-return-refund", "expense"]);
+const AUDIT_LOG_RETENTION_CAP = 1000;
 function validateRow(name, row) {
   assertMoney(row, name);
   if (!plain(row)) throw new Error(`invalid_row:${name}`);
@@ -67,7 +70,11 @@ function validateRow(name, row) {
       !Number.isFinite(Date.parse(row.date)))) throw new Error("invalid_opening_settlement");
   if (name === "products" && (!Number.isFinite(row.quantity) || row.quantity < 0 || (row.looseQuantity !== undefined && (!Number.isFinite(row.looseQuantity) || row.looseQuantity < 0)))) throw new Error("invalid_product_quantity");
   if (name === "stockMovements" && (!Number.isFinite(row.quantity) || typeof row.productId !== "string" || !Number.isFinite(Date.parse(row.date)))) throw new Error("invalid_movement");
-  if (name === "cashEntries" && (!Number.isFinite(row.amount) || typeof row.type !== "string" || !Number.isFinite(Date.parse(row.date)))) throw new Error("invalid_cash_entry");
+  if (name === "cashEntries") {
+    if (!Number.isFinite(row.amount) || typeof row.type !== "string" || !Number.isFinite(Date.parse(row.date))) throw new Error("invalid_cash_entry");
+    if (CASH_INFLOW_TYPES.has(row.type) && row.amount <= 0) throw new Error("invalid_cash_entry_sign");
+    if (CASH_OUTFLOW_TYPES.has(row.type) && row.amount >= 0) throw new Error("invalid_cash_entry_sign");
+  }
   if (name === "auditLogs" && (typeof row.action !== "string" || !row.action || typeof row.userId !== "string" || !row.userId || !Number.isFinite(Date.parse(row.timestamp)))) throw new Error("invalid_audit_entry");
   if (name === "stockTransfers" && (typeof row.fromBranchId !== "string" || typeof row.toBranchId !== "string" || row.fromBranchId === row.toBranchId || typeof row.productId !== "string" || !Number.isFinite(row.quantity) || row.quantity <= 0 || !Number.isFinite(Date.parse(row.date)))) throw new Error("invalid_stock_transfer");
   if (name === "stocktakes" && (!Array.isArray(row.items) || !["draft", "applied"].includes(row.status) || !Number.isFinite(Date.parse(row.date)))) throw new Error("invalid_stocktake");
@@ -167,9 +174,30 @@ function requireAny(user, permissions, error = "permission_denied") {
   if (!permissions.some(([module, action]) => has(user, module, action))) throw new Error(error);
 }
 
-function assertAppendOnly(diff, label, allowTrim = false) {
+function assertAppendOnly(diff, label, allowTrim = false, before = [], after = [], retentionCap = AUDIT_LOG_RETENTION_CAP) {
   if (diff.edited.length) throw new Error(`${label}_history_immutable`);
-  if (diff.removed.length && (!allowTrim || diff.removed.length > diff.added.length)) throw new Error(`${label}_history_immutable`);
+  if (!diff.removed.length) return;
+  if (!allowTrim) throw new Error(`${label}_history_immutable`);
+  if (diff.added.length === 0) throw new Error(`${label}_history_immutable`);
+  if (before.length + diff.added.length <= retentionCap) throw new Error(`${label}_history_immutable`);
+  const maxRemovable = before.length + diff.added.length - retentionCap;
+  if (diff.removed.length > maxRemovable || after.length < retentionCap) throw new Error(`${label}_history_immutable`);
+
+  // Every removed row must come strictly from the oldest overflow tail of `before`.
+  const removedIds = new Set(diff.removed.map(row => row.id));
+  const keptBefore = before.filter(row => !removedIds.has(row.id));
+  const removedTimes = diff.removed.map(row => Date.parse(row.timestamp));
+  const keptTimes = keptBefore.map(row => Date.parse(row.timestamp));
+  if (removedTimes.some(time => !Number.isFinite(time))) throw new Error(`${label}_history_immutable`);
+  if (keptTimes.length > 0) {
+    const maxRemoved = Math.max(...removedTimes);
+    const minKept = Math.min(...keptTimes);
+    if (maxRemoved > minKept) throw new Error(`${label}_history_immutable`);
+  }
+  const n = diff.removed.length;
+  const tailMatch = before.slice(before.length - n).every(row => removedIds.has(row.id));
+  const headMatch = before.slice(0, n).every(row => removedIds.has(row.id));
+  if (!tailMatch && !headMatch) throw new Error(`${label}_history_immutable`);
 }
 
 const scopedCollections = new Set(["salesInvoices", "purchaseInvoices", "salesReturns", "purchaseReturns",
@@ -212,7 +240,7 @@ function isOnlyLegacyProductNormalization(before, after, fields) {
 }
 
 /** Validate logical changes, rather than granting an edit permission to all chunk rows. */
-const FISCALLY_LOCKED_ALLOWED_FIELDS = new Set(["amountReceived", "remaining", "overpayment", "status", "paymentLog", "updatedAt", "einvoice"]);
+const FISCALLY_LOCKED_ALLOWED_FIELDS = new Set(["amountReceived", "remaining", "overpayment", "status", "paymentLog", "paymentDueDate", "updatedAt", "einvoice"]);
 function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) => value, isFiscallyLocked, mayUseSahlPriceTiers } = {}) {
   if (!user || !plain(entries)) throw new Error("not_authorized");
   const inputRows = Object.entries(entries);
@@ -290,13 +318,16 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
         if (changedFields.some(field => !FISCALLY_LOCKED_ALLOWED_FIELDS.has(field))) {
           throw new Error("einvoice_locked_use_credit_note");
         }
+        if (changedFields.includes("paymentDueDate") && !(nextRow.remaining === 0 && nextRow.paymentDueDate === undefined)) {
+          throw new Error("einvoice_locked_use_credit_note");
+        }
       }
     }
     datasets.set(name, { before, after, diff });
   }
   const { invoiceEditLock } = require("./invoice-edit-protection.cjs");
   const { assertWalkInSale } = require("./pos-walk-in.cjs");
-  let previousCashEntries;
+  let previousCashEntries, previousInstallmentSchedules, previousCheques;
   for (const [name, returnName, kind] of [
     ["salesInvoices", "salesReturns", "sale"], ["purchaseInvoices", "purchaseReturns", "purchase"],
   ]) {
@@ -308,8 +339,9 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
       const fields = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(field => !equal(before[field], after[field]));
       const balanceFields = ["amountReceived", "amountPaid", "remaining", "overpayment", "status", "paymentLog", "paymentDueDate"];
       const notesFields = ["notes", "updatedAt"];
+      const isClearingDueDate = field => field === "paymentDueDate" && after.remaining === 0 && after.paymentDueDate === undefined;
       if (fields.every(field => notesFields.includes(field))) continue;
-      if (fields.every(field => (balanceFields.includes(field) && field !== "paymentDueDate") || field === "updatedAt")) continue;
+      if (fields.every(field => (balanceFields.includes(field) && (field !== "paymentDueDate" || isClearingDueDate(field))) || field === "updatedAt")) continue;
       if (kind === "sale" && !before.cancelled && after.cancelled &&
         fields.every(field => [...balanceFields, "cancelled", "cancelledAt", "cancelReason", "updatedAt"].includes(field))) continue;
       if (datasets.get(returnName)?.diff.added.some(row => row.originalInvoiceId === before.id) &&
@@ -317,14 +349,16 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
       previousReturns ??= readCollection(returnName, read);
       movements ??= kind === "purchase" ? readCollection("stockMovements", read) : [];
       previousCashEntries ??= readCollection("cashEntries", read);
+      previousInstallmentSchedules ??= readCollection("installmentSchedules", read);
+      previousCheques ??= readCollection("cheques", read);
       const oldestFirst = kind === "sale" || read(`${PREFIX}stockMovements#order`) === '"oldest-first-v2-date-id"';
-      const lock = invoiceEditLock(before, previousReturns, movements, kind, previousCashEntries, oldestFirst);
+      const lock = invoiceEditLock(before, previousReturns, movements, kind, previousCashEntries, oldestFirst, previousInstallmentSchedules, previousCheques);
       if (lock) throw new Error(`linked_invoice_edit_locked:${lock}`);
     }
   }
   if (Object.keys(allowed).length === 0) throw new Error("no_authorized_storage_changes");
   if (user._terminalBranchId) {
-    for (const [name, { diff }] of datasets) {
+    for (const [name, { before, after, diff }] of datasets) {
       validateChangedBranches(user, name, diff, read);
     }
   }
@@ -333,7 +367,7 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
     const diff = datasets.get(name)?.diff;
     return Boolean(diff && (diff.added.length || diff.edited.length || diff.removed.length));
   };
-  for (const [name, { diff }] of datasets) {
+  for (const [name, { before, after, diff }] of datasets) {
     validateChangedBranches(user, name, diff, read);
     const requirePermission = (module, action) => { if (!has(user, module, action)) throw new Error(`permission_denied:${module}:${action}`); };
     if (["products", "customers", "suppliers", "drivers", "customerVehicles"].includes(name)) {
@@ -359,7 +393,8 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
       if (diff.removed.length) requirePermission(module, "delete");
       for (const { before, after } of diff.edited) {
         const fields = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(field => !equal(before[field], after[field]));
-        if (name === "salesInvoices" && fields.every(field => ["amountReceived", "remaining", "overpayment", "status", "paymentLog", "updatedAt"].includes(field))) requirePermission(module, "receive");
+        const isClearingDueDate = field => field === "paymentDueDate" && after.remaining === 0 && after.paymentDueDate === undefined;
+        if (name === "salesInvoices" && fields.every(field => ["amountReceived", "remaining", "overpayment", "status", "paymentLog", "updatedAt"].includes(field) || isClearingDueDate(field))) requirePermission(module, "receive");
         else if (name === "purchaseInvoices" && fields.every(field => ["amountPaid", "remaining", "status", "paymentLog", "updatedAt"].includes(field))) requirePermission(module, "pay");
         else if (name === "salesInvoices" && fields.includes("cancelled") && fields.every(field => ["cancelled", "cancelledAt", "cancelReason", "amountReceived", "remaining", "overpayment", "status", "paymentLog", "updatedAt"].includes(field))) requirePermission(module, "cancel");
         else requirePermission(module, "edit");
@@ -422,7 +457,7 @@ function authorizeStorageBatch(entries, { user, read, normalize = (_key, value) 
         }
       }
     } else if (name === "auditLogs") {
-      assertAppendOnly(diff, "audit", true);
+      assertAppendOnly(diff, "audit", true, before, after);
       for (const row of diff.added) if (!auditAllowed(user, row)) throw new Error("audit_action_denied");
     } else if (["vehicleMakes", "vehicleModels", "vehicleGenerations", "vehicleEngines", "productFitments", "productAlternatives"].includes(name)) {
       if (diff.added.length || diff.edited.length || diff.removed.length) requirePermission("products", "edit");

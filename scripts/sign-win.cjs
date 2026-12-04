@@ -126,12 +126,17 @@ exports.default = async function sign(configuration) {
     }
   }
 
+  const requireSigning = process.env.CI === "true" || process.env.PARTFLOW_REQUIRE_SIGNING === "1";
   const signtool = findSigntool();
   const baseName = path.basename(file);
 
   // No signtool binary at all on this machine.
   if (!signtool) {
-    console.warn(`[sign-win] signtool.exe not found — skipping signature for ${baseName} (unsigned build)`);
+    const msg = `[sign-win] signtool.exe not found — skipping signature for ${baseName} (unsigned build)`;
+    if (requireSigning) {
+      throw new Error(`${msg} (signing required in CI / PARTFLOW_REQUIRE_SIGNING=1)`);
+    }
+    console.warn(msg);
     return;
   }
 
@@ -176,11 +181,14 @@ exports.default = async function sign(configuration) {
       // signtool.exe exists (e.g. it ships with the Windows SDK on GitHub's
       // windows-latest runners) but the certificate itself isn't in this
       // machine's store — e.g. any machine that isn't the developer's own.
-      // The fuse flip + integrity hash above already ran, so the package is
-      // fully functional; it's just unsigned (Windows SmartScreen will show
-      // the standard "unknown publisher" prompt on an unsigned .exe).
+      // When CI=true or PARTFLOW_REQUIRE_SIGNING=1, fail closed so unsigned
+      // release artifacts are never shipped silently.
       const detail = error && error.stderr ? error.stderr.toString().trim() : String(error);
-      console.warn(`[sign-win] signing certificate not available — skipping signature for ${baseName} (unsigned build). signtool said: ${detail}`);
+      const msg = `[sign-win] signing certificate not available — skipping signature for ${baseName} (unsigned build). signtool said: ${detail}`;
+      if (requireSigning) {
+        throw new Error(`${msg} (signing required in CI / PARTFLOW_REQUIRE_SIGNING=1)`);
+      }
+      console.warn(msg);
     }
   }
 };

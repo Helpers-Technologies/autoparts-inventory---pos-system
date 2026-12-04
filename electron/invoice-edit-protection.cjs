@@ -1,6 +1,15 @@
 "use strict";
 
-function invoiceEditLock(invoice, returns, movements = [], kind = "sale", cashEntries = [], oldestFirst = true) {
+function invoiceEditLock(
+  invoice,
+  returns,
+  movements = [],
+  kind = "sale",
+  cashEntries = [],
+  oldestFirst = true,
+  installmentSchedules = [],
+  cheques = [],
+) {
   if (!invoice) return undefined;
   if (returns.some(item => item.originalInvoiceId === invoice.id)) return "return";
   const payments = (invoice.paymentLog ?? []).filter(row => row.amount > 0);
@@ -8,6 +17,17 @@ function invoiceEditLock(invoice, returns, movements = [], kind = "sale", cashEn
     row.amount !== 0 && /^(دفعة |توريد )/.test(row.description ?? ""));
   if (recordedLater || payments.length > 1 || payments.some(row =>
     kind === "purchase" || row.operationId || row.notes || row.date !== invoice.date || !row.id?.startsWith("slog_"))) return "payment";
+  const hasActiveInstallmentSchedule = (installmentSchedules ?? []).some(schedule => {
+    if (!schedule || schedule.invoiceId !== invoice.id) return false;
+    if (schedule.cancelled === true || schedule.status === "cancelled") return false;
+    if (!Array.isArray(schedule.items) || schedule.items.length === 0) return true;
+    return schedule.items.some(item => item?.status !== "cancelled");
+  });
+  if (hasActiveInstallmentSchedule) return "installment";
+  const hasActiveCheque = (cheques ?? []).some(cheque =>
+    cheque && cheque.invoiceId === invoice.id && cheque.status !== "cancelled",
+  );
+  if (hasActiveCheque) return "cheque";
   if (kind !== "purchase") return undefined;
 
   const productIds = new Set(invoice.lines.map(line => line.productId));

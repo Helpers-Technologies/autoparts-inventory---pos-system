@@ -58,7 +58,7 @@ import type {
   BranchStock,
   SalesCommitEffects,
 } from "../types";
-import { lsClearAll, lsGet, lsLoadCollection, lsRemove, lsSet, lsSetBatch, lsSetBatchAwait, lsCommitSaleAwait, reloadStorageCache, pruneStorageMemoryCache, lsAppend, lsRemoveWhere, lsCount, lsMigrateToOldestFirst, lsIsOldestFirst } from "../lib/storage";
+import { lsClearAll, lsGet, lsLoadCollection, lsRemove, lsSet, lsSetAwait, lsSetBatch, lsSetBatchAwait, lsCommitSaleAwait, reloadStorageCache, pruneStorageMemoryCache, lsAppend, lsRemoveWhere, lsCount, lsMigrateToOldestFirst, lsIsOldestFirst } from "../lib/storage";
 import { clearPendingInvoice, financialInvoiceCreateError, invoiceOperationKey, sendInvoiceCreate, type InvoiceCreateKind } from "../lib/invoiceOperation";
 import { hashPassword, verifyFallbackPassword } from "../lib/auth";
 import { normalizeUser } from "../lib/permissions";
@@ -1089,10 +1089,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
           },
         };
         try {
-          lsSet("inventory_auto_backup_internal", data);
-          // Use a separate timestamp so the internal (localStorage) backup
-          // doesn't overwrite the external backup date shown to the user.
-          setSettings((current) => ({ ...current, lastInternalBackupDate: now.toISOString() }));
+          const saved = await lsSetAwait("inventory_auto_backup_internal", data, {
+            maxBytes: 31 * 1024 * 1024,
+          });
+          if (saved) {
+            // Use a separate timestamp so the internal (localStorage) backup
+            // doesn't overwrite the external backup date shown to the user.
+            setSettings((current) => ({ ...current, lastInternalBackupDate: now.toISOString() }));
+          } else {
+            logAudit(
+              "backup_failed",
+              "فشل النسخ الاحتياطي التلقائي الداخلي",
+              "تعذر حفظ النسخة الاحتياطية الداخلية (تجاوز الحد المسموح 31 ميجابايت أو رفض التخزين)",
+            );
+          }
         } catch (err) {
           logAudit("backup_failed", "فشل النسخ الاحتياطي التلقائي الداخلي", err instanceof Error ? err.message : String(err));
         }
@@ -2461,6 +2471,42 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     return Promise.resolve(undefined);
   };
+  const syncBranchStocksForInvoiceLines = (
+    sourceBranchId: string | undefined,
+    lines: InvoiceLine[],
+    direction: 1 | -1,
+    productsBefore: Product[],
+    productsAfter: Product[],
+  ) => {
+    if (lines.length === 0) return;
+    const snapshot = shutdownPersistenceEntries(liveStateRef.current, unloadedDeferredKeysRef.current);
+    const branches = (snapshot.branches as Branch[] | undefined) ?? lsGet<Branch[]>("branches", DEFAULT_BRANCHES);
+    const rawRows = (snapshot.branchStocks as BranchStock[] | undefined) ?? lsGet<BranchStock[]>("branchStocks", []);
+    const targetBranchId =
+      sourceBranchId ??
+      (branches.length === 1
+        ? branches[0]?.id
+        : branches.find((b) => b.isMain)?.id ?? branches[0]?.id);
+    if (!targetBranchId || !branches.some((b) => b.id === targetBranchId)) return;
+    const validLines = lines.filter((l) => productsBefore.some((p) => p.id === l.productId));
+    if (validLines.length === 0) return;
+    const baseRows = rawRows.length > 0 ? rawRows : reconcileBranchStocks([], productsBefore, branches);
+    let nextBranchStocks: BranchStock[];
+    try {
+      const changed = changeBranchLines(baseRows, targetBranchId, validLines, productsBefore, direction);
+      const now = new Date().toISOString();
+      const touchedIds = new Set(validLines.map((l) => l.productId));
+      const stamped = changed.map((row) =>
+        row.branchId === targetBranchId && touchedIds.has(row.productId) ? { ...row, updatedAt: now } : row,
+      );
+      nextBranchStocks = reconcileBranchStocks(stamped, productsAfter, branches);
+    } catch {
+      nextBranchStocks = reconcileBranchStocks(baseRows, productsAfter, branches);
+    }
+    lsSetBatch({ branchStocks: nextBranchStocks });
+    window.dispatchEvent(new CustomEvent("autoparts:stock-committed", { detail: { branchStockPatches: nextBranchStocks } }));
+  };
+
   const deletePurchaseInvoice: AppActions["deletePurchaseInvoice"] = (id) => {
     if (saleCommitInFlightRef.current) return false;
     const inv = purchaseInvoices.find((i) => i.id === id);
@@ -2471,24 +2517,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // FIX-06: Block deleting purchase invoices that have returns (mirrors sales logic)
     if (purchaseReturns.some((r) => r.originalInvoiceId === id)) return false;
     // revert stock and its weighted-average cost contribution
-    setProducts((list) =>
-      list.map((p) => {
-        const matchingLines = inv.lines.filter((x) => x.productId === p.id);
-        if (matchingLines.length === 0) return p;
-        const totalQty = matchingLines.reduce((sum, l) => sum + l.quantity, 0);
-        const totalValue = matchingLines.reduce((sum, l) => sum + l.price * l.quantity, 0);
-        return {
-          ...p,
-          quantity: Math.max(0, p.quantity - totalQty),
-          avgCost: applyWeightedAverageCostDelta({
-            currentQty: p.quantity,
-            currentAvgCost: p.avgCost ?? p.purchasePrice,
-            removeQty: totalQty,
-            removeValue: totalValue,
-          }),
-        };
-      })
-    );
+    const productsBefore = liveStateRef.current.products;
+    const nextProducts = productsBefore.map((p) => {
+      const matchingLines = inv.lines.filter((x) => x.productId === p.id);
+      if (matchingLines.length === 0) return p;
+      const totalQty = matchingLines.reduce((sum, l) => sum + l.quantity, 0);
+      const totalValue = matchingLines.reduce((sum, l) => sum + l.price * l.quantity, 0);
+      return {
+        ...p,
+        quantity: Math.max(0, p.quantity - totalQty),
+        avgCost: applyWeightedAverageCostDelta({
+          currentQty: p.quantity,
+          currentAvgCost: p.avgCost ?? p.purchasePrice,
+          removeQty: totalQty,
+          removeValue: totalValue,
+        }),
+      };
+    });
+    liveStateRef.current.products = nextProducts;
+    setProducts(nextProducts);
+    syncBranchStocksForInvoiceLines(inv.branchId, inv.lines, -1, productsBefore, nextProducts);
     setPurchaseInvoices((list) => list.filter((i) => i.id !== id));
     const removedMovements = removeStockMovementsByReference(id);
     setCashEntries((list) => list.filter((c) => c.referenceId !== id));
@@ -3180,12 +3228,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // double-count both. Returns must be removed first (no UI for that yet).
     if (salesReturns.some((r) => r.originalInvoiceId === id)) return false;
     if (!inv.cancelled) {
-      setProducts((list) =>
-        list.map((p) => {
-          const matchingLines = inv.lines.filter((x) => x.productId === p.id);
-          return applySalesLinesToProductStock(p, matchingLines, "add");
-        })
-      );
+      const productsBefore = liveStateRef.current.products;
+      const nextProducts = productsBefore.map((p) => {
+        const matchingLines = inv.lines.filter((x) => x.productId === p.id);
+        return applySalesLinesToProductStock(p, matchingLines, "add");
+      });
+      liveStateRef.current.products = nextProducts;
+      setProducts(nextProducts);
+      syncBranchStocksForInvoiceLines(inv.branchId, inv.lines, 1, productsBefore, nextProducts);
     }
     setSalesInvoices((list) => list.filter((i) => i.id !== id));
     const removedMovements = removeStockMovementsByReference(id);
@@ -3222,12 +3272,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       setSalesInvoices((list) => [inv, ...list]);
       if (!inv.cancelled) {
-        setProducts((list) =>
-          list.map((p) => {
-            const matchingLines = inv.lines.filter((l) => l.productId === p.id);
-            return applySalesLinesToProductStock(p, matchingLines, "deduct");
-          })
-        );
+        const productsBefore = liveStateRef.current.products;
+        const nextProducts = productsBefore.map((p) => {
+          const matchingLines = inv.lines.filter((l) => l.productId === p.id);
+          return applySalesLinesToProductStock(p, matchingLines, "deduct");
+        });
+        liveStateRef.current.products = nextProducts;
+        setProducts(nextProducts);
+        syncBranchStocksForInvoiceLines(inv.branchId, inv.lines, -1, productsBefore, nextProducts);
       }
     } else {
       const inv = snap.invoice as PurchaseInvoice;
@@ -3235,15 +3287,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return false;
       }
       setPurchaseInvoices((list) => [inv, ...list]);
-      setProducts((list) =>
-        list.map((p) => {
-          const totalQty = inv.lines
-            .filter((l) => l.productId === p.id)
-            .reduce((sum, l) => sum + l.quantity, 0);
-          if (totalQty === 0) return p;
-          return { ...p, quantity: p.quantity + totalQty };
-        })
-      );
+      const productsBefore = liveStateRef.current.products;
+      const nextProducts = productsBefore.map((p) => {
+        const totalQty = inv.lines
+          .filter((l) => l.productId === p.id)
+          .reduce((sum, l) => sum + l.quantity, 0);
+        if (totalQty === 0) return p;
+        return { ...p, quantity: p.quantity + totalQty };
+      });
+      liveStateRef.current.products = nextProducts;
+      setProducts(nextProducts);
+      syncBranchStocksForInvoiceLines(inv.branchId, inv.lines, 1, productsBefore, nextProducts);
     }
     setCashEntries((list) => [...snap.cashEntries, ...list]);
     appendStockMovements(snap.stockMovements);
@@ -3494,6 +3548,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       referenceType: "sale",
       branchId: original.branchId,
       isRetailUnit: l.isRetailUnit,
+      unit: l.unitConversion ? l.unit : undefined,
+      unitConversion: l.unitConversion,
+      piecesPerUnit: products.find((p) => p.id === l.productId)?.piecesPerUnit,
       date: r.date,
       reason: `مرتجع مبيعات ${num}`,
     }));
@@ -3832,30 +3889,30 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const quot = quotations.find((q) => q.id === quotationId);
     if (!quot) throw new Error("Quotation not found");
     if (quot.status === "converted") throw new Error("Quotation already converted");
-    // Enforce stock availability using base pieces for products that support
-    // retail-unit sales. Quotation lines preserve isRetailUnit as a snapshot.
-    const requiredByProduct = new Map<string, { whole: number; pieces: number }>();
-    quot.lines.forEach((l) => {
-      const required = requiredByProduct.get(l.productId) ?? { whole: 0, pieces: 0 };
-      if (l.isRetailUnit) required.pieces += l.quantity;
-      else required.whole += l.quantity;
-      requiredByProduct.set(l.productId, required);
-    });
+    // Enforce stock availability using base units (covers wholesale, retail pieces, and 3rd+ units).
+    const requiredByProduct = new Map<string, number>();
     const shortages: string[] = [];
-    requiredByProduct.forEach((required, productId) => {
-      const prod = products.find((p) => p.id === productId);
+    const missingProductIds = new Set<string>();
+    quot.lines.forEach((l) => {
+      const prod = products.find((p) => p.id === l.productId);
       if (!prod) {
-        const name = quot.lines.find((l) => l.productId === productId)?.productName ?? productId;
-        shortages.push(`${name}: المنتج لم يعد موجودًا`);
-      } else {
-        const piecesPerUnit = prod.piecesPerUnit ?? 1;
-        const availableBase = prod.piecesPerUnit
-          ? prod.quantity * piecesPerUnit + (prod.looseQuantity ?? 0)
-          : prod.quantity;
-        const requiredBase = required.whole * piecesPerUnit + required.pieces;
-        if (requiredBase > availableBase) {
-          shortages.push(`${prod.name}: متاح ${availableBase} / مطلوب ${requiredBase}`);
+        if (!missingProductIds.has(l.productId)) {
+          missingProductIds.add(l.productId);
+          shortages.push(`${l.productName ?? l.productId}: المنتج لم يعد موجودًا`);
         }
+        return;
+      }
+      requiredByProduct.set(
+        l.productId,
+        (requiredByProduct.get(l.productId) ?? 0) + lineBaseUnits(prod, l),
+      );
+    });
+    requiredByProduct.forEach((requiredBase, productId) => {
+      const prod = products.find((p) => p.id === productId);
+      if (!prod) return;
+      const availableBase = stockBaseUnits(prod);
+      if (requiredBase > availableBase) {
+        shortages.push(`${prod.name}: متاح ${availableBase} / مطلوب ${requiredBase}`);
       }
     });
     if (shortages.length > 0) {

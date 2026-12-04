@@ -19,7 +19,7 @@ function fixture(){
  const handlers=new Map(),owner={id:'owner',name:'Owner',role:'owner'};
  const branch=require(path.join(E,'branch-scope.cjs'));
  const {projectCommittedRows}=require(path.join(E,'branch-storage.cjs'));
- const context=vm.createContext({...money,...branch,financialRevision:0,
+ const context=vm.createContext({...money,...branch,financialRevision:0,rendererFinancialRevisions:new Map(),
   productPatchesForRenderer:(_user,patches)=>patches,
   committedRowsForRenderer:(user,rows)=>projectCommittedRows(user,rows,get),require:createRequire(main),process,console,Buffer,performance,crypto:require('node:crypto'),HW_E2E:false, authorizeStorageBatch:policy.authorizeStorageBatch, normalizeRendererStorageValue:(_k,v)=>v,
   ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},sessionCanMutateModule:()=>true,projectionQueriesAvailable:()=>true,getSessionUser:()=>owner,isFeatureLicensed:()=>true,

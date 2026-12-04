@@ -743,6 +743,35 @@ export function lsSet<T>(key: string, value: T): void {
   }
 }
 
+export async function lsSetAwait<T>(
+  key: string,
+  value: T,
+  options?: { maxBytes?: number },
+): Promise<boolean> {
+  assertMoney(value, key);
+  const fullKey = PREFIX + key;
+  try {
+    const json = JSON.stringify(value);
+    if (
+      options?.maxBytes !== undefined &&
+      new TextEncoder().encode(json).byteLength >= options.maxBytes
+    ) {
+      return false;
+    }
+    if (window.desktopAPI?.storage) {
+      const ok = await Promise.resolve(window.desktopAPI.storage.set(fullKey, json));
+      if (ok !== true) return false;
+      _cache.set(fullKey, json);
+      return true;
+    }
+    localStorage.setItem(fullKey, json);
+    _cache.set(fullKey, json);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Write all keys to persistent storage in a single IPC + SQLite transaction.
  * Only serializes and sends keys whose reference has actually changed since

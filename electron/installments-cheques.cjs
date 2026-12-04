@@ -43,9 +43,23 @@ function assertOperationId(opId) {
   return opId;
 }
 
+function decimalParts(value) {
+  const [mantissa, exponent = "0"] = String(value).toLowerCase().split("e");
+  const fraction = (mantissa.split(".")[1] || "").length;
+  const scale = fraction - Number(exponent);
+  const coefficient = BigInt(mantissa.replace(".", ""));
+  return scale < 0 ? [coefficient * 10n ** BigInt(-scale), 0] : [coefficient, scale];
+}
+
+function scaledBigIntToNumber(coefficient, scale) {
+  const result = Number(`${coefficient}e-${scale}`);
+  if (!Number.isFinite(result)) throw new Error("invalid_money:derived_overflow");
+  return result;
+}
+
 /**
  * Generates `count` equal installments whose exact decimal sum equals `totalAmount`.
- * Any indivisible sub-cent/piastre remainder is absorbed into the final installment.
+ * Any indivisible minor-unit remainder is absorbed into the final installment.
  */
 function generateEqualInstallments({ totalAmount, count, firstDueDate, intervalDays = 30 }) {
   const total = assertPositiveMoney(totalAmount, "totalAmount");
@@ -56,8 +70,10 @@ function generateEqualInstallments({ totalAmount, count, firstDueDate, intervalD
     throw new Error("invalid_installment_interval");
   }
   const start = assertIsoDate(firstDueDate, "firstDueDate");
-  // Scale to 2 decimal places (piastres/halalas) using BigInt
-  const totalMinor = BigInt(Math.round(total * 100));
+  // Exact BigInt decimal scaling: preserve all decimal places of `total` (at least 2).
+  const [rawCoeff, rawScale] = decimalParts(total);
+  const scale = Math.max(2, rawScale);
+  const totalMinor = rawCoeff * 10n ** BigInt(scale - rawScale);
   const n = BigInt(count);
   const baseMinor = totalMinor / n;
   const remainderMinor = totalMinor - baseMinor * n;
@@ -66,7 +82,7 @@ function generateEqualInstallments({ totalAmount, count, firstDueDate, intervalD
   for (let i = 0; i < count; i++) {
     const isLast = i === count - 1;
     const minor = isLast ? baseMinor + remainderMinor : baseMinor;
-    const amount = Number(minor) / 100;
+    const amount = scaledBigIntToNumber(minor, scale);
     if (amount <= 0) throw new Error("invalid_installment_amount");
     items.push({
       id: `inst_${crypto.randomUUID().slice(0, 12)}`,

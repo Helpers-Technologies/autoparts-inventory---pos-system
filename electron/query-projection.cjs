@@ -8,10 +8,11 @@
 // source of truth.  Rebuilds are transactional and the completion marker is
 // written last; an interrupted rebuild therefore rolls back completely.
 
+const crypto = require("node:crypto");
 const { decimalMoneyProduct, moneySum, createDecimalMoneyAccumulator, decimalMoneySum, decimalMoneyNumber } = require("./decimal-money.cjs");
 const { branchStorageView } = require("./branch-storage.cjs");
 const STORE_PREFIX = "autoparts_inventory_v1::";
-const VERSION = 12;
+const VERSION = 13;
 const TOMBSTONE = '"__partflow_chunked__"';
 const ACTIVE_UPGRADE_STATES = new Set(["PREPARING", "BUILDING", "VALIDATING", "FINALIZING"]);
 const SEARCH_ENTITIES = new Set(["salesInvoices","purchaseInvoices","quotations"]);
@@ -35,6 +36,7 @@ const ENTITY_CONFIG = {
 };
 
 const PROJECTION_ENTITIES = Object.freeze(Object.keys(ENTITY_CONFIG));
+const DASHBOARD_CACHE_ENTITIES = Object.freeze([...PROJECTION_ENTITIES, "branchStocks", "shifts", "deliveryOrders", "settings"]);
 
 function tableExists(db, name) {
   return Boolean(db.prepare("SELECT 1 present FROM sqlite_master WHERE type='table' AND name=?").get(name));
@@ -77,7 +79,7 @@ function sourceSignature(snapshot) {
 function entityMarkerIsCurrent(db, source) {
   if (!tableExists(db, "pf_query_projection_meta")) return false;
   const marker = db.prepare("SELECT * FROM pf_query_projection_meta WHERE entity=?").get(source.entity);
-  return Boolean(marker && marker.version === VERSION && marker.canonical_updated_at === source.updatedAt && marker.canonical_count === source.count && (source.entity !== "cashEntries" || typeof marker.sum_paid_exact === "string"));
+  return Boolean(marker && marker.version === VERSION && marker.canonical_updated_at === source.updatedAt && marker.canonical_count === source.count && (source.entity !== "cashEntries" || (typeof marker.sum_paid_exact === "string" && typeof marker.sum_drawer_exact === "string")));
 }
 
 function inspectUpgrade(db) {
@@ -150,7 +152,8 @@ function createSchema(db) {
     : new Set();
   const stockColumns = db.prepare("PRAGMA table_info(pf_stock_movements)").all();
   const legacyStock = stockColumns.length > 0 && !stockColumns.some(row => row.name === "reference_type");
-  if (legacyStock || (legacy && (legacyVersion && legacyVersion !== VERSION || legacyColumns.has("content_hash")))) {
+  const legacyRecords = Boolean(legacy) && !legacyColumns.has("discount_code_id");
+  if (legacyStock || legacyRecords || (legacy && (legacyVersion && legacyVersion !== VERSION || legacyColumns.has("content_hash")))) {
     db.exec(`
       DROP TABLE IF EXISTS pf_query_search;
       DROP TABLE IF EXISTS pf_query_lines;
@@ -175,6 +178,7 @@ function createSchema(db) {
       sum_total REAL NOT NULL DEFAULT 0,
       sum_paid REAL NOT NULL DEFAULT 0,
       sum_paid_exact TEXT,
+      sum_drawer_exact TEXT,
       sum_remaining REAL NOT NULL DEFAULT 0,
       sum_overpayment REAL NOT NULL DEFAULT 0,
       sum_receivable REAL NOT NULL DEFAULT 0,
@@ -200,6 +204,7 @@ function createSchema(db) {
       branch_id TEXT NOT NULL DEFAULT '',
       due_date TEXT NOT NULL DEFAULT '',
       reference_id TEXT NOT NULL DEFAULT '',
+      discount_code_id TEXT NOT NULL DEFAULT '',
       cancelled INTEGER NOT NULL DEFAULT 0,
       archived INTEGER NOT NULL DEFAULT 0,
       collect_on_delivery INTEGER NOT NULL DEFAULT 0,
@@ -288,10 +293,16 @@ function createSchema(db) {
       ON pf_query_records(entity,due_date,id) WHERE cancelled=0 AND remaining>0;
     CREATE INDEX IF NOT EXISTS idx_pf_records_entity_reference
       ON pf_query_records(entity, reference_id);
+    CREATE INDEX IF NOT EXISTS idx_pf_records_entity_branch_date
+      ON pf_query_records(entity, branch_id, date DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_pf_records_discount_code
+      ON pf_query_records(entity, discount_code_id, party_id) WHERE discount_code_id <> '' AND cancelled = 0;
     CREATE INDEX IF NOT EXISTS idx_pf_stock_product_date
       ON pf_stock_movements(product_id,date DESC,id DESC);
     CREATE INDEX IF NOT EXISTS idx_pf_stock_date
       ON pf_stock_movements(date DESC,id DESC);
+    CREATE INDEX IF NOT EXISTS idx_pf_stock_branch_date
+      ON pf_stock_movements(branch_id, date DESC, id DESC);
     CREATE INDEX IF NOT EXISTS idx_pf_dashboard_product_date
       ON pf_dashboard_product_daily(date,entity,product_id);
     CREATE INDEX IF NOT EXISTS idx_pf_catalog_code
@@ -302,7 +313,7 @@ function createSchema(db) {
   const partyColumns=new Set(db.prepare("PRAGMA table_info(pf_party_balances)").all().map((row)=>row.name));
   if(!partyColumns.has("balance_exact")) db.exec("ALTER TABLE pf_party_balances ADD COLUMN balance_exact TEXT NOT NULL DEFAULT '0'");
   const recordColumns=new Set(db.prepare("PRAGMA table_info(pf_query_records)").all().map((row)=>row.name));
-  for(const [name,definition] of [["driver_name","TEXT NOT NULL DEFAULT ''"],["payment_type","TEXT NOT NULL DEFAULT ''"],["payment_method","TEXT NOT NULL DEFAULT ''"],["reference_id","TEXT NOT NULL DEFAULT ''"],["gross_profit","REAL NOT NULL DEFAULT 0"]]){
+  for(const [name,definition] of [["driver_name","TEXT NOT NULL DEFAULT ''"],["payment_type","TEXT NOT NULL DEFAULT ''"],["payment_method","TEXT NOT NULL DEFAULT ''"],["reference_id","TEXT NOT NULL DEFAULT ''"],["discount_code_id","TEXT NOT NULL DEFAULT ''"],["gross_profit","REAL NOT NULL DEFAULT 0"]]){
     if(!recordColumns.has(name)) db.exec(`ALTER TABLE pf_query_records ADD COLUMN ${name} ${definition}`);
   }
   // Some pre-v7 databases have the catalog table but no projection-meta rows.
@@ -314,7 +325,7 @@ function createSchema(db) {
     if(!catalogColumns.has(name)) db.exec(`ALTER TABLE pf_catalog_search ADD COLUMN ${name} ${definition}`);
   }
   const metaColumns=new Set(db.prepare("PRAGMA table_info(pf_query_projection_meta)").all().map((row)=>row.name));
-  for(const [name,definition] of [["sum_paid_exact","TEXT"],["sum_total","REAL NOT NULL DEFAULT 0"],["sum_paid","REAL NOT NULL DEFAULT 0"],["sum_remaining","REAL NOT NULL DEFAULT 0"],["sum_overpayment","REAL NOT NULL DEFAULT 0"],["sum_receivable","REAL NOT NULL DEFAULT 0"],["outstanding_count","INTEGER NOT NULL DEFAULT 0"],["outstanding_total","REAL NOT NULL DEFAULT 0"],["outstanding_paid","REAL NOT NULL DEFAULT 0"],["outstanding_remaining","REAL NOT NULL DEFAULT 0"]]){
+  for(const [name,definition] of [["sum_paid_exact","TEXT"],["sum_drawer_exact","TEXT"],["sum_total","REAL NOT NULL DEFAULT 0"],["sum_paid","REAL NOT NULL DEFAULT 0"],["sum_remaining","REAL NOT NULL DEFAULT 0"],["sum_overpayment","REAL NOT NULL DEFAULT 0"],["sum_receivable","REAL NOT NULL DEFAULT 0"],["outstanding_count","INTEGER NOT NULL DEFAULT 0"],["outstanding_total","REAL NOT NULL DEFAULT 0"],["outstanding_paid","REAL NOT NULL DEFAULT 0"],["outstanding_remaining","REAL NOT NULL DEFAULT 0"]]){
     if(!metaColumns.has(name)) db.exec(`ALTER TABLE pf_query_projection_meta ADD COLUMN ${name} ${definition}`);
   }
 }
@@ -375,10 +386,23 @@ function rowProfit(db, entity, row) {
   // intermediates here, then expose the established approximate REAL report value.
   // This read-only projection never supplies paid/due/credit transaction arithmetic.
   const profit = createDecimalMoneyAccumulator();
-  for (const line of Array.isArray(row.lines) ? row.lines : []) {
+  const lines = Array.isArray(row.lines) ? row.lines : [];
+  if (entity === "salesInvoices" && row.vat && typeof row.vat === "object") {
+    // Merchandise revenue excludes VAT and shipping; taxableBase is already net of discount.
+    profit.add(num(row.vat.taxableBase));
+    profit.add(num(row.vat.shippingBase), -1);
+    for (const line of lines) {
+      profit.add(decimalMoneyProduct(num(line.costPrice), num(line.quantity)), -1);
+    }
+    return decimalMoneyNumber(profit.value());
+  }
+  for (const line of lines) {
     const source = original?.lines?.find(item => item.id === (line.sourceLineId || line.id))
       || original?.lines?.find(item => item.productId === line.productId && Boolean(item.isRetailUnit) === Boolean(line.isRetailUnit));
     profit.add(num(line.subtotal));
+    if (entity === "salesReturns") {
+      profit.add(num(line.vatAmount), -1);
+    }
     profit.add(decimalMoneyProduct(num(line.costPrice ?? source?.costPrice),num(line.quantity)),-1);
   }
   profit.add(num(row.discount),-1);
@@ -402,6 +426,7 @@ function rowArgs(entity, row, chunkIndex, ordinal, db) {
     branchId: text(row.branchId),
     dueDate: text(row.paymentDueDate || row.dueDate || row.validUntil),
     referenceId: text(row.originalInvoiceId || row.referenceId),
+    discountCodeId: entity === "salesInvoices" ? String(row.discountCodeId || "") : "",
     cancelled: row.cancelled ? 1 : 0,
     archived: row.archived ? 1 : 0,
     collectOnDelivery: row.collectOnDelivery ? 1 : 0,
@@ -415,16 +440,16 @@ function rowArgs(entity, row, chunkIndex, ordinal, db) {
 function statements(db) {
   const insertRecord = db.prepare(`
     INSERT INTO pf_query_records (
-      entity,id,chunk_index,ordinal,date,number,party_id,party_name,driver_name,status,payment_type,payment_method,branch_id,due_date,reference_id,
+      entity,id,chunk_index,ordinal,date,number,party_id,party_name,driver_name,status,payment_type,payment_method,branch_id,due_date,reference_id,discount_code_id,
       cancelled,archived,collect_on_delivery,total,paid,remaining,overpayment,discount,quantity,gross_profit,search_text
     ) VALUES (
-      @entity,@id,@chunkIndex,@ordinal,@date,@number,@partyId,@partyName,@driverName,@status,@paymentType,@paymentMethod,@branchId,@dueDate,@referenceId,
+      @entity,@id,@chunkIndex,@ordinal,@date,@number,@partyId,@partyName,@driverName,@status,@paymentType,@paymentMethod,@branchId,@dueDate,@referenceId,@discountCodeId,
       @cancelled,@archived,@collectOnDelivery,@total,@paid,@remaining,@overpayment,@discount,@quantity,@grossProfit,@searchText
     ) ON CONFLICT(entity,id) DO UPDATE SET
       chunk_index=excluded.chunk_index,ordinal=excluded.ordinal,date=excluded.date,number=excluded.number,
       party_id=excluded.party_id,party_name=excluded.party_name,driver_name=excluded.driver_name,status=excluded.status,
       payment_type=excluded.payment_type,payment_method=excluded.payment_method,branch_id=excluded.branch_id,
-      due_date=excluded.due_date,reference_id=excluded.reference_id,cancelled=excluded.cancelled,archived=excluded.archived,
+      due_date=excluded.due_date,reference_id=excluded.reference_id,discount_code_id=excluded.discount_code_id,cancelled=excluded.cancelled,archived=excluded.archived,
       collect_on_delivery=excluded.collect_on_delivery,total=excluded.total,paid=excluded.paid,
       remaining=excluded.remaining,overpayment=excluded.overpayment,discount=excluded.discount,
       quantity=excluded.quantity,gross_profit=excluded.gross_profit,search_text=excluded.search_text
@@ -502,10 +527,18 @@ function rebuildEntity(db, entity, options = {}) {
     if (entity === "stockMovements") db.prepare("DELETE FROM pf_stock_movements").run();
     db.prepare("DELETE FROM pf_dashboard_daily WHERE entity = ?").run(entity);
     db.prepare("DELETE FROM pf_dashboard_product_daily WHERE entity = ?").run(entity);
+    if (tableExists(db, "pf_dashboard_cache")) db.prepare("DELETE FROM pf_dashboard_cache").run();
     if(entity==="salesInvoices")db.prepare("DELETE FROM pf_due_daily").run();
     const prepared = statements(db);
     const cashTotal = entity === "cashEntries" ? createDecimalMoneyAccumulator() : null;
-    const collectCash = (rows) => { if (cashTotal) for (const row of rows) cashTotal.add(row.amount); };
+    const drawerCashTotal = entity === "cashEntries" ? createDecimalMoneyAccumulator() : null;
+    const collectCash = (rows) => {
+      if (!cashTotal) return;
+      for (const row of rows) {
+        cashTotal.add(row.amount);
+        if (!row.paymentMethod || row.paymentMethod === "cash") drawerCashTotal.add(row.amount);
+      }
+    };
     if (Array.isArray(source.plain)) {
       collectCash(source.plain);
       insertRows(db, entity, source.plain, 0, prepared);
@@ -565,7 +598,7 @@ function rebuildEntity(db, entity, options = {}) {
         outstanding_paid=excluded.outstanding_paid,outstanding_remaining=excluded.outstanding_remaining,
         completed_at=excluded.completed_at
     `).run(entity, VERSION, source.updatedAt, source.count,sums.sumTotal,sums.sumPaid,sums.sumRemaining,sums.sumOverpayment,sums.sumReceivable,sums.outstandingCount,sums.outstandingTotal,sums.outstandingPaid,sums.outstandingRemaining,new Date().toISOString());
-    if (cashTotal) db.prepare("UPDATE pf_query_projection_meta SET sum_paid_exact=? WHERE entity=?").run(cashTotal.value(), entity);
+    if (cashTotal) db.prepare("UPDATE pf_query_projection_meta SET sum_paid_exact=?,sum_drawer_exact=? WHERE entity=?").run(cashTotal.value(), drawerCashTotal.value(), entity);
   });
   tx.immediate();
   return { entity, count: source.count, updatedAt: source.updatedAt };
@@ -576,7 +609,7 @@ function ensureEntity(db, entity) {
   const marker = tableExists(db, "pf_query_projection_meta")
     ? db.prepare("SELECT * FROM pf_query_projection_meta WHERE entity = ?").get(entity)
     : null;
-  if (!marker || marker.version !== VERSION || marker.canonical_updated_at !== source.updatedAt || marker.canonical_count !== source.count || (entity === "cashEntries" && typeof marker.sum_paid_exact !== "string")) {
+  if (!marker || marker.version !== VERSION || marker.canonical_updated_at !== source.updatedAt || marker.canonical_count !== source.count || (entity === "cashEntries" && (typeof marker.sum_paid_exact !== "string" || typeof marker.sum_drawer_exact !== "string"))) {
     throw new Error(`projection_upgrade_required:${entity}`);
   }
   return { entity, count: source.count, updatedAt: source.updatedAt, rebuilt: false };
@@ -677,8 +710,12 @@ function refreshCompletionMarker(db) {
 
 function invalidateChangedEntities(db, entries) {
   if (!entries || typeof entries !== "object") return;
+  const keys = Object.keys(entries);
+  if (tableExists(db, "pf_dashboard_cache") && keys.some((key) => DASHBOARD_CACHE_ENTITIES.some((entity) => key === `${STORE_PREFIX}${entity}` || key.startsWith(`${STORE_PREFIX}${entity}#`)))) {
+    db.prepare("DELETE FROM pf_dashboard_cache").run();
+  }
   const changed = new Set();
-  for (const key of Object.keys(entries)) {
+  for (const key of keys) {
     for (const entity of Object.keys(ENTITY_CONFIG)) {
       const base = `${STORE_PREFIX}${entity}`;
       if (key === base || key.startsWith(`${base}#`)) changed.add(entity);
@@ -782,7 +819,7 @@ function syncChangedEntities(db, entries, previous = {}) {
   if (!tableExists(db, "pf_query_projection_meta")) return;
   // Chunk-only writes can retain the manifest's timestamp and record count.
   // Invalidate cached reports in the same transaction as the projection update.
-  if (tableExists(db, "pf_dashboard_cache") && Object.keys(entries).some((key) => Object.keys(ENTITY_CONFIG).some((entity) => key === `${STORE_PREFIX}${entity}` || key.startsWith(`${STORE_PREFIX}${entity}#`)))) {
+  if (tableExists(db, "pf_dashboard_cache") && Object.keys(entries).some((key) => DASHBOARD_CACHE_ENTITIES.some((entity) => key === `${STORE_PREFIX}${entity}` || key.startsWith(`${STORE_PREFIX}${entity}#`)))) {
     db.prepare("DELETE FROM pf_dashboard_cache").run();
   }
   for (const entity of Object.keys(ENTITY_CONFIG)) {
@@ -866,9 +903,13 @@ function syncChangedEntities(db, entries, previous = {}) {
       let projectedCountDelta = 0;
       const delta={total:0,paid:0,remaining:0,overpayment:0,receivable:0,outstandingCount:0,outstandingTotal:0,outstandingPaid:0,outstandingRemaining:0};
       const cashTotal = entity === "cashEntries" ? createDecimalMoneyAccumulator(marker.sum_paid_exact) : null;
+      const drawerCashTotal = entity === "cashEntries" ? createDecimalMoneyAccumulator(marker.sum_drawer_exact) : null;
       const partyDeltas=new Map();
       const addFinancial=(row,direction)=>{
-        if (cashTotal) cashTotal.add(row.amount, direction);
+        if (cashTotal) {
+          cashTotal.add(row.amount, direction);
+          if (!row.paymentMethod || row.paymentMethod === "cash") drawerCashTotal.add(row.amount, direction);
+        }
         const args=rowArgs(entity,row||{},0,0,db);
         if(args.cancelled) return;
         delta.total+=direction*args.total;delta.paid+=direction*args.paid;delta.remaining+=direction*args.remaining;delta.overpayment+=direction*args.overpayment;if(!args.collectOnDelivery)delta.receivable+=direction*(args.remaining-args.overpayment);
@@ -950,8 +991,8 @@ function syncChangedEntities(db, entries, previous = {}) {
       if (projected !== source.count) throw new Error("projection_incremental_count_mismatch");
       db.prepare("UPDATE pf_query_projection_meta SET version=?,canonical_updated_at=?,canonical_count=?,sum_total=sum_total+?,sum_paid=sum_paid+?,sum_remaining=sum_remaining+?,sum_overpayment=sum_overpayment+?,sum_receivable=sum_receivable+?,outstanding_count=outstanding_count+?,outstanding_total=outstanding_total+?,outstanding_paid=outstanding_paid+?,outstanding_remaining=outstanding_remaining+?,completed_at=? WHERE entity=?")
         .run(VERSION,source.updatedAt,source.count,delta.total,delta.paid,delta.remaining,delta.overpayment,delta.receivable,delta.outstandingCount,delta.outstandingTotal,delta.outstandingPaid,delta.outstandingRemaining,new Date().toISOString(),entity);
-      if (cashTotal) db.prepare("UPDATE pf_query_projection_meta SET sum_paid_exact=?,sum_paid=? WHERE entity=?")
-        .run(cashTotal.value(), decimalMoneyNumber(cashTotal.value()), entity);
+      if (cashTotal) db.prepare("UPDATE pf_query_projection_meta SET sum_paid_exact=?,sum_drawer_exact=?,sum_paid=? WHERE entity=?")
+        .run(cashTotal.value(), drawerCashTotal.value(), decimalMoneyNumber(cashTotal.value()), entity);
       if(entity==="salesInvoices"&&salesCancellationChanged)rebuildEntity(db,"salesReturns");
     } catch {
       db.prepare("DELETE FROM pf_query_projection_meta WHERE entity=?").run(entity);
@@ -1322,12 +1363,59 @@ function search(db, input = {}, permissions = {}) {
   return output.slice(0, Math.max(1, Math.min(40, Number(input.limit) || 30)));
 }
 
+function discountCodeUsage(db, codeId, customerId) {
+  ensureEntity(db, "salesInvoices");
+  const cleanCodeId = String(codeId || "");
+  if (!cleanCodeId) return { totalUses: 0, customerUses: 0 };
+  const cleanCustomerId = String(customerId || "");
+  const row = db.prepare(`
+    SELECT COUNT(*) totalUses,
+           COALESCE(SUM(CASE WHEN ? <> '' AND party_id = ? THEN 1 ELSE 0 END), 0) customerUses
+    FROM pf_query_records
+    WHERE entity = 'salesInvoices' AND cancelled = 0 AND discount_code_id <> '' AND discount_code_id = ?
+  `).get(cleanCustomerId, cleanCustomerId, cleanCodeId);
+  return {
+    totalUses: Number(row?.totalUses || 0),
+    customerUses: Number(row?.customerUses || 0),
+  };
+}
+
+function kvCollectionToken(db, name) {
+  const base = `${STORE_PREFIX}${name}`;
+  const rows = db.prepare("SELECT key, updated_at, value FROM kv_store WHERE key = ? OR key LIKE ? ORDER BY key").all(base, `${base}#%`);
+  if (!rows.length) return `${name}:empty`;
+  const hash = crypto.createHash("sha256");
+  for (const row of rows) {
+    hash.update(row.key).update("\0").update(row.updated_at || "").update("\0").update(row.value || "").update("\0");
+  }
+  return `${name}:${hash.digest("hex")}`;
+}
+
 function branchDashboard(db, permissions, now) {
   const branchId = permissions.branchId;
-  for (const entity of ["salesInvoices", "purchaseInvoices", "salesReturns", "purchaseReturns"]) ensureEntity(db, entity);
+  for (const entity of ["salesInvoices", "purchaseInvoices", "salesReturns", "purchaseReturns", "cashEntries", "products"]) ensureEntity(db, entity);
   installExactAggregate(db);
   const localDate = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-${String(date.getDate()).padStart(2,"0")}`;
   const today = localDate(now);
+  const reportDate = `${now.getFullYear()}-${now.getMonth()+1}-${now.getDate()}`;
+  const cacheKey = `branch:${branchId}:${[permissions.sales, permissions.purchases, permissions.cash, permissions.customers, permissions.suppliers, permissions.inventory].map((value) => value ? "1" : "0").join("")}`;
+  const metaToken = db.prepare("SELECT entity,canonical_updated_at,canonical_count FROM pf_query_projection_meta WHERE entity IN ('salesInvoices','purchaseInvoices','salesReturns','purchaseReturns','cashEntries','products') ORDER BY entity").all()
+    .map((row) => `${row.entity}:${row.canonical_updated_at}:${row.canonical_count}`).join("|");
+  const extraTokens = [reportDate];
+  if (permissions.inventory) extraTokens.push(kvCollectionToken(db, "branchStocks"));
+  if (permissions.cash) {
+    extraTokens.push(kvCollectionToken(db, "shifts"));
+    extraTokens.push(kvCollectionToken(db, "deliveryOrders"));
+  }
+  const projectionToken = `${metaToken}|${extraTokens.join("|")}`;
+  const hasCache = tableExists(db, "pf_dashboard_cache");
+  if (hasCache) {
+    const cached = db.prepare("SELECT result_json FROM pf_dashboard_cache WHERE cache_key=? AND projection_token=?").get(cacheKey, projectionToken);
+    if (cached) {
+      try { return JSON.parse(cached.result_json); }
+      catch { db.prepare("DELETE FROM pf_dashboard_cache WHERE cache_key=?").run(cacheKey); }
+    }
+  }
   const monthStart = `${today.slice(0, 7)}-01`;
   const dayBefore = days => { const date = new Date(now); date.setDate(date.getDate() - days); return localDate(date); };
   const productCutoff = dayBefore(90);
@@ -1412,21 +1500,27 @@ function branchDashboard(db, permissions, now) {
     });
   }
   const cash = createDecimalMoneyAccumulator();
+  const drawerCash = createDecimalMoneyAccumulator();
   if (permissions.cash) {
     const read = db.prepare("SELECT value FROM kv_store WHERE key=?").pluck();
     const view = branchStorageView({ branchId }, key => read.get(key));
     visitCanonical(db, "cashEntries", entry => {
-      if (entry.paymentMethod && entry.paymentMethod !== "cash") return;
-      if (view.visible("cashEntries", entry)) cash.add(entry.amount);
+      if (!view.visible("cashEntries", entry)) return;
+      cash.add(entry.amount);
+      if (!entry.paymentMethod || entry.paymentMethod === "cash") drawerCash.add(entry.amount);
     });
   }
   const money = accumulator => decimalMoneyNumber(accumulator.value());
   const partyTotal = entity => partyTotals.find(row => row.entity === entity)?.amount || 0;
-  return {
+  const result = {
     stats: { todaySales: money(todaySales), monthlySales: money(monthlySales), grossProfitMonth: money(profit),
       receivables: permissions.customers ? partyTotal("salesInvoices") : 0,
       payables: permissions.suppliers ? partyTotal("purchaseInvoices") : 0,
-      deadStockValue: money(stockValue), cashBalance: money(cash), cashBalanceExact: cash.value() },
+      deadStockValue: money(stockValue),
+      cashBalance: permissions.cash ? money(cash) : 0,
+      cashBalanceExact: permissions.cash ? cash.value() : "0",
+      drawerCashBalance: permissions.cash ? money(drawerCash) : 0,
+      drawerCashBalanceExact: permissions.cash ? drawerCash.value() : "0" },
     accounts: { total: money(accountTotal), count, overdueCount, overdueTotal: money(overdueTotal),
       overdue: overdue.slice(0, 8).map(row => summaryToObject(row, "salesInvoices")) },
     chartData: Array.from(recentDates, ([date, day]) => ({ date: date.slice(5), sales: money(day.sales), purchases: money(day.purchases) })),
@@ -1435,6 +1529,11 @@ function branchDashboard(db, permissions, now) {
       .filter(row => row.revenue > 0).sort((left, right) => right.revenue - left.revenue).slice(0, 5),
     recentActivity,
   };
+  if (hasCache) {
+    db.prepare("INSERT INTO pf_dashboard_cache(cache_key,projection_token,result_json,completed_at) VALUES(?,?,?,?) ON CONFLICT(cache_key) DO UPDATE SET projection_token=excluded.projection_token,result_json=excluded.result_json,completed_at=excluded.completed_at")
+      .run(cacheKey, projectionToken, JSON.stringify(result), new Date().toISOString());
+  }
+  return result;
 }
 
 function dashboard(db, permissions, now = new Date()) {
@@ -1445,7 +1544,7 @@ function dashboard(db, permissions, now = new Date()) {
   mark("ensure");
   const reportDate = `${now.getFullYear()}-${now.getMonth()+1}-${now.getDate()}`;
   const settingsVersion = db.prepare("SELECT updated_at,value FROM kv_store WHERE key=?").get(`${STORE_PREFIX}settings`);
-  const cacheKey = [permissions.sales,permissions.purchases,permissions.cash,permissions.customers,permissions.suppliers].map((value)=>value?"1":"0").join("");
+  const cacheKey = [permissions.sales,permissions.purchases,permissions.cash,permissions.customers,permissions.suppliers,permissions.inventory].map((value)=>value?"1":"0").join("");
   const projectionToken = db.prepare("SELECT entity,canonical_updated_at,canonical_count FROM pf_query_projection_meta WHERE entity IN ('salesInvoices','purchaseInvoices','salesReturns','cashEntries','products') ORDER BY entity").all()
     .map((row)=>`${row.entity}:${row.canonical_updated_at}:${row.canonical_count}`).join("|") + `|${reportDate}|${settingsVersion?.updated_at || ""}|${settingsVersion?.value || ""}`;
   const cached = db.prepare("SELECT result_json FROM pf_dashboard_cache WHERE cache_key=? AND projection_token=?").get(cacheKey,projectionToken);
@@ -1457,50 +1556,107 @@ function dashboard(db, permissions, now = new Date()) {
   const cutoff = localDate(cutoffDate);
   const scalar = (sql, args = {}) => num(db.prepare(sql).get(args)?.value);
   const salesWhere = "entity='salesInvoices' AND cancelled=0";
-  const validReturns = "r.entity='salesReturns' AND r.cancelled=0 AND NOT EXISTS (SELECT 1 FROM pf_query_records s WHERE s.entity='salesInvoices' AND s.id=r.reference_id AND s.cancelled=1)";
-  const todaySales = scalar("SELECT COALESCE(SUM(total),0) value FROM pf_dashboard_daily WHERE entity='salesInvoices' AND date=@d", {d:today}) - scalar("SELECT COALESCE(SUM(total),0) value FROM pf_dashboard_daily WHERE entity='salesReturns' AND date=@d", {d:today});
-  const monthlySales = scalar("SELECT COALESCE(SUM(total),0) value FROM pf_dashboard_daily WHERE entity='salesInvoices' AND date>=@d", {d:monthStart}) - scalar("SELECT COALESCE(SUM(total),0) value FROM pf_dashboard_daily WHERE entity='salesReturns' AND date>=@d", {d:monthStart});
-  const grossSales = scalar("SELECT COALESCE(SUM(profit),0) value FROM pf_dashboard_daily WHERE entity='salesInvoices' AND date>=@d", {d:monthStart});
+  const todaySales = permissions.sales ? scalar("SELECT COALESCE(SUM(total),0) value FROM pf_dashboard_daily WHERE entity='salesInvoices' AND date=@d", {d:today}) - scalar("SELECT COALESCE(SUM(total),0) value FROM pf_dashboard_daily WHERE entity='salesReturns' AND date=@d", {d:today}) : 0;
+  const monthlySales = permissions.sales ? scalar("SELECT COALESCE(SUM(total),0) value FROM pf_dashboard_daily WHERE entity='salesInvoices' AND date>=@d", {d:monthStart}) - scalar("SELECT COALESCE(SUM(total),0) value FROM pf_dashboard_daily WHERE entity='salesReturns' AND date>=@d", {d:monthStart}) : 0;
+  const grossSales = permissions.sales ? scalar("SELECT COALESCE(SUM(profit),0) value FROM pf_dashboard_daily WHERE entity='salesInvoices' AND date>=@d", {d:monthStart}) : 0;
   const discounts = 0;
-  const grossReturns = scalar("SELECT COALESCE(SUM(profit),0) value FROM pf_dashboard_daily WHERE entity='salesReturns' AND date>=@d", {d:monthStart});
-  const salesMeta=db.prepare("SELECT * FROM pf_query_projection_meta WHERE entity='salesInvoices'").get();
-  const cashMeta=db.prepare("SELECT * FROM pf_query_projection_meta WHERE entity='cashEntries'").get();
+  const grossReturns = permissions.sales ? scalar("SELECT COALESCE(SUM(profit),0) value FROM pf_dashboard_daily WHERE entity='salesReturns' AND date>=@d", {d:monthStart}) : 0;
+  const salesMeta = permissions.sales ? db.prepare("SELECT * FROM pf_query_projection_meta WHERE entity='salesInvoices'").get() : null;
+  const cashMeta = permissions.cash ? db.prepare("SELECT * FROM pf_query_projection_meta WHERE entity='cashEntries'").get() : null;
   const positivePartyTotal=(entity)=>{
     const total=createDecimalMoneyAccumulator();
     for(const row of db.prepare("SELECT balance_exact FROM pf_party_balances WHERE entity=? AND balance>0").iterate(entity))total.add(row.balance_exact);
     return decimalMoneyNumber(total.value());
   };
-  const receivables=positivePartyTotal("salesInvoices");
-  const payables=positivePartyTotal("purchaseInvoices");
-  const overdueAggregate=db.prepare("SELECT COALESCE(SUM(invoice_count),0) overdueCount,COALESCE(SUM(remaining_total),0) overdueTotal FROM pf_due_daily WHERE due_date<?").get(today);
-  const account={count:num(salesMeta?.outstanding_count),total:num(salesMeta?.outstanding_remaining),...overdueAggregate};
-  const overdue = db.prepare(`SELECT * FROM pf_query_records WHERE ${salesWhere} AND remaining>0 AND due_date<>'' AND due_date<@today ORDER BY due_date,id LIMIT 8`).all({today}).map((row)=>summaryToObject(row,"salesInvoices"));
+  const receivables = permissions.customers ? positivePartyTotal("salesInvoices") : 0;
+  const payables = permissions.suppliers ? positivePartyTotal("purchaseInvoices") : 0;
+  const overdueAggregate = permissions.sales
+    ? db.prepare("SELECT COALESCE(SUM(invoice_count),0) overdueCount,COALESCE(SUM(remaining_total),0) overdueTotal FROM pf_due_daily WHERE due_date<?").get(today)
+    : { overdueCount: 0, overdueTotal: 0 };
+  const account = permissions.sales
+    ? { count: num(salesMeta?.outstanding_count), total: num(salesMeta?.outstanding_remaining), ...overdueAggregate }
+    : { count: 0, total: 0, overdueCount: 0, overdueTotal: 0 };
+  const overdue = permissions.sales
+    ? db.prepare(`SELECT * FROM pf_query_records WHERE ${salesWhere} AND remaining>0 AND due_date<>'' AND due_date<@today ORDER BY due_date,id LIMIT 8`).all({today}).map((row)=>summaryToObject(row,"salesInvoices"))
+    : [];
   mark("financial");
   const chartData = [];
   const chartStartDate=new Date(now);chartStartDate.setDate(chartStartDate.getDate()-13);const chartStart=localDate(chartStartDate);
-  const chartRows=[...db.prepare("SELECT entity,date,total FROM pf_dashboard_daily WHERE entity='salesInvoices' AND date>=?").all(chartStart),...db.prepare("SELECT entity,date,total FROM pf_dashboard_daily WHERE entity='salesReturns' AND date>=?").all(chartStart),...db.prepare("SELECT entity,date,total FROM pf_dashboard_daily WHERE entity='purchaseInvoices' AND date>=?").all(chartStart)];
+  const chartRows=[
+    ...(permissions.sales ? db.prepare("SELECT entity,date,total FROM pf_dashboard_daily WHERE entity='salesInvoices' AND date>=?").all(chartStart) : []),
+    ...(permissions.sales ? db.prepare("SELECT entity,date,total FROM pf_dashboard_daily WHERE entity='salesReturns' AND date>=?").all(chartStart) : []),
+    ...(permissions.purchases ? db.prepare("SELECT entity,date,total FROM pf_dashboard_daily WHERE entity='purchaseInvoices' AND date>=?").all(chartStart) : []),
+  ];
   const chartMap=new Map(chartRows.map((row)=>[`${row.entity}:${row.date}`,num(row.total)]));
   for (let offset=13; offset>=0; offset-=1) {
     const day = new Date(now); day.setDate(day.getDate()-offset); const iso=localDate(day);
     chartData.push({ date: iso.slice(5), sales: permissions.sales ? num(chartMap.get(`salesInvoices:${iso}`))-num(chartMap.get(`salesReturns:${iso}`)) : 0, purchases: permissions.purchases ? num(chartMap.get(`purchaseInvoices:${iso}`)) : 0 });
   }
-  const recentRows = [...db.prepare("SELECT * FROM pf_query_records WHERE entity='salesInvoices' AND cancelled=0 AND (entity<>'salesInvoices' OR collect_on_delivery=0) ORDER BY date DESC,id DESC LIMIT 12").all(),...db.prepare("SELECT * FROM pf_query_records WHERE entity='purchaseInvoices' AND cancelled=0 AND (entity<>'salesInvoices' OR collect_on_delivery=0) ORDER BY date DESC,id DESC LIMIT 12").all()].sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id)).slice(0,12);
-  const recentActivity = recentRows.filter((row)=>row.entity === "salesInvoices" ? permissions.sales : permissions.purchases).slice(0,8).map((row)=>({ id:row.id,title:`${row.entity === "salesInvoices" ? "\u0628\u064a\u0639 \u0642\u0637\u0639" : "\u062a\u0648\u0631\u064a\u062f \u0642\u0637\u0639"} \u00b7 ${row.number}`,sub:row.party_name,amount:row.total,date:row.date,tone:row.entity === "salesInvoices" ? "green" : "blue",to:`/${row.entity === "salesInvoices" ? "sales" : "purchases"}/${row.id}`}));
+  const recentRows = [
+    ...(permissions.sales ? db.prepare("SELECT * FROM pf_query_records WHERE entity='salesInvoices' AND cancelled=0 AND collect_on_delivery=0 ORDER BY date DESC,id DESC LIMIT 12").all() : []),
+    ...(permissions.purchases ? db.prepare("SELECT * FROM pf_query_records WHERE entity='purchaseInvoices' AND cancelled=0 ORDER BY date DESC,id DESC LIMIT 12").all() : []),
+  ].sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id)).slice(0,12);
+  const recentActivity = recentRows.slice(0,8).map((row)=>({ id:row.id,title:`${row.entity === "salesInvoices" ? "\u0628\u064a\u0639 \u0642\u0637\u0639" : "\u062a\u0648\u0631\u064a\u062f \u0642\u0637\u0639"} \u00b7 ${row.number}`,sub:row.party_name,amount:row.total,date:row.date,tone:row.entity === "salesInvoices" ? "green" : "blue",to:`/${row.entity === "salesInvoices" ? "sales" : "purchases"}/${row.id}`}));
   mark("chartsRecent");
-  const topSellingProducts = db.prepare(`SELECT product_name name,SUM(CASE WHEN entity='salesReturns' THEN -revenue ELSE revenue END) revenue
-    FROM pf_dashboard_product_daily WHERE date>=@cutoff GROUP BY product_id HAVING revenue>0 ORDER BY revenue DESC LIMIT 5`).all({cutoff});
+  const topSellingProducts = permissions.sales
+    ? db.prepare(`SELECT product_name name,SUM(CASE WHEN entity='salesReturns' THEN -revenue ELSE revenue END) revenue
+        FROM pf_dashboard_product_daily WHERE date>=@cutoff GROUP BY product_id HAVING revenue>0 ORDER BY revenue DESC LIMIT 5`).all({cutoff})
+    : [];
   mark("topSelling");
   // Product cost is not copied into the narrow record table; calculate dead
   // stock from canonical product chunks in a bounded streaming pass.
-  let deadStockValue=0; const topProductsByStock=[]; const sold=new Set(db.prepare("SELECT DISTINCT product_id FROM pf_dashboard_product_daily WHERE entity='salesInvoices' AND date>=?").all(cutoff).map((r)=>r.product_id));
-  const productSource=canonicalState(db,"products"); const visit=(rows)=>{ for(const p of rows){ if(p.archived||num(p.quantity)<=0||sold.has(p.id)) continue; const value=num(p.quantity)*num(p.avgCost??p.purchasePrice); deadStockValue+=value; topProductsByStock.push({name:p.name,qty:value}); } };
-  if(Array.isArray(productSource.plain)) visit(productSource.plain); else { const get=db.prepare("SELECT value FROM kv_store WHERE key=?"); for(let i=0;i<productSource.chunks;i++) visit(JSON.parse(get.get(`${STORE_PREFIX}products#${String(i).padStart(4,"0")}`).value)); }
-  topProductsByStock.sort((a,b)=>b.qty-a.qty); topProductsByStock.splice(5);
+  const deadStockTotal = createDecimalMoneyAccumulator();
+  const topProductsByStock = [];
+  if (permissions.inventory) {
+    const sold = new Set(db.prepare("SELECT DISTINCT product_id FROM pf_dashboard_product_daily WHERE entity='salesInvoices' AND date>=?").all(cutoff).map((r)=>r.product_id));
+    const productSource = canonicalState(db, "products");
+    const visit = (rows) => {
+      for (const p of rows) {
+        if (p.archived || sold.has(p.id)) continue;
+        const pieces = num(p.piecesPerUnit);
+        const cost = num(p.avgCost ?? p.purchasePrice);
+        const quantity = num(p.quantity) + (pieces > 0 ? num(p.looseQuantity) / pieces : 0);
+        if (quantity <= 0) continue;
+        const value = decimalMoneyProduct(cost, quantity);
+        deadStockTotal.add(value);
+        topProductsByStock.push({ name: p.name, qty: decimalMoneyNumber(value) });
+      }
+    };
+    if (Array.isArray(productSource.plain)) visit(productSource.plain);
+    else {
+      const get = db.prepare("SELECT value FROM kv_store WHERE key=?");
+      for (let i = 0; i < productSource.chunks; i++) visit(JSON.parse(get.get(`${STORE_PREFIX}products#${String(i).padStart(4,"0")}`).value));
+    }
+    topProductsByStock.sort((a,b)=>b.qty-a.qty);
+    topProductsByStock.splice(5);
+  }
+  const deadStockValue = decimalMoneyNumber(deadStockTotal.value());
   mark("deadStock");
   const settingsRaw=db.prepare("SELECT value FROM kv_store WHERE key=?").get(`${STORE_PREFIX}settings`)?.value; let settings={}; try{settings=JSON.parse(settingsRaw||"{}");}catch{}
-  const cashBalanceExact=decimalMoneySum([num(settings.openingBalance), cashMeta.sum_paid_exact]);
-  const cashBalance=decimalMoneyNumber(cashBalanceExact);
-  const result={ stats:{todaySales:permissions.sales?todaySales:0,monthlySales:permissions.sales?monthlySales:0,grossProfitMonth:permissions.sales?grossSales-discounts-grossReturns:0,deadStockValue,receivables:permissions.customers?receivables:0,payables:permissions.suppliers?payables:0,cashBalance:permissions.cash?cashBalance:0,cashBalanceExact:permissions.cash?cashBalanceExact:"0"},accounts:{total:num(account.total),count:account.count,overdueCount:num(account.overdueCount),overdueTotal:num(account.overdueTotal),overdue},chartData,topProductsByStock,topSellingProducts,recentActivity,...(permissions.__profile?{_profile:profile}:{})};
+  const cashBalanceExact = permissions.cash ? decimalMoneySum([num(settings.openingBalance), cashMeta.sum_paid_exact]) : "0";
+  const cashBalance = permissions.cash ? decimalMoneyNumber(cashBalanceExact) : 0;
+  const drawerCashBalanceExact = permissions.cash ? decimalMoneySum([num(settings.openingBalance), cashMeta.sum_drawer_exact]) : "0";
+  const drawerCashBalance = permissions.cash ? decimalMoneyNumber(drawerCashBalanceExact) : 0;
+  const result={
+    stats:{
+      todaySales:permissions.sales?todaySales:0,
+      monthlySales:permissions.sales?monthlySales:0,
+      grossProfitMonth:permissions.sales?grossSales-discounts-grossReturns:0,
+      deadStockValue,
+      receivables,
+      payables,
+      cashBalance,
+      cashBalanceExact,
+      drawerCashBalance,
+      drawerCashBalanceExact,
+    },
+    accounts:{total:num(account.total),count:account.count,overdueCount:num(account.overdueCount),overdueTotal:num(account.overdueTotal),overdue},
+    chartData,
+    topProductsByStock,
+    topSellingProducts,
+    recentActivity,
+    ...(permissions.__profile?{_profile:profile}:{}),
+  };
   db.prepare("INSERT INTO pf_dashboard_cache(cache_key,projection_token,result_json,completed_at) VALUES(?,?,?,?) ON CONFLICT(cache_key) DO UPDATE SET projection_token=excluded.projection_token,result_json=excluded.result_json,completed_at=excluded.completed_at")
     .run(cacheKey,projectionToken,JSON.stringify(result),new Date().toISOString());
   return result;
@@ -1546,4 +1702,4 @@ function duesParties(db,input={}){
 
 function explain(db, sql, params={}) { return db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(params); }
 
-module.exports = { VERSION, ENTITY_CONFIG, PROJECTION_ENTITIES, createControlSchema, createSchema, canonicalState, projectionSourceSnapshot, sourceSignature, inspectUpgrade, adoptCurrentProjection, writeUpgradeState, validateProjection, runUpgrade, refreshCompletionMarker, rebuildEntity, ensureEntity, invalidateChangedEntities, captureChangedEntities, syncChangedEntities, queryPage, recordDetail, catalogSearch, catalogDetail, search, dashboard, statement, duesParties, explain };
+module.exports = { VERSION, ENTITY_CONFIG, PROJECTION_ENTITIES, createControlSchema, createSchema, canonicalState, projectionSourceSnapshot, sourceSignature, inspectUpgrade, adoptCurrentProjection, writeUpgradeState, validateProjection, runUpgrade, refreshCompletionMarker, rebuildEntity, ensureEntity, invalidateChangedEntities, captureChangedEntities, syncChangedEntities, queryPage, recordDetail, discountCodeUsage, catalogSearch, catalogDetail, search, dashboard, statement, duesParties, explain };

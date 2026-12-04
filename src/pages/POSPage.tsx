@@ -105,6 +105,7 @@ import {
   selectSalesInvoiceUnit,
 } from "../lib/salesPrice";
 import { printAppRoute, savePdfAppRoute } from "../lib/print";
+import { resolveInvoicePrintTemplate } from "../lib/invoicePrintTemplate";
 import { usePrintPreviewMode } from "../lib/usePrintPreviewMode";
 import { InvoicePrintLayout } from "../features/invoices/InvoicePrintLayout";
 import {
@@ -190,11 +191,17 @@ const ALTERNATIVE_RELATION_LABELS: Record<PartAlternativeRelation, string> = {
   superseded: "رقم بديل / مُحدّث",
 };
 
+let lastProductIndexCache: {
+  products: Product[];
+  index: ReturnType<typeof buildProductSearchIndex>;
+} | null = null;
+
 function nextInvoiceNumber(existing: string[]): string {
-  const nums = existing
-    .map((x) => parseInt(x.replace(/\D/g, ""), 10))
-    .filter((n) => !Number.isNaN(n));
-  const currentMax = nums.length ? Math.max(...nums) : 1000;
+  let currentMax = 1000;
+  for (const x of existing) {
+    const n = parseInt(x.replace(/\D/g, ""), 10);
+    if (!Number.isNaN(n) && n > currentMax) currentMax = n;
+  }
   const storedMax = parseInt(
     localStorage.getItem("seq_sales_invoice") || "0",
     10,
@@ -407,6 +414,10 @@ export function POSPage() {
     }>;
   } | null>(null);
 
+  // ── Return lookup state ──
+  const [isReturnLookupOpen, setIsReturnLookupOpen] = useState(false);
+  const [returnInvoice, setReturnInvoice] = useState<SalesInvoice | null>(null);
+
   const openCustomerDialog = useCallback(async (name = "") => {
     if (queryBackedCustomers && !(await hydrateCollections(["customers"]))) return;
     setPendingCustomerName(name);
@@ -424,10 +435,6 @@ export function POSPage() {
   const [selectedShiftForReport, setSelectedShiftForReport] =
     useState<CashierShift | null>(null);
   const [isShiftReportOpen, setIsShiftReportOpen] = useState(false);
-
-  // ── Return lookup state ──
-  const [isReturnLookupOpen, setIsReturnLookupOpen] = useState(false);
-  const [returnInvoice, setReturnInvoice] = useState<SalesInvoice | null>(null);
 
   // ── Held invoices state ──
   const [heldInvoices, setHeldInvoices] =
@@ -558,6 +565,8 @@ export function POSPage() {
   // Post-sale Receipt Modal State
   const [newInvoiceId, setNewInvoiceId] = useState<string | null>(null);
   const [invoicePreviewOpen, setInvoicePreviewOpen] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
   usePrintPreviewMode(invoicePreviewOpen);
 
   const completedInvoice = newInvoiceId
@@ -639,18 +648,16 @@ export function POSPage() {
 
   const deferredQuery = useDeferredValue(searchQuery);
 
-  const productIndexCache = useRef<{
-    products: Product[];
-    index: ReturnType<typeof buildProductSearchIndex>;
-  } | null>(null);
   const productIndex = useMemo(() => {
-    const cached = productIndexCache.current;
-    if (cached && canReuseProductSearchIndex(cached.products, products)) {
-      cached.products = products;
-      return cached.index;
+    if (
+      lastProductIndexCache &&
+      canReuseProductSearchIndex(lastProductIndexCache.products, products)
+    ) {
+      lastProductIndexCache.products = products;
+      return lastProductIndexCache.index;
     }
     const index = buildProductSearchIndex(products);
-    productIndexCache.current = { products, index };
+    lastProductIndexCache = { products, index };
     return index;
   }, [products]);
 
@@ -777,13 +784,22 @@ export function POSPage() {
     toast.success("تم تطبيق كود الخصم", `${result.code.name} — ${formatCurrency(result.discount)}`);
   }
 
+  const selectedBranchStocks = useMemo(() => {
+    const map = new Map<string, (typeof pro.branchStocks)[number]>();
+    if (!selectedBranchId || !pro.branchStocks) return map;
+    for (const row of pro.branchStocks) {
+      if (row.branchId === selectedBranchId) map.set(row.productId, row);
+    }
+    return map;
+  }, [pro.branchStocks, selectedBranchId]);
+
   const branchAvailableAsBaseUnits = useCallback(
     (product: Product) => {
       if (!selectedBranchId) return productStockAsBaseUnits(product);
-      const row=pro.branchStocks?.find(r=>r.branchId===selectedBranchId&&r.productId===product.id);
-      return row?stockBaseUnits(product,row):branchQuantity(selectedBranchId,product.id)*(product.piecesPerUnit||1);
+      const row = selectedBranchStocks.get(product.id);
+      return row ? stockBaseUnits(product, row) : branchQuantity(selectedBranchId, product.id) * (product.piecesPerUnit || 1);
     },
-    [branchQuantity, selectedBranchId, pro.branchStocks],
+    [branchQuantity, selectedBranchId, selectedBranchStocks],
   );
 
   const stockWarnings = useMemo(() => {
@@ -999,6 +1015,7 @@ export function POSPage() {
 
   // Save POS sales invoice
   const submitSale = async (confirmedDelivery = false) => {
+    if (isSubmittingRef.current) return false;
     if(totals.error||paymentError){toast.error("تعذر حفظ الفاتورة",totals.error||paymentError);return;}
     if (!activeShift) {
       toast.error(
@@ -1200,6 +1217,8 @@ export function POSPage() {
           )
         : undefined;
 
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
     let inv;
     try {
       inv = await addSalesInvoice({
@@ -1260,6 +1279,9 @@ export function POSPage() {
         financialErrorMessage(error),
       );
       return false;
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
     }
 
     const issuedNum = parseInt(inv.invoiceNumber.replace(/\D/g, ""), 10);
@@ -1373,10 +1395,48 @@ export function POSPage() {
     toast.success("تم حذف الفاتورة المعلّقة");
   };
 
-  // Keyboard shortcut listener (F8 hold, F9 return, F10 checkout)
+  const receiptWidthMm = useMemo(
+    () => resolveInvoicePrintTemplate(settings, "receipt", completedInvoice?.printTemplate).widthMm,
+    [settings, completedInvoice?.printTemplate],
+  );
+
+  // Keyboard shortcut listener (F8 hold, F9 return, F10 checkout, Escape close custom modals)
+  const keyDownHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (vatOpen) return;
+    keyDownHandlerRef.current = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (invoicePreviewOpen) {
+          e.preventDefault();
+          setInvoicePreviewOpen(false);
+          return;
+        }
+        if (newInvoiceId) {
+          e.preventDefault();
+          handleResetSale();
+          return;
+        }
+        return;
+      }
+      if (
+        vatOpen ||
+        Boolean(newInvoiceId) ||
+        invoicePreviewOpen ||
+        deliveryReviewOpen ||
+        deliveryDialogOpen ||
+        isReturnLookupOpen ||
+        Boolean(returnInvoice) ||
+        isCustomerDialogOpen ||
+        isVehicleDialogOpen ||
+        isOpenShiftOpen ||
+        isCloseShiftOpen ||
+        isShiftReportOpen ||
+        isHeldListOpen ||
+        stockAlternative !== null ||
+        isSubmitting ||
+        isSubmittingRef.current
+      ) {
+        return;
+      }
       if (e.key === "F8") {
         e.preventDefault();
         holdCurrentInvoice();
@@ -1388,9 +1448,12 @@ export function POSPage() {
         void submitSale();
       }
     };
+  });
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => keyDownHandlerRef.current(e);
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  });
+  }, []);
 
   // Reset/Clear sale
   function handleResetSale() {
@@ -2177,7 +2240,7 @@ export function POSPage() {
             <Button
               type="button"
               onClick={() => submitSale()}
-              disabled={lines.length === 0 || !activeShift || Boolean(totals.error||paymentError)}
+              disabled={lines.length === 0 || !activeShift || isSubmitting || Boolean(totals.error||paymentError)}
               className="h-11 min-w-0 bg-blue-600 px-4 text-sm font-bold text-white shadow-md hover:bg-blue-700"
             >
               <DollarSign className="h-4 w-4" /> إتمام البيع (F10)
@@ -2313,7 +2376,12 @@ export function POSPage() {
       {/* Post-Checkout Print Receipt Modal */}
       {newInvoiceId && (
         <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
-          <div className="bg-surface border border-line rounded-2xl w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="خيارات طباعة الفاتورة"
+            className="bg-surface border border-line rounded-2xl w-full max-w-md shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+          >
             <div className="p-4 border-b border-line bg-surface-muted/30 flex justify-between items-center">
               <h2 className="font-bold text-ink flex items-center gap-1.5">
                 <Printer className="w-5 h-5 text-brand-600" /> خيارات طباعة
@@ -2348,7 +2416,7 @@ export function POSPage() {
                   }}
                   className="w-full py-3 h-auto bg-emerald-600 text-white hover:bg-emerald-700 text-sm font-bold flex items-center justify-center gap-2 rounded-xl"
                 >
-                  <Printer className="w-4 h-4" /> طباعة إيصال حراري (80 مم)
+                  <Printer className="w-4 h-4" /> طباعة إيصال حراري ({receiptWidthMm} مم)
                 </Button>
 
                 <Button
@@ -2412,6 +2480,9 @@ export function POSPage() {
 
           return createPortal(
             <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="معاينة وطباعة الفاتورة"
               className="fixed inset-0 z-[60] bg-black/60 flex flex-col items-center overflow-y-auto py-8 px-4 print-preview-backdrop"
               onClick={(event) => {
                 if (event.target === event.currentTarget)

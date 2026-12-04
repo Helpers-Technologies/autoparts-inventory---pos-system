@@ -14,12 +14,15 @@ export function QuotationPrintPage() {
   const { currentUser, auth } = useAuth();
   const { isEnabled } = useFeatures();
 
+  const isInternalPrint = Boolean(window.desktopAPI?.isInternalPrint);
+
   useEffect(() => {
+    if (isInternalPrint) return;
     const timer = window.setTimeout(() => window.print(), 400);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [isInternalPrint]);
 
-  if (!auth.isAuthenticated || !hasPermission(currentUser, "salesInvoices") || !isEnabled("quotations")) {
+  if (!isInternalPrint && (!auth.isAuthenticated || !hasPermission(currentUser, "salesInvoices") || !isEnabled("quotations"))) {
     return (
       <div className="min-h-screen grid place-items-center text-sm text-ink-faint">
         ليس لديك صلاحية
@@ -40,7 +43,7 @@ export function QuotationPrintPage() {
   const discount = quot.discount ?? 0;
 
   return (
-    <div dir="rtl" className="min-h-screen bg-surface p-8 font-sans text-ink text-sm" style={{ fontFamily: "Arial, sans-serif" }}>
+    <div dir="rtl" className="invoice-page min-h-screen bg-surface p-8 font-sans text-ink text-sm" style={{ fontFamily: "Arial, sans-serif" }}>
       {/* Header */}
       <div className="flex justify-between items-start mb-8">
         <div>

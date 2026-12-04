@@ -35,6 +35,14 @@ const COMPRESSED_ENVELOPE_VERSION = 3;
 const ALGO = "aes-256-gcm";
 const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, keylen: 32 };
 const SCRYPT_MAXMEM = 64 * 1024 * 1024;
+const MIN_SCRYPT_N = 16384;
+const MAX_SCRYPT_N = 131072;
+const ALLOWED_SCRYPT_R = 8;
+const MIN_SCRYPT_P = 1;
+const MAX_SCRYPT_P = 4;
+const ALLOWED_SCRYPT_KEYLEN = 32;
+const GCM_IV_LENGTH = 12;
+const GCM_TAG_LENGTH = 16;
 
 // Level 6 rather than the default 9: on the measured 67 MB shop it gives up
 // about 3% of the compressed size for roughly half the CPU time, and this runs
@@ -46,13 +54,39 @@ function gunzip(buffer) {
   return zlib.gunzipSync(buffer).toString("utf8");
 }
 
+function validateScryptParams(params) {
+  const p = params === undefined || params === null ? SCRYPT_PARAMS : params;
+  if (!p || typeof p !== "object" || Array.isArray(p)) {
+    throw new Error("invalid_kdf_params");
+  }
+  const N = p.N;
+  const r = p.r;
+  const par = p.p;
+  const keylen = p.keylen === undefined ? ALLOWED_SCRYPT_KEYLEN : p.keylen;
+  const isPowerOfTwo = (n) => Number.isSafeInteger(n) && n > 0 && (n & (n - 1)) === 0;
+  if (!isPowerOfTwo(N) || N < MIN_SCRYPT_N || N > MAX_SCRYPT_N) {
+    throw new Error("invalid_kdf_params");
+  }
+  if (!Number.isSafeInteger(r) || r !== ALLOWED_SCRYPT_R) {
+    throw new Error("invalid_kdf_params");
+  }
+  if (!Number.isSafeInteger(par) || par < MIN_SCRYPT_P || par > MAX_SCRYPT_P) {
+    throw new Error("invalid_kdf_params");
+  }
+  if (!Number.isSafeInteger(keylen) || keylen !== ALLOWED_SCRYPT_KEYLEN) {
+    throw new Error("invalid_kdf_params");
+  }
+  return { N, r, p: par, keylen };
+}
+
 function deriveScryptKey(passphrase, salt, params) {
-  const p = params || SCRYPT_PARAMS;
-  return crypto.scryptSync(Buffer.from(String(passphrase), "utf8"), salt, p.keylen || 32, {
+  const p = validateScryptParams(params);
+  const requiredMem = 128 * p.N * p.r + 1024 * 1024;
+  return crypto.scryptSync(Buffer.from(String(passphrase), "utf8"), salt, p.keylen, {
     N: p.N,
     r: p.r,
     p: p.p,
-    maxmem: SCRYPT_MAXMEM,
+    maxmem: Math.max(SCRYPT_MAXMEM, requiredMem),
   });
 }
 
@@ -98,11 +132,15 @@ function decryptBackupContent(encryptedStr, key) {
   }
   if (envelope.v !== ENVELOPE_VERSION) throw new Error(`unsupported_version: ${envelope.v}`);
   if (envelope.enc !== ALGO) throw new Error(`unsupported_algorithm: ${envelope.enc}`);
-  if (!envelope.iv || !envelope.tag || !envelope.data) throw new Error("invalid_envelope: missing fields");
+  if (typeof envelope.iv !== "string" || typeof envelope.tag !== "string" || typeof envelope.data !== "string" || !envelope.iv || !envelope.tag || !envelope.data) {
+    throw new Error("invalid_envelope: missing fields");
+  }
   const iv = Buffer.from(envelope.iv, "base64");
   const tag = Buffer.from(envelope.tag, "base64");
   const data = Buffer.from(envelope.data, "base64");
-  const decipher = crypto.createDecipheriv(ALGO, key, iv, { authTagLength: 16 });
+  if (iv.length !== GCM_IV_LENGTH) throw new Error("invalid_envelope: invalid iv length");
+  if (tag.length !== GCM_TAG_LENGTH) throw new Error("invalid_envelope: invalid tag length");
+  const decipher = crypto.createDecipheriv(ALGO, key, iv, { authTagLength: GCM_TAG_LENGTH });
   decipher.setAuthTag(tag);
   return decipher.update(data) + decipher.final("utf8");
 }
@@ -200,18 +238,21 @@ function decryptBackupWithPassphrase(encryptedStr, passphrase) {
   if (envelope.enc !== ALGO) throw new Error(`unsupported_algorithm: ${envelope.enc}`);
   if (envelope.kdf !== "scrypt") throw new Error(`unsupported_kdf: ${envelope.kdf}`);
   if (compressed && envelope.zip !== "gzip") throw new Error(`unsupported_compression: ${envelope.zip}`);
-  if (!envelope.salt || !envelope.iv || !envelope.tag || !envelope.data) {
+  if (typeof envelope.salt !== "string" || typeof envelope.iv !== "string" || typeof envelope.tag !== "string" || typeof envelope.data !== "string" ||
+      !envelope.salt || !envelope.iv || !envelope.tag || !envelope.data) {
     throw new Error("invalid_envelope: missing fields");
   }
   if (typeof passphrase !== "string" || passphrase.length === 0) {
     throw new Error("passphrase_required");
   }
   const salt = Buffer.from(envelope.salt, "base64");
-  const key = deriveScryptKey(passphrase, salt, envelope.kdfParams);
   const iv = Buffer.from(envelope.iv, "base64");
   const tag = Buffer.from(envelope.tag, "base64");
   const data = Buffer.from(envelope.data, "base64");
-  const decipher = crypto.createDecipheriv(ALGO, key, iv, { authTagLength: 16 });
+  if (iv.length !== GCM_IV_LENGTH) throw new Error("invalid_envelope: invalid iv length");
+  if (tag.length !== GCM_TAG_LENGTH) throw new Error("invalid_envelope: invalid tag length");
+  const key = deriveScryptKey(passphrase, salt, envelope.kdfParams);
+  const decipher = crypto.createDecipheriv(ALGO, key, iv, { authTagLength: GCM_TAG_LENGTH });
   decipher.setAuthTag(tag);
   // final() authenticates; decompression only happens on data GCM has already
   // vouched for, so a tampered archive fails as a bad tag, never as a zip bomb.
@@ -275,6 +316,8 @@ module.exports = {
   encryptBackupWithPassphrase,
   encryptBackupWithPassphraseAsync,
   decryptBackupWithPassphrase,
+  deriveScryptKey,
+  validateScryptParams,
   isEncryptedBackup,
   getBackupEnvelopeVersion,
   ENVELOPE_VERSION,

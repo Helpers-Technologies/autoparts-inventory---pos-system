@@ -21,7 +21,7 @@ export function CustomerStatementPrintPage() {
 
   const rows = useMemo<StatementRow[]>(() => {
     if (!id) return [];
-    const invoices = salesInvoices.filter((inv) => inv.customerId === id && !inv.cancelled);
+    const invoices = salesInvoices.filter((inv) => inv.customerId === id && !inv.cancelled && !inv.collectOnDelivery);
     const invoiceIds = new Set(invoices.map((inv) => inv.id));
     const partyReturns = salesReturns.filter(
       (r) => r.customerId === id && invoiceIds.has(r.originalInvoiceId)

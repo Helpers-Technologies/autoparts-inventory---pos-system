@@ -37,7 +37,6 @@ const {
   LICENSE_SERVER_STATUS_KEY,
   MAX_TOKEN_LENGTH,
   CLOCK_SKEW_MS,
-  CLOCK_TAMPER_SELF_HEAL_MS,
 } = require("../../../electron/license-core.cjs");
 
 // ── Two keypairs: the vendor's, and an attacker who has their own ────────
@@ -385,15 +384,12 @@ describe("clock tampering — TC-LIC", () => {
     expect(evaluateLicense(mint(licensePayload()), deps()).state).toBe("active");
   });
 
-  it("TC-LIC-025: an absurd future timestamp self-heals instead of locking the shop out", () => {
-    // A corrupt reading must not permanently brick a paying customer.
-    const corrupt = new Date(
-      NOW.getTime() + CLOCK_TAMPER_SELF_HEAL_MS + 86_400_000,
-    );
-    storage.set(LICENSE_LAST_SEEN_KEY, corrupt.toISOString());
-    const status = evaluateLicense(mint(licensePayload()), deps());
-    expect(status.state).toBe("active");
-    expect(storage.get(LICENSE_LAST_SEEN_KEY)).toBe(NOW.toISOString());
+  it("TC-LIC-025: a large clock rollback (>365 days) is rejected as clock_tampered without overwriting last-seen", () => {
+    const farFuture = new Date(NOW.getTime() + 366 * 24 * 60 * 60 * 1000);
+    storage.set(LICENSE_LAST_SEEN_KEY, farFuture.toISOString());
+    const status = evaluateLicense(mint(licensePayload()), deps({ persistSeen: true }));
+    expect(status.state).toBe("clock_tampered");
+    expect(storage.get(LICENSE_LAST_SEEN_KEY)).toBe(farFuture.toISOString());
   });
 
   it("TC-LIC-026: persistSeen records the moment; without it nothing is written", () => {

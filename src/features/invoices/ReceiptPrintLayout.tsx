@@ -130,12 +130,12 @@ export function ReceiptPrintLayout({ settingsOverride, showToolbar = true, ...pr
           {props.cashierName ? <ReceiptInfo label="الكاشير" value={props.cashierName} /> : null}
           {props.branchName ? <ReceiptInfo label="الفرع" value={props.branchName} /> : null}
           {props.vehicleLabel ? (
-            <div className="col-span-2">
+            <div className={narrow ? "" : "col-span-2"}>
               <ReceiptInfo label="السيارة" value={props.vehicleLabel} bold />
             </div>
           ) : null}
           {props.deliveryMethod && props.deliveryMethod !== "pickup" ? (
-            <div className="col-span-2 space-y-1 border-t border-dashed pt-1">
+            <div className={narrow ? "space-y-1 border-t border-dashed pt-1" : "col-span-2 space-y-1 border-t border-dashed pt-1"}>
               <ReceiptInfo label="التوصيل" value={props.deliveryMethod === "branch_driver" ? `سائق الفرع${props.driverName ? ` — ${props.driverName}` : ""}` : props.shippingProviderName || "شركة شحن"} />
               {props.deliveryAddress ? <ReceiptInfo label="العنوان" value={`${props.deliveryAddress.governorate}، ${props.deliveryAddress.city} — ${props.deliveryAddress.addressLine}`} /> : null}
             </div>
@@ -173,17 +173,17 @@ export function ReceiptPrintLayout({ settingsOverride, showToolbar = true, ...pr
           {props.discount ? (
             <div className="flex justify-between text-red-600">
               <span>{props.discountCode ? `الخصم (${props.discountCode}):` : "الخصم:"}</span>
-              <span>-{formatCurrency(props.discount)}</span>
+              <span>-{formatCurrency(props.discount, settings.currency)}</span>
             </div>
           ) : null}
           {props.vat && <div className="flex justify-between gap-2">
             <span>{props.vat.mode === "inclusive" ? "الضريبة المشمولة" : "ضريبة القيمة المضافة"}</span>
             <span>{formatCurrency(props.vat.amount, settings.currency)}</span>
           </div>}
-          {props.shippingFee ? <div className="flex justify-between text-blue-700"><span>رسوم التوصيل:</span><span>+{formatCurrency(props.shippingFee)}</span></div> : null}
+          {props.shippingFee ? <div className="flex justify-between text-blue-700"><span>رسوم التوصيل:</span><span>+{formatCurrency(props.shippingFee, settings.currency)}</span></div> : null}
           <div className="flex justify-between font-bold text-[11px] pt-1 border-t border-dashed">
             <span>الصافي المطلوب:</span>
-            <span>{formatCurrency(props.total)}</span>
+            <span>{formatCurrency(props.total, settings.currency)}</span>
           </div>
           {isCollectOnDelivery ? (
             <>
@@ -193,23 +193,23 @@ export function ReceiptPrintLayout({ settingsOverride, showToolbar = true, ...pr
               </div>
               <div className="flex justify-between font-bold text-[11px]">
                 <span>المطلوب عند التسليم:</span>
-                <span>{formatCurrency(props.total)}</span>
+                <span>{formatCurrency(props.total, settings.currency)}</span>
               </div>
             </>
           ) : (
             <>
               <div className="flex justify-between text-emerald-700 font-semibold">
                 <span>المدفوع:</span>
-                <span>{formatCurrency(totalCollected)}</span>
+                <span>{formatCurrency(totalCollected, settings.currency)}</span>
               </div>
               <div className={`flex justify-between ${props.remaining > 0 ? "text-red-600" : "text-gray-700"}`}>
                   <span>الباقي:</span>
-                  <span>{formatCurrency(props.remaining)}</span>
+                  <span>{formatCurrency(props.remaining, settings.currency)}</span>
               </div>
               {overpayment > 0 ? (
                 <div className="flex justify-between text-blue-600">
                   <span>الرصيد الزائد:</span>
-                  <span>{formatCurrency(overpayment)}</span>
+                  <span>{formatCurrency(overpayment, settings.currency)}</span>
                 </div>
               ) : null}
             </>

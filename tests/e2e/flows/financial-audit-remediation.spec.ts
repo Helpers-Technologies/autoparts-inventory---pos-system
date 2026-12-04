@@ -1507,7 +1507,8 @@ test("stocktake and branch transfer commit their balance changes, document and l
     ]));
 
     // IPC checks the command and both transfer legs independently of the UI.
-    const date = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     const command = { productId: "A100", productName: "AUD A100", fromBranchId: "main", toBranchId: "other", date };
     const transfer = (operationId: string, quantity: number, failureStage?: string) =>
       shop.page.evaluate(input => window.desktopAPI!.inventory!.transfer!(input), { ...command, operationId, quantity, failureStage });
@@ -2006,7 +2007,8 @@ test("assigned employee can post and query invoices only in the assigned branch"
   test.setTimeout(180_000);
   const shop = await auditShop("restricted");
   try {
-    const date = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
     const create = (id: string, branchId: string, amountReceived: number) => shop.page.evaluate(command => window.desktopAPI!.sales!.create(command), {
       invoiceId: id, operationId: id,
       invoice: { branchId, date, customerId: "customer", total: 99.99, amountReceived, paymentType: "credit", paymentMethod: "cash",

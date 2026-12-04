@@ -121,6 +121,8 @@ function LanNetworkCardInner({ isOwnerOverride }: { isOwnerOverride?: boolean })
       setPairingResult(null);
       setStatus(res);
       toast.info("تم إيقاف السيرفر المحلي", "عاد الجهاز للعمل في الوضع المستقل.");
+    } catch (err) {
+      toast.error("تعذر إيقاف السيرفر المحلي", translateLanError(err instanceof Error ? err.message : undefined));
     } finally {
       setBusy(false);
     }
@@ -140,6 +142,8 @@ function LanNetworkCardInner({ isOwnerOverride }: { isOwnerOverride?: boolean })
       }
       setPairingResult(res);
       toast.success("تم توليد كود الربط", "انسخ الكود والصقه في الجهاز الفرعي خلال 10 دقائق.");
+    } catch (err) {
+      toast.error("تعذر توليد كود الربط", translateLanError(err instanceof Error ? err.message : undefined));
     } finally {
       setBusy(false);
     }
@@ -166,6 +170,8 @@ function LanNetworkCardInner({ isOwnerOverride }: { isOwnerOverride?: boolean })
       toast.success("تم إلغاء الربط فورًا", `تم فصل «${revokeTarget.label}» ومنعه من الاتصال مجددًا.`);
       setRevokeTarget(null);
       await refreshStatus();
+    } catch (err) {
+      toast.error("تعذر إلغاء ربط الجهاز", translateLanError(err instanceof Error ? err.message : undefined));
     } finally {
       setBusy(false);
     }
@@ -208,6 +214,8 @@ function LanNetworkCardInner({ isOwnerOverride }: { isOwnerOverride?: boolean })
       setStatus(res);
       toast.info("تم فصل الارتباط", "عاد هذا الجهاز للعمل في الوضع المستقل.");
       window.setTimeout(() => window.location.reload(), 500);
+    } catch (err) {
+      toast.error("تعذر فصل الارتباط", translateLanError(err instanceof Error ? err.message : undefined));
     } finally {
       setBusy(false);
     }
@@ -221,7 +229,11 @@ function LanNetworkCardInner({ isOwnerOverride }: { isOwnerOverride?: boolean })
       if (res.ok) {
         setStatus(res);
         toast.info("جاري إعادة الاتصال", "يتم الآن فحص الاتصال بالسيرفر الرئيسي...");
+      } else {
+        toast.error("تعذر إعادة الاتصال", translateLanError(res.error));
       }
+    } catch (err) {
+      toast.error("تعذر إعادة الاتصال", translateLanError(err instanceof Error ? err.message : undefined));
     } finally {
       setBusy(false);
     }

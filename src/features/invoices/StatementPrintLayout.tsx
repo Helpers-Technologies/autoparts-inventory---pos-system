@@ -76,6 +76,8 @@ export function StatementPrintLayout({ kind, partyName, partyCode, partyPhone, r
             body { background: white; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
             .no-print { display: none !important; }
             .statement-page { box-shadow: none !important; border-radius: 0 !important; }
+            thead { display: table-header-group; }
+            tr { break-inside: avoid; page-break-inside: avoid; }
           }
           @media screen { .statement-page { max-width: 210mm; } }
           .stmt-tr:hover td { background: #eff6ff !important; }
@@ -107,7 +109,13 @@ export function StatementPrintLayout({ kind, partyName, partyCode, partyPhone, r
             طباعة
           </button>
           <button
-            onClick={() => window.print()}
+            onClick={() => {
+              if (window.desktopAPI?.print?.saveCurrentPdf) {
+                void window.desktopAPI.print.saveCurrentPdf();
+              } else {
+                window.print();
+              }
+            }}
             className="h-9 px-5 bg-slate-600 text-white rounded-lg text-sm font-medium hover:bg-slate-700"
           >
             حفظ PDF

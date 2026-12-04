@@ -289,7 +289,7 @@ export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...pr
 
           {/* ── TOTALS ── */}
           <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}>
-            <div style={{ width: 420, border: "1px solid #cbd5e1", borderRadius: 8, overflow: "hidden" }}>
+            <div style={{ width: 420, maxWidth: "100%", border: "1px solid #cbd5e1", borderRadius: 8, overflow: "hidden" }}>
               <TotalRow label="إجمالي البنود" value={formatCurrency(
                 props.total - (props.shippingFee ?? 0) + (props.discount ?? 0) -
                   (props.vat?.mode === "exclusive" ? props.vat.amount : 0),

@@ -32,6 +32,9 @@ const sandbox = {
   storageGet: read, openDatabase: () => db, queryProjection: projection, calculateDeliverySettlement, crypto, HW_E2E: false,
   getSessionUser: () => authorized ? user : null,
   sessionCanMutateModule: (_event, module) => authorized && (module !== "cashbox" || spend),
+  isFeatureLicensed: () => true,
+  financialRevision: 0,
+  rendererFinancialRevisions: new Map(),
   projectionQueriesAvailable: () => true,
   requireBranchAccess,
   postingShift: (actor, branchId) => selectPostingShift(sandbox.readEffectiveCollection("shifts"), actor, branchId),
@@ -87,7 +90,7 @@ assert.deepEqual(recovered.cashEntries.map((row) => row.amount), [-100]);
 assert.equal(projection.inspectUpgrade(db).completionValid, true);
 // Receipt and fee can cross a cash chunk boundary without rewriting history.
 const padded = sandbox.readEffectiveCollection("cashEntries");
-while (padded.length < 499) padded.push({ id: `padding-${padded.length}`, type: "manual-add", amount: 0, date: "2026-10-14" });
+while (padded.length < 499) padded.push({ id: `padding-${padded.length}`, type: "adjustment", amount: 0, date: "2026-10-14" });
 const fractionalInvoice = { ...invoice, id: "fraction-sale", total: 0.3, remaining: 0.3 };
 const fractionalOrder = { ...order, id: "fraction-order", invoiceId: "fraction-sale", shippingFee: 0.004, codAmount: 0.3 };
 const chunked = {};

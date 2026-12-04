@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { Building2, CheckCircle2, Landmark, Plus, RefreshCw, RotateCcw, XCircle } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -9,6 +9,7 @@ import { Table, TBody, TD, TH, THead, TR } from "../../components/ui/Table";
 import { useToast } from "../../components/ui/Toast";
 import { useCatalog } from "../../store/CatalogContext";
 import { useInvoicing } from "../../store/InvoicingContext";
+import { HydrationContext } from "../../store/HydrationContext";
 import { useSettings } from "../../store/SettingsContext";
 import { formatCurrency, formatDate } from "../../lib/format";
 import { todayISO } from "../../lib/utils";
@@ -28,6 +29,7 @@ export function ChequesTab() {
   const { settings } = useSettings();
   const { customers, suppliers } = useCatalog();
   const { salesInvoices, purchaseInvoices } = useInvoicing();
+  const hydration = useContext(HydrationContext);
   const api = window.desktopAPI?.cheques;
 
   const [cheques, setCheques] = useState<ChequeRecord[]>([]);
@@ -60,14 +62,20 @@ export function ChequesTab() {
     try {
       const res = await api.list();
       if (res.ok) setCheques(res.cheques);
+      else toast.error("تعذر تحميل حافظة الشيكات", res.error);
+    } catch (err) {
+      toast.error("تعذر تحميل حافظة الشيكات", err instanceof Error ? err.message : "تعذر الاتصال بالنظام");
     } finally {
       setLoading(false);
     }
-  }, [api]);
+  }, [api, toast]);
 
   useEffect(() => {
+    if (api) {
+      void hydration?.hydrateCollections(["customers", "salesInvoices", "purchaseInvoices"]);
+    }
     void loadCheques();
-  }, [loadCheques]);
+  }, [api, hydration, loadCheques]);
 
   const parties = direction === "incoming" ? customers : suppliers;
   const openInvoicesForParty = useMemo(() => {
@@ -127,6 +135,8 @@ export function ChequesTab() {
       setAmount("");
       setNotes("");
       await loadCheques();
+    } catch (err) {
+      toast.error("تعذر تسجيل الشيك", err instanceof Error ? err.message : "تعذر إتمام العملية");
     } finally {
       setBusy(false);
     }
@@ -161,6 +171,8 @@ export function ChequesTab() {
       );
       setActionTarget(null);
       await loadCheques();
+    } catch (err) {
+      toast.error("تعذر تحديث حالة الشيك", err instanceof Error ? err.message : "تعذر إتمام العملية");
     } finally {
       setBusy(false);
     }

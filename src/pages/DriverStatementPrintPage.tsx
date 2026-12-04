@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useParams } from "react-router-dom";
+import { createDecimalMoneyAccumulator, decimalMoneyNumber } from "@partflow/decimal-money";
 import { StatementPrintLayout, type StatementRow } from "../features/invoices/StatementPrintLayout";
 import { hasPermission } from "../lib/permissions";
 import { useFeatures } from "../lib/useFeatures";
@@ -21,9 +22,10 @@ export function DriverStatementPrintPage() {
       .filter((invoice) => invoice.driverId === id && !invoice.cancelled)
       .sort((a, b) => a.date.localeCompare(b.date) || a.invoiceNumber.localeCompare(b.invoiceNumber));
 
-    let balance = 0;
+    const balance = createDecimalMoneyAccumulator();
     return trips.map((invoice) => {
-      balance += invoice.total - invoice.amountReceived;
+      balance.add(invoice.total);
+      balance.add(invoice.amountReceived, -1);
       return {
         key: invoice.id,
         date: invoice.date,
@@ -31,7 +33,7 @@ export function DriverStatementPrintPage() {
         description: `رحلة ${invoice.invoiceNumber} — ${invoice.customerName} — ${invoice.paymentType === "cash" ? "كاش" : "آجل"}`,
         madin: invoice.total,
         daen: invoice.amountReceived,
-        balance,
+        balance: decimalMoneyNumber(balance.value()),
       };
     });
   }, [id, salesInvoices]);

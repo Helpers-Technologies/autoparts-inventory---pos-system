@@ -139,16 +139,29 @@ const HW_E2E = process.env.HW_E2E === "1" && !app.isPackaged;
 // is fixed instead of relying on this long-term.
 (function verifyAsarIntegrityOrExit() {
   if (!app.isPackaged) return; // no app.asar in dev/E2E runs
+  const failIntegrity = (detail) => {
+    dialog.showErrorBox(
+      "فشل التحقق من سلامة التطبيق",
+      "ملفات التطبيق الأساسية تم تعديلها أو تلفها. أعد تثبيت البرنامج من مصدر رسمي.\n\n" +
+        `App integrity check failed (${detail}). Reinstall from an official source.`,
+    );
+    app.exit(1);
+    process.exit(1);
+  };
   const asarPath = path.join(process.resourcesPath, "app.asar");
   const hashPath = path.join(process.resourcesPath, "asar-integrity.sha256");
-  if (!fs.existsSync(asarPath) || !fs.existsSync(hashPath)) return; // older/other build without this — skip rather than false-positive
+  if (!fs.existsSync(asarPath) || !fs.existsSync(hashPath)) {
+    failIntegrity("missing_integrity_manifest");
+  }
   let expected;
   try {
     expected = fs.readFileSync(hashPath, "utf8").trim().toLowerCase();
   } catch {
-    return;
+    failIntegrity("unreadable_integrity_manifest");
   }
-  if (!/^[a-f0-9]{64}$/.test(expected)) return;
+  if (!/^[a-f0-9]{64}$/.test(expected)) {
+    failIntegrity("malformed_integrity_manifest");
+  }
   let actual;
   try {
     actual = crypto
@@ -156,16 +169,10 @@ const HW_E2E = process.env.HW_E2E === "1" && !app.isPackaged;
       .update(fs.readFileSync(asarPath))
       .digest("hex");
   } catch {
-    return; // couldn't read it — fail open rather than block launch on a transient FS error
+    failIntegrity("unreadable_asar_archive");
   }
   if (actual !== expected) {
-    dialog.showErrorBox(
-      "فشل التحقق من سلامة التطبيق",
-      "ملفات التطبيق الأساسية تم تعديلها أو تلفها. أعد تثبيت البرنامج من مصدر رسمي.\n\n" +
-        "App integrity check failed — app.asar does not match its expected hash. Reinstall from an official source.",
-    );
-    app.exit(1);
-    process.exit(1);
+    failIntegrity("asar_hash_mismatch");
   }
 })();
 
@@ -277,6 +284,7 @@ let _updateCancellationToken = null;
 const LOGIN_MAX_ATTEMPTS = 5;
 const LOGIN_LOCKOUT_MS = 60 * 1000; // in-memory fast-path lockout
 const loginAttempts = new Map(); // key: username → { count, lockedUntil }
+const loginInFlight = new Map(); // key: username → Promise chain (prevents concurrent TOCTOU bursts)
 // Persisted, escalating lockout — survives an app restart so a brute-forcer
 // can't clear the in-memory counter by relaunching the app. Each consecutive
 // lockout (without a successful login in between) steps up the duration.
@@ -395,7 +403,8 @@ async function bootstrapLanMode() {
 let projectionUpgradePeakRssBytes = 0;
 let einvoicingController = null;
 const printDocumentNames = new Map();
-const rendererSessions = new Map(); // key: webContents id → { userId, role }
+const rendererSessions = new Map(); // key: webContents id → { userId, role, createdAt, lastActivityAt }
+const rendererFinancialRevisions = new Map(); // key: webContents id → number
 
 function isSmokeTestRun() {
   return (
@@ -502,20 +511,51 @@ function isArgonPasswordHash(value) {
 
 // safeUserForRenderer and safeUsersForRenderer imported from ./storage-security.cjs
 
+const SESSION_ABSOLUTE_TTL_MS = 12 * 60 * 60 * 1000;
+const SESSION_IDLE_TTL_MS = 4 * 60 * 60 * 1000;
+
 function getSession(event) {
-  return rendererSessions.get(event.sender.id) || null;
+  const sessionInfo = rendererSessions.get(event.sender.id) || null;
+  if (!sessionInfo) return null;
+  const now = Date.now();
+  if (
+    (sessionInfo.createdAt && now - sessionInfo.createdAt > SESSION_ABSOLUTE_TTL_MS) ||
+    (sessionInfo.lastActivityAt && now - sessionInfo.lastActivityAt > SESSION_IDLE_TTL_MS)
+  ) {
+    rendererSessions.delete(event.sender.id);
+    return null;
+  }
+  sessionInfo.lastActivityAt = now;
+  return sessionInfo;
 }
 
 function setSession(event, user) {
   if (!user?.id) return;
+  const now = Date.now();
   rendererSessions.set(event.sender.id, {
     userId: user.id,
     role: user.role,
+    createdAt: now,
+    lastActivityAt: now,
   });
 }
 
 function clearSession(event) {
   rendererSessions.delete(event.sender.id);
+}
+
+function revokeUserSessions(userId, keepSenderId = null) {
+  for (const [senderId, info] of rendererSessions.entries()) {
+    if (info?.userId === userId && senderId !== keepSenderId) {
+      rendererSessions.delete(senderId);
+      rendererFinancialRevisions.delete(senderId);
+    }
+  }
+  try {
+    lanHostController?.revokeUserSessions?.(userId);
+  } catch {
+    // Ignore if LAN host is inactive.
+  }
 }
 
 function hasOwnerSession(event) {
@@ -1359,10 +1399,14 @@ function touchesBranchStockIntegrity(rows) {
 function assertPendingAccountingIntegrity(rows) {
   require("./cash-aggregate-safety.cjs").assertCashAggregate(openDatabase(), rows, readEffectiveCollection, readPendingRow);
   if (!touchesBranchStockIntegrity(rows)) return;
+  const previousProducts = new Map(readEffectiveCollection("products").map((p) => [p.id, p]));
   const products = readEffectiveCollection("products", rows);
   const { assertAdditionalInventoryUnits } = require("./inventory-units.cjs");
   for (const product of products) {
-    if (product.additionalUnits !== undefined) assertAdditionalInventoryUnits(product);
+    const prev = previousProducts.get(product.id);
+    if (product.additionalUnits !== undefined || prev?.additionalUnits !== undefined) {
+      assertAdditionalInventoryUnits(product, prev);
+    }
   }
   assertBranchStockIntegrity(readEffectiveCollection("branchStocks", rows), products, readEffectiveCollection("branches", rows));
 }
@@ -1873,6 +1917,11 @@ function getMfaRecoveryPepper() {
 }
 
 function encryptMfaSecret(secret) {
+  const clean = String(secret);
+  if (!HW_E2E && safeStorage?.isEncryptionAvailable()) {
+    const encrypted = safeStorage.encryptString(clean).toString("base64");
+    return `safe:${encrypted}`;
+  }
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv(
     "aes-256-gcm",
@@ -1880,7 +1929,7 @@ function encryptMfaSecret(secret) {
     iv,
   );
   const ciphertext = Buffer.concat([
-    cipher.update(String(secret), "utf8"),
+    cipher.update(clean, "utf8"),
     cipher.final(),
   ]);
   const tag = cipher.getAuthTag();
@@ -1893,9 +1942,14 @@ function encryptMfaSecret(secret) {
 }
 
 function decryptMfaSecret(envelope) {
-  const [version, ivPart, tagPart, ciphertextPart] = String(
-    envelope || "",
-  ).split(".");
+  const raw = String(envelope || "");
+  if (raw.startsWith("safe:")) {
+    if (!safeStorage?.isEncryptionAvailable()) {
+      throw new Error("safe_storage_unavailable");
+    }
+    return safeStorage.decryptString(Buffer.from(raw.slice(5), "base64"));
+  }
+  const [version, ivPart, tagPart, ciphertextPart] = raw.split(".");
   if (version !== "v1" || !ivPart || !tagPart || !ciphertextPart) {
     throw new Error("invalid_mfa_secret");
   }
@@ -4025,7 +4079,8 @@ function readLoginLocks() {
 // entries are kept so the level survives across expiries and restarts.
 function pruneLoginLocks(locks, now) {
   for (const [key, entry] of Object.entries(locks)) {
-    if (!entry || (entry.lockedUntil || 0) + LOGIN_LOCK_RETENTION_MS < now) {
+    const lastTs = Math.max(entry?.lockedUntil || 0, entry?.updatedAt || 0);
+    if (!entry || lastTs + LOGIN_LOCK_RETENTION_MS < now) {
       delete locks[key];
     }
   }
@@ -4052,9 +4107,34 @@ function persistEscalatingLock(key, now) {
   const prevLevel = locks[key]?.level || 0;
   const level = Math.min(prevLevel + 1, LOGIN_LOCKOUT_STEPS_MS.length);
   const lockoutMs = LOGIN_LOCKOUT_STEPS_MS[level - 1];
-  locks[key] = { lockedUntil: now + lockoutMs, level };
+  locks[key] = { lockedUntil: now + lockoutMs, level, count: 0, updatedAt: now };
   writeJsonKey(LOGIN_LOCKS_KEY, locks);
   return { lockoutMs, level };
+}
+
+function recordPersistedFailure(key, now) {
+  const locks = pruneLoginLocks(readLoginLocks(), now);
+  const existing = locks[key] || { lockedUntil: 0, level: 0, count: 0 };
+  const nextCount = (existing.count || 0) + 1;
+  if (nextCount >= LOGIN_MAX_ATTEMPTS) {
+    const level = Math.min((existing.level || 0) + 1, LOGIN_LOCKOUT_STEPS_MS.length);
+    const lockoutMs = LOGIN_LOCKOUT_STEPS_MS[level - 1];
+    locks[key] = { lockedUntil: now + lockoutMs, level, count: 0, updatedAt: now };
+    writeJsonKey(LOGIN_LOCKS_KEY, locks);
+    return {
+      ok: false,
+      error: "rate_limited",
+      remainSeconds: Math.ceil(lockoutMs / 1000),
+      attemptsRemaining: 0,
+    };
+  }
+  locks[key] = { ...existing, count: nextCount, updatedAt: now };
+  writeJsonKey(LOGIN_LOCKS_KEY, locks);
+  return {
+    ok: false,
+    error: "invalid_credentials",
+    attemptsRemaining: LOGIN_MAX_ATTEMPTS - nextCount,
+  };
 }
 
 function clearPersistedLock(key, now) {
@@ -4068,51 +4148,61 @@ async function login(username, password) {
   const cleanUsername = normalizeUsername(username);
   const attemptKey = cleanUsername.toLowerCase();
 
-  // ── SECURITY: Rate-limiting ──────────────────────────────────────
-  const now = Date.now();
-  // Persisted lock first (survives app restarts), then the in-memory fast path.
-  const persistedLimited = checkPersistedLock(attemptKey, now);
-  if (persistedLimited) return persistedLimited;
-  const rateLimited = checkRateLimit(loginAttempts, attemptKey, now);
-  if (rateLimited) return rateLimited;
-  // ────────────────────────────────────────────────────────────────
+  // Serialize attempts per username to prevent concurrent TOCTOU rate-limit bypass.
+  const prev = loginInFlight.get(attemptKey) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => { release = resolve; });
+  const queued = prev.then(() => current);
+  loginInFlight.set(attemptKey, queued);
+  await prev;
 
-  const users = getUsers();
-  const user = users.find((item) => item.username === cleanUsername);
+  try {
+    // ── SECURITY: Rate-limiting ──────────────────────────────────────
+    const now = Date.now();
+    // Persisted lock first (survives app restarts), then the in-memory fast path.
+    const persistedLimited = checkPersistedLock(attemptKey, now);
+    if (persistedLimited) return persistedLimited;
+    const rateLimited = checkRateLimit(loginAttempts, attemptKey, now);
+    if (rateLimited) return rateLimited;
+    // ────────────────────────────────────────────────────────────────
 
-  // SECURITY: constant-time-ish — always run verifyPassword to prevent
-  // timing attacks that reveal whether a username exists.
-  const dummyHash = "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$dummyhashvalue";
-  const ok = await verifyPassword(user?.passwordHash || dummyHash, password);
+    const users = getUsers();
+    const user = users.find((item) => item.username === cleanUsername);
 
-  if (!user || !ok) {
-    const result = recordFailedAttempt(
-      loginAttempts,
-      attemptKey,
-      Date.now(),
-      LOGIN_MAX_ATTEMPTS,
-      LOGIN_LOCKOUT_MS,
-    );
-    // When the in-memory limiter trips a lockout, mirror it to a persisted,
-    // escalating lock so a restart cannot reset the protection.
-    if (result.error === "rate_limited") {
-      persistEscalatingLock(attemptKey, Date.now());
-      return checkPersistedLock(attemptKey, Date.now()) || result;
+    // SECURITY: constant-time-ish — always run verifyPassword to prevent
+    // timing attacks that reveal whether a username exists.
+    const dummyHash = "$argon2id$v=19$m=65536,t=3,p=4$c29tZXNhbHQ$dummyhashvalue";
+    const ok = await verifyPassword(user?.passwordHash || dummyHash, password);
+
+    if (!user || !ok) {
+      const failNow = Date.now();
+      recordFailedAttempt(
+        loginAttempts,
+        attemptKey,
+        failNow,
+        LOGIN_MAX_ATTEMPTS,
+        LOGIN_LOCKOUT_MS,
+      );
+      return recordPersistedFailure(attemptKey, failNow);
     }
-    return result;
+
+    // ── Success — clear in-memory and persisted lock state ──
+    clearAttempts(loginAttempts, attemptKey);
+    clearPersistedLock(attemptKey, Date.now());
+
+    // Auto-upgrade legacy password hashes to argon2id
+    if (!String(user.passwordHash || "").startsWith("$argon2")) {
+      user.passwordHash = await hashPassword(password);
+      setUsers(users);
+    }
+
+    return { ok: true, user };
+  } finally {
+    release();
+    if (loginInFlight.get(attemptKey) === queued) {
+      loginInFlight.delete(attemptKey);
+    }
   }
-
-  // ── Success — clear in-memory and persisted lock state ──
-  clearAttempts(loginAttempts, attemptKey);
-  clearPersistedLock(attemptKey, Date.now());
-
-  // Auto-upgrade legacy password hashes to argon2id
-  if (!String(user.passwordHash || "").startsWith("$argon2")) {
-    user.passwordHash = await hashPassword(password);
-    setUsers(users);
-  }
-
-  return { ok: true, user };
 }
 
 async function changePassword({ userId, currentPassword, newPassword }) {
@@ -4608,6 +4698,7 @@ function createWindow() {
   });
   win.webContents.on("destroyed", () => {
     rendererSessions.delete(_wcId);
+    rendererFinancialRevisions.delete(_wcId);
     revokeSenderChallenges(_wcId);
     recoveryAttempts.delete(String(_wcId));
   });
@@ -4962,12 +5053,7 @@ function isPaidPrintFeatureEnabled(key, settings) {
   if (key === "quotations") {
     return licensedModuleEnabled(getLicenseStatus(), key, settings?.features?.[key], false);
   }
-  const status = getLicenseStatus();
-  const licenseFeatures = status?.license?.features;
-  if (!Array.isArray(licenseFeatures) || !licenseFeatures.includes(key))
-    return false;
-  const override = settings?.features?.[key];
-  return override === undefined ? true : Boolean(override);
+  return licensedModuleEnabled(getLicenseStatus(), key, settings?.features?.[key], true);
 }
 
 function getInvoiceForPrint(route) {
@@ -5669,6 +5755,7 @@ async function openRendererPrintDocument(route, meta, user) {
   window.once("closed", () => {
     internalPrintWebContents.delete(id);
     printDocumentNames.delete(id);
+    rendererFinancialRevisions.delete(id);
   });
   contents.on("will-navigate", (event, url) => {
     if (url !== target) event.preventDefault();
@@ -5687,7 +5774,15 @@ async function openRendererPrintDocument(route, meta, user) {
 async function printRoute(route, user) {
   try {
     const { kind, invoice } = getInvoiceForPrint(route);
-    if (kind !== "quotation" && (route.endsWith("/receipt") || invoice.printTemplate || getPrintSettings().printTemplates)) {
+    const snap = invoice.printTemplate?.invoice;
+    const isNonDefaultSnapshot = Boolean(
+      snap && (
+        snap.paper !== "A4" ||
+        (Array.isArray(snap.fields) && snap.fields.length !== 4) ||
+        (Array.isArray(snap.columns) && snap.columns.join(",") !== "product,quantity,price,total")
+      ),
+    );
+    if (kind !== "quotation" && (route.endsWith("/receipt") || isNonDefaultSnapshot || getPrintSettings().printTemplates)) {
       const printWindow = await openRendererPrintDocument(route, getInvoicePrintMeta(route), user);
       printWindow.show();
       printWindow.focus();
@@ -5821,7 +5916,7 @@ function registerIpc() {
     redactStorageRowForExport,
     storageValueForRenderer,
   } = require("./storage-security.cjs");
-  const importArchiveNames = new Set(["openingBalances", "openingSettlements", "importReceipts"]);
+  const importArchiveNames = new Set(["openingBalances", "openingSettlements", "importReceipts", "installmentSchedules", "cheques"]);
 
   function ownerExistsInStore() {
     return getUsers().some((user) => user.role === "owner");
@@ -5850,7 +5945,6 @@ function registerIpc() {
 
   let financialRevision = 0;
   _lanRevisionGetter = () => financialRevision;
-  const rendererFinancialRevisions = new Map();
   ipcMain.handle("storage:adopt-financial-revision", (event, revision) => {
     if (!getSessionUser(event) || revision !== financialRevision) return false;
     rendererFinancialRevisions.set(event.sender.id, revision);
@@ -6025,11 +6119,21 @@ function registerIpc() {
       return false;
     }
   });
+  const REMOVABLE_PREF_KEYS = new Set(["sidebarCollapsed", "sidebarOpenGroup", "dashboardCards", "dashboardSections", "whatsNew_lastSeenVersion"]);
   ipcMain.handle("storage:remove", (event, key) => {
-    // Collection removal is never part of normal renderer persistence. Keep
-    // it as an owner-only maintenance primitive and still restrict it to the
-    // explicit application-key catalogue.
-    if (!hasOwnerSession(event) || !isRendererStorageKey(key) || !describeRendererMutationKey(String(key))) {
+    // Only UI preference keys may be removed via storage:remove. Business
+    // collections, users, audit logs, and chunks are never removable here.
+    const user = getSessionUser(event);
+    const info = typeof key === "string" ? describeRendererMutationKey(key) : null;
+    if (
+      !hasOwnerSession(event) ||
+      !user ||
+      assignedBranchId(user) ||
+      !isRendererStorageKey(key) ||
+      !info ||
+      info.suffix !== undefined ||
+      !REMOVABLE_PREF_KEYS.has(info.name)
+    ) {
       return false;
     }
     try {
@@ -6037,7 +6141,7 @@ function registerIpc() {
         const removed = storageRemove(String(key));
         queryProjection.invalidateChangedEntities(openDatabase(), { [String(key)]: null });
         return removed;
-      })();
+      }).immediate();
     } catch {
       return false;
     }
@@ -6157,11 +6261,12 @@ function registerIpc() {
   // Unlike the Phase 11 worker, this does not reconstruct multi-hundred-MiB
   // JSON arrays in either Electron process.
   ipcMain.handle("storage:get-dashboard-summary", (event) => {
-    if (!canReadRendererStorage(event)) return null;
+    const user = getSessionUser(event);
+    if (!user) return null;
     if (!projectionQueriesAvailable()) return null;
     const started = performance.now();
     const permissions = {
-      branchId: assignedBranchId(getSessionUser(event)),
+      branchId: assignedBranchId(user),
       sales: sessionCanViewModule(event, "salesInvoices"),
       purchases: sessionCanViewModule(event, "purchaseInvoices"),
       cash: sessionCanViewModule(event, "cashbox"),
@@ -6528,58 +6633,120 @@ function registerIpc() {
         }
         const allowed = authorizedRendererRows(event, entries);
         assertPendingAccountingIntegrity(allowed);
+        const batchActor = mutationUser || getSessionUser(event);
+        const prevCashEntries = readEffectiveCollection("cashEntries");
+        const nextCashEntries = readEffectiveCollection("cashEntries", allowed);
+        const prevCashIds = new Set(prevCashEntries.map((row) => row.id));
+        const addedCashEntries = nextCashEntries.filter((row) => !prevCashIds.has(row.id));
+        const prevAudits = readEffectiveCollection("auditLogs");
+        const nextAudits = readEffectiveCollection("auditLogs", allowed);
+        for (const doc of addedCashEntries) {
+          const isManualCash = doc.type === "manual-add" || doc.type === "manual-remove" || (doc.type === "adjustment" && !doc.referenceId);
+          if (!isManualCash) continue;
+          const action = doc.type === "manual-add" && doc.amount > 0 ? "cash_manual_add"
+            : doc.type === "manual-remove" && doc.amount < 0 ? "cash_manual_remove"
+            : doc.type === "adjustment" && !doc.referenceId
+              ? doc.amount >= 0 ? "cash_manual_add" : "cash_manual_remove"
+              : undefined;
+          const alreadyAudited = prevAudits.some((row) => row.cashEntryId === doc.id);
+          const matchingAudits = nextAudits.filter((row) => row.cashEntryId === doc.id);
+          if (!batchActor || alreadyAudited || !action || matchingAudits.length !== 1 ||
+              matchingAudits[0].action !== action || matchingAudits[0].entityLabel !== doc.description ||
+              matchingAudits[0].details !== `المبلغ ${Math.abs(doc.amount)}` ||
+              matchingAudits[0].userId !== batchActor.id || doc.createdByUserId !== batchActor.id) {
+            throw new Error("invalid_manual_cash_audit");
+          }
+          requireBranchAccess(batchActor, doc.branchId);
+        }
+
+        const prevSalesReturns = readEffectiveCollection("salesReturns");
+        const nextSalesReturns = readEffectiveCollection("salesReturns", allowed);
+        const prevReturnIds = new Set(prevSalesReturns.map((row) => row.id));
+        const addedSalesReturns = nextSalesReturns.filter((row) => !prevReturnIds.has(row.id));
+        const prevSalesInvoices = readEffectiveCollection("salesInvoices");
+        const nextSalesInvoices = readEffectiveCollection("salesInvoices", allowed);
+        let schedulesForSync = null;
+        let schedulesModified = false;
+        const loadSchedulesForSync = () => {
+          if (!schedulesForSync) schedulesForSync = readEffectiveCollection("installmentSchedules");
+          return schedulesForSync;
+        };
+        for (const retDoc of addedSalesReturns) {
+          const original = prevSalesInvoices.find((row) => row.id === retDoc.originalInvoiceId);
+          const settled = nextSalesInvoices.find((row) => row.id === retDoc.originalInvoiceId);
+          if (batchActor && assignedBranchId(batchActor)) {
+            requireBranchAccess(batchActor, original?.branchId);
+          }
+          require("./sales-return-settlement.cjs").validateSalesReturnSettlement({
+            original, settled, returned: retDoc, previousReturns: prevSalesReturns,
+            cashEntries: prevCashEntries,
+            postedEntries: nextCashEntries,
+          });
+          // ADR 002: keep linked installment schedule synchronized with settled remaining debt
+          const schedules = loadSchedulesForSync();
+          const schedIdx = schedules.findIndex((item) => item.invoiceId === retDoc.originalInvoiceId);
+          if (schedIdx !== -1 && settled) {
+            const { applyReturnToSchedule } = require("./installments-cheques.cjs");
+            const { schedule: nextSchedule, reduced } = applyReturnToSchedule(schedules[schedIdx], {
+              returnId: retDoc.id,
+              newInvoiceRemaining: settled.remaining,
+              actorId: batchActor?.id || "",
+              at: new Date().toISOString(),
+            });
+            if (reduced > 0) {
+              schedulesForSync = schedules.map((item, idx) => (idx === schedIdx ? nextSchedule : item));
+              schedulesModified = true;
+            }
+          }
+        }
+
+        // ADR 002: synchronize installment schedules & guard cleared cheques when salesInvoices are cancelled
+        const prevSalesById = new Map(prevSalesInvoices.map((row) => [row.id, row]));
+        const newlyCancelledSales = nextSalesInvoices.filter((row) => {
+          const prev = prevSalesById.get(row.id);
+          return prev && !prev.cancelled && row.cancelled;
+        });
+        if (newlyCancelledSales.length > 0) {
+          const allCheques = readEffectiveCollection("cheques");
+          const schedules = loadSchedulesForSync();
+          for (const cancelledInv of newlyCancelledSales) {
+            if (allCheques.some((c) => c.invoiceId === cancelledInv.id && c.status === "cleared")) {
+              throw new Error("invoice_has_cleared_cheque");
+            }
+            const schedIdx = schedules.findIndex((item) => item.invoiceId === cancelledInv.id);
+            if (schedIdx !== -1) {
+              const { applyReturnToSchedule } = require("./installments-cheques.cjs");
+              const { schedule: nextSchedule, reduced } = applyReturnToSchedule(schedules[schedIdx], {
+                returnId: `cancel:${cancelledInv.id}`,
+                newInvoiceRemaining: 0,
+                actorId: batchActor?.id || "",
+                at: new Date().toISOString(),
+              });
+              if (reduced > 0) {
+                schedulesForSync = schedules.map((item, idx) => (idx === schedIdx ? nextSchedule : item));
+                schedulesModified = true;
+              }
+            }
+          }
+        }
+        if (schedulesModified && schedulesForSync) {
+          getStmtSet().run(`${STORE_PREFIX}installmentSchedules`, JSON.stringify(schedulesForSync), new Date().toISOString());
+        }
+
         if (operation) {
           const { entity, documentId } = mutation;
           const document = readEffectiveCollection(entity, allowed).find(row => row.id === documentId);
           if (!document) return false;
           if (entity === "cashEntries") {
-            const previousCash = readEffectiveCollection("cashEntries");
-            const action = document.type === "manual-add" && document.amount > 0 ? "cash_manual_add"
-              : document.type === "manual-remove" && document.amount < 0 ? "cash_manual_remove"
-              : document.type === "adjustment" && !document.referenceId
-                ? document.amount >= 0 ? "cash_manual_add" : "cash_manual_remove"
-                : undefined;
-            const alreadyAudited = readEffectiveCollection("auditLogs").some(row => row.cashEntryId === documentId);
-            const audits = readEffectiveCollection("auditLogs", allowed).filter(row => row.cashEntryId === documentId);
-            if (previousCash.some(row => row.id === documentId) || alreadyAudited || !action || audits.length !== 1 ||
-                audits[0].action !== action || audits[0].entityLabel !== document.description ||
-                audits[0].details !== `المبلغ ${Math.abs(document.amount)}` ||
-                audits[0].userId !== mutationUser.id || document.createdByUserId !== mutationUser.id) {
-              throw new Error("invalid_manual_cash_audit");
-            }
-            requireBranchAccess(mutationUser, document.branchId);
+            if (prevCashIds.has(documentId)) throw new Error("invalid_manual_cash_audit");
           } else if (assignedBranchId(mutationUser)) {
             const invoiceEntity = entity.startsWith("sales") ? "salesInvoices" : "purchaseInvoices";
             const original = readEffectiveCollection(invoiceEntity).find(row => row.id === (document.originalInvoiceId || documentId));
             requireBranchAccess(mutationUser, original?.branchId);
             if (entity === invoiceEntity) requireBranchAccess(mutationUser, document.branchId);
           }
-          if (entity === "salesReturns") {
-            const original = readEffectiveCollection("salesInvoices").find(row => row.id === document.originalInvoiceId);
-            const settled = readEffectiveCollection("salesInvoices", allowed).find(row => row.id === document.originalInvoiceId);
-            const previousReturns = readEffectiveCollection("salesReturns");
-            if (previousReturns.some(row => row.id === documentId)) throw new Error("sales_return_already_recorded");
-            require("./sales-return-settlement.cjs").validateSalesReturnSettlement({
-              original, settled, returned: document, previousReturns,
-              cashEntries: readEffectiveCollection("cashEntries"),
-              postedEntries: readEffectiveCollection("cashEntries", allowed),
-            });
-            // ADR 002: keep linked installment schedule synchronized with settled remaining debt
-            const schedules = readEffectiveCollection("installmentSchedules");
-            const schedIdx = schedules.findIndex(item => item.invoiceId === document.originalInvoiceId);
-            if (schedIdx !== -1) {
-              const { applyReturnToSchedule } = require("./installments-cheques.cjs");
-              const { schedule: nextSchedule, reduced } = applyReturnToSchedule(schedules[schedIdx], {
-                returnId: document.id,
-                newInvoiceRemaining: settled.remaining,
-                actorId: mutationUser.id,
-                at: new Date().toISOString(),
-              });
-              if (reduced > 0) {
-                const nextSchedules = schedules.map((item, idx) => (idx === schedIdx ? nextSchedule : item));
-                getStmtSet().run(`${STORE_PREFIX}installmentSchedules`, JSON.stringify(nextSchedules), new Date().toISOString());
-              }
-            }
+          if (entity === "salesReturns" && prevReturnIds.has(documentId)) {
+            throw new Error("sales_return_already_recorded");
           }
           receipt = { entity, documentId };
         }
@@ -6704,7 +6871,7 @@ function registerIpc() {
         if (branchId && !branches.some(row => row.id === branchId)) throw new Error("branch_not_found");
         requireBranchAccess(user, branchId);
         const printSettings = readJsonKey(`${STORE_PREFIX}settings`, {});
-        const printTemplate = printSettings.printTemplates ? require("./print-template.cjs").snapshotPrintTemplates(printSettings) : undefined;
+        const printTemplate = require("./print-template.cjs").snapshotPrintTemplates(printSettings);
         invoice = { ...input, printTemplate, branchId, id, lines, total, supplierName: supplier.name, amountPaid: paid, remaining,
           overpayment: Math.max(0, moneySubtract(input.amountPaid, total)) || undefined,
           status: total <= 0 ? "paid" : paid <= 0 ? "unpaid" : paid >= total ? "paid" : "partial", createdAt };
@@ -6775,7 +6942,9 @@ function registerIpc() {
         queryProjection.adoptCurrentProjection(db);
         operation?.record(invoice);
         checkpoint("before_commit");
-        productPatches = [...products.values()].map(({ id, quantity, avgCost, purchasePrice, expiryDate }) => ({ id, quantity, avgCost, purchasePrice, expiryDate }));
+        productPatches = [...products.values()].map(({ id, quantity, looseQuantity, avgCost, purchasePrice, expiryDate }) => ({
+          id, quantity, ...(looseQuantity === undefined ? {} : { looseQuantity }), avgCost, purchasePrice, expiryDate,
+        }));
       }).immediate();
       financialRevision += 1;
       if (HW_E2E && (command.failureStage === "after_commit_before_response" || process.env.PARTFLOW_FIN02_FAIL_STAGE === "after_commit_before_response")) {
@@ -6813,7 +6982,7 @@ function registerIpc() {
           throw new Error("termination_hook_timeout");
         }
       };
-      return require("./financial-payments.cjs").commitPayment(db, effectiveCommand, {
+      const paymentResult = require("./financial-payments.cjs").commitPayment(db, effectiveCommand, {
         actor: user, timestamp, shiftId: postingShift(user, invoice.branchId), checkpoint,
         readCash: id => readEffectiveCollection("cashEntries").find(entry => entry.id === id),
         readAudit: id => readEffectiveCollection("auditLogs").find(entry => entry.id === id),
@@ -6827,7 +6996,8 @@ function registerIpc() {
         },
         snapshot: paymentKind => {
           const names = [paymentKind === "sale" ? "salesInvoices" : "purchaseInvoices", "cashEntries", "auditLogs"];
-          return Object.fromEntries(db.prepare("SELECT key,value FROM kv_store").all().filter(row => names.some(name => row.key === STORE_PREFIX + name || row.key.startsWith(STORE_PREFIX + name + "#"))).map(row => [row.key, row.value]));
+          const rawRows = Object.fromEntries(db.prepare("SELECT key,value FROM kv_store").all().filter(row => names.some(name => row.key === STORE_PREFIX + name || row.key.startsWith(STORE_PREFIX + name + "#"))).map(row => [row.key, row.value]));
+          return committedRowsForRenderer(user, rawRows);
         },
         write: (paymentKind, invoice, cash, audit, point) => {
           const name = paymentKind === "sale" ? "salesInvoices" : "purchaseInvoices";
@@ -6868,9 +7038,14 @@ function registerIpc() {
           }
           queryProjection.adoptCurrentProjection(db);
           point("after_projection");
-          return allowed;
+          return committedRowsForRenderer(user, allowed);
         },
       });
+      if (paymentResult?.ok && !paymentResult?.replayed) {
+        financialRevision += 1;
+        if (event?.sender?.id !== undefined) rendererFinancialRevisions.set(event.sender.id, financialRevision);
+      }
+      return paymentResult;
     } catch (error) {
       if (HW_E2E) console.error("[payments:record] rejected:", error.message);
       let committed;
@@ -6891,6 +7066,7 @@ function registerIpc() {
 
   ipcMain.handle("shipping:settle-cod", (event, command) => {
     if (!sessionCanMutateModule(event, "salesInvoices", "receive")) return { ok: false, error: "not_authorized" };
+    if (!isFeatureLicensed("shippingManagement")) return { ok: false, error: "feature_not_licensed" };
     if (!projectionQueriesAvailable()) return { ok: false, error: "projection_upgrade_required" };
     const user = getSessionUser(event);
     if (!user) return { ok: false, error: "not_authorized" };
@@ -6898,7 +7074,7 @@ function registerIpc() {
     if (!["cash", "card", "instapay", "vodafone"].includes(paymentMethod)) return { ok: false, error: "payment_method_unavailable" };
     try {
       const db = openDatabase();
-      return db.transaction(() => {
+      const settled = db.transaction(() => {
         const orders = readEffectiveCollection("deliveryOrders");
         const order = orders.find((item) => item.id === command?.orderId);
         if (!order) throw new Error("order_not_found");
@@ -6945,7 +7121,12 @@ function registerIpc() {
         for (const [key, value] of Object.entries(allowed)) getStmtSet().run(key, value, timestamp);
         queryProjection.syncChangedEntities(db, allowed, previous);
         return { ok: true, ...result, order: settledOrder, cashEntries, auditEntries: [audit], committedRows: committedRowsForRenderer(user, allowed) };
-      })();
+      }).immediate();
+      if (settled?.ok) {
+        financialRevision += 1;
+        if (event?.sender?.id !== undefined) rendererFinancialRevisions.set(event.sender.id, financialRevision);
+      }
+      return settled;
     } catch (error) {
       if (HW_E2E) console.error("[shipping:settle-cod] rejected:", error.message);
       return { ok: false, error: error.message || "delivery_settlement_failed" };
@@ -7073,6 +7254,17 @@ function registerIpc() {
   const importInputs = new Map();
   const importReaders = new Set();
   const discoveredSahlExports = new Map();
+  const watchedImportSenders = new Set();
+  const watchImportSender = (sender) => {
+    const senderId = sender.id;
+    if (watchedImportSenders.has(senderId)) return;
+    watchedImportSenders.add(senderId);
+    sender.once("destroyed", () => {
+      watchedImportSenders.delete(senderId);
+      importInputs.delete(senderId);
+      discoveredSahlExports.delete(senderId);
+    });
+  };
   const importCollections = ["products", "customers", "suppliers", "branches", "branchStocks", "openingBalances",
     "stockMovements", "stocktakes", "stockTransfers", "cashEntries", "salesInvoices", "salesReturns",
     "purchaseInvoices", "purchaseReturns", "shifts", "quotations", "deliveryOrders"];
@@ -7128,7 +7320,7 @@ function registerIpc() {
       ? require("./sahl-import.cjs").prepareSahlReports(result.sheets, sahlOptions)
       : { sheets: result.sheets };
     importInputs.set(event.sender.id, { inputId, ownerId, sheets: prepared.sheets });
-    event.sender.once("destroyed", () => importInputs.delete(event.sender.id));
+    watchImportSender(event.sender);
 
     let suggestedBranchMapping;
     let branches;
@@ -7167,7 +7359,7 @@ function registerIpc() {
       const files = findSahlExportFiles(roots, { maxDepth: 2, maxFiles: 10 });
       const senderId = event.sender.id;
       discoveredSahlExports.set(senderId, new Map(files.map(f => [f.path, f])));
-      event.sender.once("destroyed", () => discoveredSahlExports.delete(senderId));
+      watchImportSender(event.sender);
       return { ok: true, files };
     } catch {
       return { ok: false, error: "sahl_detect_failed" };
@@ -7188,6 +7380,8 @@ function registerIpc() {
     for (const filePath of requestedPaths) {
       const meta = allowedMap.get(filePath);
       if (!meta) return { ok: false, error: "import_invalid_files" };
+      const stat = fs.statSync(meta.path);
+      if (totalBytes + stat.size > 25 * 1024 * 1024) return { ok: false, error: "import_files_too_large" };
       const buf = fs.readFileSync(meta.path);
       totalBytes += buf.byteLength;
       if (totalBytes > 25 * 1024 * 1024) return { ok: false, error: "import_files_too_large" };
@@ -7221,7 +7415,7 @@ function registerIpc() {
       defaultBranch: mainBranchName,
     });
     importInputs.set(senderId, { inputId, ownerId, sheets: prepared.sheets });
-    event.sender.once("destroyed", () => importInputs.delete(senderId));
+    watchImportSender(event.sender);
 
     const branches = activeBranches.map(({ id, name, isMain }) => ({ id, name, isMain: !!isMain }));
     const normName = value => String(value ?? "").trim().normalize("NFKC").toLowerCase();
@@ -7360,7 +7554,7 @@ function registerIpc() {
         });
         if (sheets.length || updates.length) {
           importInputs.set(senderId, { inputId, ownerId, sheets, mappings, updates, source: "sahl-catalog" });
-          event.sender.once("destroyed", () => importInputs.delete(senderId));
+          watchImportSender(event.sender);
         }
         return {
           ok: true, inputId, sheets: summarizeImportSheets(sheets), suggestedMappings: mappings,
@@ -7369,7 +7563,7 @@ function registerIpc() {
         };
       }
       importInputs.set(senderId, { inputId, ownerId, sheets: pulled.sheets, source: "sahl-mysql" });
-      event.sender.once("destroyed", () => importInputs.delete(senderId));
+      watchImportSender(event.sender);
 
       const branches = readEffectiveCollection("branches")
         .filter(row => row.active !== false)
@@ -7681,7 +7875,7 @@ function registerIpc() {
     const scope = assignedBranchId(user);
     const todayIso = new Date().toISOString().slice(0, 10);
     const schedules = readEffectiveCollection("installmentSchedules")
-      .filter((s) => (!scope || !s.branchId || s.branchId === scope) &&
+      .filter((s) => (!scope || s.branchId === scope) &&
         (!filter?.invoiceId || s.invoiceId === filter.invoiceId) &&
         (!filter?.customerId || s.customerId === filter.customerId))
       .map((s) => withComputedOverdueStatus(s, todayIso));
@@ -7691,6 +7885,9 @@ function registerIpc() {
   ipcMain.handle("installments:create-schedule", (event, command = {}) => {
     if (!sessionCanMutateModule(event, "salesInvoices", "edit") && !sessionCanMutateModule(event, "salesInvoices", "receive")) {
       return { ok: false, error: "not_authorized" };
+    }
+    if (!isFeatureLicensed("creditSales")) {
+      return { ok: false, error: "feature_not_licensed" };
     }
     const user = getSessionUser(event);
     if (!user) return { ok: false, error: "not_authorized" };
@@ -7765,7 +7962,7 @@ function registerIpc() {
     }
     const scope = assignedBranchId(user);
     const cheques = readEffectiveCollection("cheques").filter((c) =>
-      (!scope || !c.branchId || c.branchId === scope) &&
+      (!scope || c.branchId === scope) &&
       (!filter?.direction || c.direction === filter.direction) &&
       (!filter?.status || c.status === filter.status) &&
       (!filter?.partyId || c.partyId === filter.partyId),
@@ -7807,6 +8004,11 @@ function registerIpc() {
           const invCollection = direction === "incoming" ? "salesInvoices" : "purchaseInvoices";
           const inv = readEffectiveCollection(invCollection).find((item) => item.id === command.invoiceId);
           if (!inv) throw new Error("invoice_not_found");
+          if (inv.cancelled) throw new Error("invoice_cancelled");
+          const invPartyId = direction === "incoming" ? inv.customerId : inv.supplierId;
+          if (command?.partyId && invPartyId && String(invPartyId) !== String(command.partyId).trim()) {
+            throw new Error("cheque_invoice_party_mismatch");
+          }
           requireBranchAccess(user, inv.branchId);
           invoiceNumber = inv.invoiceNumber || "";
         }
@@ -7945,6 +8147,7 @@ function registerIpc() {
               ...invoice,
               amountPaid: moneyAdd(invoice.amountPaid ?? 0, applied),
               remaining: nextRemaining,
+              overpayment: moneyAdd(invoice.overpayment ?? 0, over),
               status: nextRemaining === 0 ? "paid" : "partial",
               paymentLog: [...(invoice.paymentLog ?? []), logEntry],
               updatedAt: now,
@@ -8073,7 +8276,7 @@ function registerIpc() {
           if (cheque.invoiceId) {
             const invCollection = incoming ? "salesInvoices" : "purchaseInvoices";
             const invoice = readEffectiveCollection(invCollection).find((inv) => inv.id === cheque.invoiceId);
-            if (invoice) {
+            if (invoice && !invoice.cancelled) {
               const revLog = {
                 id: `rev_${opId}`,
                 date: now,
@@ -8100,11 +8303,15 @@ function registerIpc() {
                   updatedAt: now,
                 };
               } else {
-                const nextPaid = Math.max(0, moneySubtract(invoice.amountPaid ?? 0, cheque.amount));
-                const nextRemaining = moneyAdd(invoice.remaining ?? 0, cheque.amount);
+                const overUndo = Math.min(cheque.amount, invoice.overpayment ?? 0);
+                const paidUndo = moneySubtract(cheque.amount, overUndo);
+                const nextPaid = Math.max(0, moneySubtract(invoice.amountPaid ?? 0, paidUndo));
+                const nextOver = Math.max(0, moneySubtract(invoice.overpayment ?? 0, overUndo));
+                const nextRemaining = moneyAdd(invoice.remaining ?? 0, paidUndo);
                 updatedInvoice = {
                   ...invoice,
                   amountPaid: nextPaid,
+                  overpayment: nextOver,
                   remaining: nextRemaining,
                   status: nextRemaining === 0 ? "paid" : nextPaid === 0 ? "unpaid" : "partial",
                   paymentLog: [...(invoice.paymentLog ?? []), revLog],
@@ -8382,6 +8589,9 @@ function registerIpc() {
     if (input.paymentType === "account" && !input.collectOnDelivery && !isFeatureLicensed("creditSales")) {
       return { ok: false, error: "feature_not_licensed" };
     }
+    if (((input.deliveryMethod && input.deliveryMethod !== "pickup") || command?.deliveryOrder) && !isFeatureLicensed("shippingManagement")) {
+      return { ok: false, error: "feature_not_licensed" };
+    }
     if (command?.customerCredit) return { ok: false, error: "customer_balance_payment_removed" };
     if (!["cash", "card", "instapay", "vodafone"].includes(input.paymentMethod || "cash")) return { ok: false, error: "payment_method_unavailable" };
     const requestedLines = Array.isArray(input.lines) ? input.lines : [];
@@ -8443,7 +8653,8 @@ function registerIpc() {
       const shippingFee = Number(input.shippingFee) || 0;
       const taxTotals = input.vat === undefined ? undefined
         : require("./sales-totals.cjs").calculateSalesTotals(lines, discount, shippingFee, input.vat);
-      const calculatedTotal = taxTotals?.invoiceNet ?? moneySum([...lines.map((line) => line.subtotal), -discount, shippingFee]);
+      const itemsNetFallback = Math.max(0, moneySubtract(moneySum(lines.map((line) => line.subtotal)), discount));
+      const calculatedTotal = taxTotals?.invoiceNet ?? moneyAdd(itemsNetFallback, shippingFee);
       if (!Number.isFinite(calculatedTotal) || !Number.isFinite(input.total) || !Number.isFinite(input.amountReceived) || input.amountReceived < 0 || Number(input.overpayment ?? 0) < 0 || discount < 0 || shippingFee < 0 || calculatedTotal < 0 || calculatedTotal !== input.total) {
         return { ok: false, error: "invalid_total" };
       }
@@ -8475,15 +8686,7 @@ function registerIpc() {
         const expectedDiscount = Math.min(subtotal, Math.max(0, Number(code.maxDiscount) > 0 ? Math.min(rawDiscount, Number(code.maxDiscount)) : rawDiscount));
         if (Math.abs(expectedDiscount - discount) > 0.01) throw new Error("discount_code_value_changed");
 
-        const usedInvoices = db.prepare("SELECT id FROM pf_query_records WHERE entity='salesInvoices' AND cancelled=0").all();
-        let totalUses = 0;
-        let customerUses = 0;
-        for (const row of usedInvoices) {
-          const used = queryProjection.recordDetail(db, "salesInvoices", row.id);
-          if (used?.discountCodeId !== code.id || used.cancelled) continue;
-          totalUses += 1;
-          if (used.customerId === customer.id) customerUses += 1;
-        }
+        const { totalUses, customerUses } = queryProjection.discountCodeUsage(db, code.id, customer.id);
         if (Number(code.usageLimit) > 0 && totalUses >= Number(code.usageLimit)) throw new Error("discount_code_limit_reached");
         if (Number(code.perCustomerLimit) > 0 && customerUses >= Number(code.perCustomerLimit)) throw new Error("discount_code_customer_limit_reached");
       }
@@ -8520,7 +8723,7 @@ function registerIpc() {
         if(requestedBase>units.stockBaseUnits(product,previous))throw new Error('insufficient_stock');
         const next=units.changeStockBaseUnits(product,previous,-requestedBase);
         productUpdates.set(line.productId,next);
-        soldByProduct.set(line.productId,(soldByProduct.get(line.productId)||0)+requestedBase);
+        soldByProduct.set(line.productId, moneyAdd(soldByProduct.get(line.productId) || 0, requestedBase));
       }
       updateCatalogProducts(productUpdates, rows);
       markSaleStage("productStockMs");
@@ -8553,7 +8756,7 @@ function registerIpc() {
         const paid = tender.paid;
         const remaining = tender.remaining;
         const printSettings = readJsonKey(`${STORE_PREFIX}settings`, {});
-        const printTemplate = printSettings.printTemplates ? require("./print-template.cjs").snapshotPrintTemplates(printSettings) : undefined;
+        const printTemplate = require("./print-template.cjs").snapshotPrintTemplates(printSettings);
         invoice = {
           ...input,
           printTemplate,
@@ -9452,6 +9655,7 @@ function registerIpc() {
     }
     const result = await changePassword(payload);
     if (result.ok && result.user) {
+      revokeUserSessions(targetUserId, event.sender.id);
       return { ...result, user: safeUserForRenderer(result.user) };
     }
     return result;
@@ -9467,6 +9671,7 @@ function registerIpc() {
     }
     const result = await updateOwnProfile(payload);
     if (result.ok && result.user) {
+      if (payload?.newPassword) revokeUserSessions(targetUserId, event.sender.id);
       return { ...result, user: safeUserForRenderer(result.user) };
     }
     return result;
@@ -10037,6 +10242,9 @@ function registerIpc() {
     if (lanMode === "host") {
       return { ok: false, error: "lan_host_active_stop_first" };
     }
+    if (ownerExistsInStore() && !hasOwnerSession(event)) {
+      return { ok: false, error: "not_authorized" };
+    }
     const pairingToken = String(payload?.pairingToken || "").trim();
     const label = String(payload?.label || "").trim();
     if (!pairingToken) return { ok: false, error: "lan_invalid_pairing_token" };
@@ -10057,7 +10265,12 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle("lan:disconnect-client", () => {
+  ipcMain.handle("lan:disconnect-client", (event) => {
+    const clientState = lanClient?.getStatus()?.status;
+    const canDisconnect = lanMode !== "client" || clientState === "revoked" || hasOwnerSession(event);
+    if (!canDisconnect) {
+      return { ok: false, error: "not_authorized" };
+    }
     if (lanClient) {
       lanClient.stop();
       lanClient = null;

@@ -124,8 +124,10 @@ const otherDashboard = projection.dashboard(db, {...scopedPermissions, branchId:
 const mainDashboard = projection.dashboard(db, {...scopedPermissions, branchId:"main"}, reportDate);
 assert.equal(otherDashboard.stats.todaySales, -3);
 assert.equal(mainDashboard.stats.todaySales, -4);
-assert.equal(otherDashboard.stats.cashBalance, 12);
+assert.equal(otherDashboard.stats.cashBalance, 52);
+assert.equal(otherDashboard.stats.drawerCashBalance, 12);
 assert.equal(mainDashboard.stats.cashBalance, 0);
+assert.equal(mainDashboard.stats.drawerCashBalance, 0);
 const ledger = [
   {id:"a-legacy-sale", referenceId:"s2", type:"sale"},
   {id:"b-legacy-return", referenceType:"sale", referenceId:"ret-unpaid", type:"return"},

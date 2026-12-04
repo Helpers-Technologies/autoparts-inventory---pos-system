@@ -412,11 +412,12 @@ export function ReportsPage() {
   const topProducts = useMemo(() => {
     const map = new Map<string, { name: string; partNumber?: string; partBrand?: string; qty: number; revenue: number; grossProfit: number }>();
     salesInRange.forEach((inv) => {
+      const linesGross = inv.lines.reduce((sum, line) => sum + line.subtotal, 0);
       inv.lines.forEach((l) => {
         const product = productById.get(l.productId);
         const e = map.get(l.productId) ?? { name: l.productName, partNumber: l.partNumber || product?.partNumber || product?.code, partBrand: l.partBrand || product?.partBrand, qty: 0, revenue: 0, grossProfit: 0 };
         const cost = l.costPrice ?? product?.avgCost ?? product?.purchasePrice ?? 0;
-        const revenue = merchandiseLineRevenue(inv, l);
+        const revenue = merchandiseLineRevenue(inv, l, linesGross);
         e.qty += l.quantity;
         e.revenue += revenue;
         e.grossProfit += revenue - cost * l.quantity;
@@ -431,10 +432,11 @@ export function ReportsPage() {
   const categoryShare = useMemo(() => {
     const map = new Map<string, number>();
     salesInRange.forEach((inv) => {
+      const linesGross = inv.lines.reduce((sum, line) => sum + line.subtotal, 0);
       inv.lines.forEach((l) => {
         const prod = productById.get(l.productId);
         if (!prod) return;
-        map.set(prod.category, (map.get(prod.category) ?? 0) + merchandiseLineRevenue(inv, l));
+        map.set(prod.category, (map.get(prod.category) ?? 0) + merchandiseLineRevenue(inv, l, linesGross));
       });
     });
     return Array.from(map.entries()).map(([name, value]) => ({ name, value }));

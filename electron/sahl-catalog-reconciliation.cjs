@@ -49,8 +49,18 @@ function reconcileSahlCatalog(pulled, state) {
     if (!sheet) continue;
     const rows = sheet.rows.slice(1).map(row => {
       const fields = Object.fromEntries(Object.entries(binding.columns).map(([field, index]) => [field, String(row.cells[index] ?? "").trim()]));
+      let effectiveRow = row;
+      if (kind === "products" && !fields.code && fields.externalId) {
+        fields.code = `SAHL-${fields.externalId}`;
+        const codeIndex = binding.columns.code;
+        if (Number.isInteger(codeIndex) && codeIndex >= 0) {
+          const nextCells = [...row.cells];
+          nextCells[codeIndex] = fields.code;
+          effectiveRow = { ...row, cells: nextCells };
+        }
+      }
       const tokens = catalogIdentityTokens(kind, { ...fields, partNumber: fields.partNumber || fields.code });
-      return { row, fields, tokens };
+      return { row: effectiveRow, fields, tokens };
     });
     const incoming = indexTokens(rows, entry => entry.tokens);
     const local = indexTokens(state[kind] ?? [], record => catalogIdentityTokens(kind, record));

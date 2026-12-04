@@ -16,7 +16,7 @@ describe("SAHL incremental catalog reconciliation (PR-12 + PR-14)", () => {
         { id: 5, code1: "005", code2: "001", title: "Collision" },
         { id: 6, code1: "006", title: "Archived" },
         { id: 7, code1: "007", title: "Split" },
-        { id: 8, code1: "", title: "Missing code" },
+        { id: "", code1: "", title: "Missing code" },
       ],
       accounts: [
         { id: 10, code: "010", kind: "customer", title: "Same", phone: "+20 100 123 4567" },

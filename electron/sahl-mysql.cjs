@@ -321,8 +321,8 @@ function transformSahlMysqlRowsToSheets(raw, options = {}) {
     }
     const idStr = catalogReconciliation ? cleanText(item.id) : String(num(item.id));
     let code = cleanText(item.code1);
+    if (!code && idStr) code = `SAHL-${idStr}`;
     if (!catalogReconciliation) {
-      if (!code) code = `SAHL-${idStr}`;
       if (usedProductCodes.has(code.toLowerCase())) code = `${code}-${idStr}`;
       usedProductCodes.add(code.toLowerCase());
       productCodeByItemId.set(num(item.id), code);
