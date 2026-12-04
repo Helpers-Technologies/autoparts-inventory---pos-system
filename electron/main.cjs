@@ -1359,11 +1359,12 @@ function touchesBranchStockIntegrity(rows) {
 function assertPendingAccountingIntegrity(rows) {
   require("./cash-aggregate-safety.cjs").assertCashAggregate(openDatabase(), rows, readEffectiveCollection, readPendingRow);
   if (!touchesBranchStockIntegrity(rows)) return;
-  assertBranchStockIntegrity(
-    readEffectiveCollection("branchStocks", rows),
-    readEffectiveCollection("products", rows),
-    readEffectiveCollection("branches", rows),
-  );
+  const products = readEffectiveCollection("products", rows);
+  const { assertAdditionalInventoryUnits } = require("./inventory-units.cjs");
+  for (const product of products) {
+    if (product.additionalUnits !== undefined) assertAdditionalInventoryUnits(product);
+  }
+  assertBranchStockIntegrity(readEffectiveCollection("branchStocks", rows), products, readEffectiveCollection("branches", rows));
 }
 
 function storeIntegrationSecret(key, value) {
@@ -6633,12 +6634,13 @@ function registerIpc() {
         const id = String(command.invoiceId || `pur_${crypto.randomUUID()}`);
         if (existing.some(row => row.id === id)) throw new Error("duplicate_purchase");
         const products = new Map();
+        const units = require("./inventory-units.cjs");
         const lines = input.lines.map(raw => {
           if (!Number.isFinite(raw.quantity) || raw.quantity <= 0 || !Number.isFinite(raw.price) || raw.price < 0) throw new Error("invalid_purchase_line");
           const product = products.get(raw.productId) || queryProjection.catalogDetail(db, "products", raw.productId);
           if (!product || product.archived) throw new Error("product_not_found");
           products.set(product.id, product);
-          return { ...raw, productName: product.name, subtotal: moneyMultiply(raw.quantity, raw.price) };
+          return { ...raw, ...units.captureLineUnit(product, raw), productName: product.name, subtotal: moneyMultiply(raw.quantity, raw.price) };
         });
         const total = moneySum(lines.map((line) => line.subtotal));
         if (!Number.isFinite(total) || Math.abs(total - input.total) > 0.01) throw new Error("invalid_total");
@@ -6663,30 +6665,26 @@ function registerIpc() {
         const added = new Map();
         for (const [id, product] of products) {
           const matching = lines.filter(line => line.productId === id);
-          const quantity = matching.reduce((sum, line) => sum + line.quantity, 0);
-          const value = matching.reduce((sum, line) => sum + line.subtotal, 0);
-          const nextQuantity = product.quantity + quantity;
-          const costQuantity = Math.max(0, product.quantity) + quantity;
-          const avgCost = costQuantity > 0 ? (Math.max(0, product.quantity * (product.avgCost ?? product.purchasePrice)) + value) / costQuantity : (product.avgCost ?? product.purchasePrice);
-          const latestPrice = matching.filter(line => line.price > 0).at(-1)?.price;
-          const expiry = matching.filter(line => line.expiryDate).at(-1)?.expiryDate;
-          products.set(id, { ...product, quantity: nextQuantity, avgCost, ...(latestPrice ? { purchasePrice: latestPrice } : {}), ...(expiry && product.hasExpiry ? { expiryDate: expiry } : {}) });
-          added.set(id, quantity);
+          const { product: received, receiptUnits } = units.receivePurchaseLines(product, matching);
+          const expiry = matching.findLast(line => line.expiryDate)?.expiryDate;
+          products.set(id, { ...received, ...(expiry && product.hasExpiry ? { expiryDate: expiry } : {}) });
+          added.set(id, receiptUnits);
         }
         assertMoney([...products.values()]);
         updateCatalogProducts(products, rows);
         branchStockPatches = [];
         if (branchId) {
           const stock = readJsonKey(`${STORE_PREFIX}branchStocks`, []);
-          for (const [productId, quantity] of added) {
+          for (const [productId, receiptUnits] of added) {
             const index = stock.findIndex(row => row.branchId === branchId && row.productId === productId);
-            const patch = { ...(index >= 0 ? stock[index] : { id: `bst_${crypto.randomUUID()}`, branchId, productId }), quantity: (index >= 0 ? stock[index].quantity : 0) + quantity, updatedAt: createdAt };
+            const before = index >= 0 ? stock[index] : { id: `bst_${crypto.randomUUID()}`, branchId, productId, quantity: 0 };
+            const patch = { ...units.changeStockBaseUnits(products.get(productId), before, receiptUnits), updatedAt: createdAt };
             if (index >= 0) stock[index] = patch; else stock.push(patch);
             branchStockPatches.push(patch);
           }
           writeWholeChunkedRows("branchStocks", stock, rows);
         }
-        movements = lines.map(line => ({ id: `mov_p_${crypto.randomUUID()}`, productId: line.productId, productName: line.productName, type: "purchase", quantity: line.quantity, reason: `Purchase ${input.invoiceNumber}`, referenceId: id, referenceType: "purchase", branchId, date: input.date }));
+        movements = lines.map(line => ({ id: `mov_p_${crypto.randomUUID()}`, productId: line.productId, productName: line.productName, type: "purchase", quantity: line.quantity, unit: line.unitConversion ? line.unit : undefined, unitConversion: line.unitConversion, isRetailUnit: line.isRetailUnit, piecesPerUnit: products.get(line.productId)?.piecesPerUnit, reason: `Purchase ${input.invoiceNumber}`, referenceId: id, referenceType: "purchase", branchId, date: input.date }));
         appendChunkedRows("stockMovements", movements, rows);
         Object.assign(previous, queryProjection.captureChangedEntities(db, Object.fromEntries(Object.entries(rows).filter(([key]) => !key.includes("purchaseInvoices")))));
         write(["products"]);
@@ -8166,7 +8164,7 @@ function registerIpc() {
     try {
       const db = openDatabase();
       const user = getSessionUser(event);
-      const { operationId, fromBranchId, toBranchId, productId, quantity, date, notes } = command ?? {};
+      const { operationId, fromBranchId, toBranchId, productId, quantity, unitConversion, date, notes } = command ?? {};
       if (typeof operationId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(operationId) ||
           typeof productId !== "string" || typeof fromBranchId !== "string" || typeof toBranchId !== "string" ||
           fromBranchId === toBranchId || !Number.isFinite(quantity) || quantity <= 0 ||
@@ -8179,7 +8177,9 @@ function registerIpc() {
         const previous = transfers.find(row => row.id === operationId);
         if (previous) {
           if (previous.createdByUserId !== user.id || previous.fromBranchId !== fromBranchId || previous.toBranchId !== toBranchId ||
-              previous.productId !== productId || previous.quantity !== quantity || previous.date !== date || previous.notes !== notes) throw new Error("stock_transfer_conflict");
+              previous.productId !== productId || previous.quantity !== quantity || previous.date !== date || previous.notes !== notes ||
+              previous.unitConversion?.unitId !== unitConversion?.unitId ||
+              previous.unitConversion?.baseQuantity !== unitConversion?.baseQuantity) throw new Error("stock_transfer_conflict");
           return { ok: true, transfer: previous, replayed: true,
             committedRows: persistedStockRows(db, ["stockTransfers", "branchStocks", "auditLogs", "stockMovements"]), branchStocks: stock };
         }
@@ -8189,7 +8189,8 @@ function registerIpc() {
         if (!product) throw new Error("product_not_found");
         const units = require("./inventory-units.cjs");
         const timestamp = new Date().toISOString();
-        const delta = units.lineBaseUnits(product, { quantity });
+        const unit = units.captureLineUnit(product, { quantity, unitConversion });
+        const delta = units.lineBaseUnits(product, { quantity, ...unit });
         for (const [branchId, direction] of [[fromBranchId, -1], [toBranchId, 1]]) {
           const index = stock.findIndex(row => row.productId === productId && row.branchId === branchId);
           const previous = index < 0 ? { branchId, productId, quantity: 0 } : stock[index];
@@ -8199,12 +8200,13 @@ function registerIpc() {
         }
         const sequence = transfers.reduce((max, row) => Math.max(max, Number(/^TR-(\d+)$/.exec(row.transferNumber)?.[1] || 0)), 0) + 1;
         const transfer = { id: operationId, transferNumber: `TR-${String(sequence).padStart(5, "0")}`, fromBranchId, toBranchId,
-          productId, productName: product.name, quantity, date, notes, status: "completed", createdAt: timestamp, createdByUserId: user.id };
+          productId, productName: product.name, quantity, ...unit, date, notes, status: "completed", createdAt: timestamp, createdByUserId: user.id };
         const rows = { [`${STORE_PREFIX}stockTransfers`]: JSON.stringify([transfer, ...transfers]) };
         writeWholeChunkedRows("branchStocks", stock, rows);
         appendChunkedRows("stockMovements", [fromBranchId, toBranchId].map((branchId, index) => ({
           id: `mov_${crypto.randomUUID()}`, productId, productName: product.name, branchId,
-          referenceId: transfer.id, referenceType: "transfer", quantity: index ? quantity : -quantity, date,
+          referenceId: transfer.id, referenceType: "transfer", quantity: index ? quantity : -quantity, ...unit,
+          piecesPerUnit: product.piecesPerUnit, date,
           type: index ? "adjustment-in" : "adjustment-out", reason: transfer.transferNumber,
         })), rows);
         writeWholeChunkedRows("auditLogs", [{ id: `audit_${crypto.randomUUID()}`, action: "stock_transfer_created", entityLabel: transfer.transferNumber,
@@ -8362,8 +8364,11 @@ function registerIpc() {
           throw new Error("invalid_sale_line");
         }
         require("./sahl-sale-price.cjs").assertSahlPriceTier(raw, product);
+        const units = require("./inventory-units.cjs");
+        const unit = units.captureLineUnit(product, { ...raw, quantity });
         return {
           ...raw,
+          ...unit,
           id: String(raw?.id || `line_${crypto.randomUUID()}`),
           productId,
           productName: product.name,
@@ -8372,7 +8377,7 @@ function registerIpc() {
           warrantyMonths: product.warrantyMonths,
           quantity,
           price,
-          costPrice: require("./inventory-units.cjs").saleLineCost(product, raw),
+          costPrice: units.saleLineCost(product, { ...raw, ...unit, quantity }),
           subtotal: moneyMultiply(quantity, price),
           priceType: raw?.priceType === "retail" ? "retail" : "wholesale",
           isRetailUnit: Boolean(raw?.isRetailUnit) || undefined,
@@ -8520,7 +8525,7 @@ function registerIpc() {
         markSaleStage("canonicalInvoiceAppendMs");
         for (let index = 0; index < lines.length; index += 1) {
           const line = lines[index];
-          movements.push({ id: `mov_s_${crypto.randomUUID()}`, productId: line.productId, productName: line.productName, type: "sale", quantity: -line.quantity, isRetailUnit:line.isRetailUnit, piecesPerUnit:productDetails.get(line.productId)?.piecesPerUnit, reason: `فاتورة مبيعات ${invoiceNumber}`, referenceId: invoiceId, referenceType: "sale", branchId, date });
+          movements.push({ id: `mov_s_${crypto.randomUUID()}`, productId: line.productId, productName: line.productName, type: "sale", quantity: -line.quantity, isRetailUnit:line.isRetailUnit, unit: line.unitConversion ? line.unit : undefined, unitConversion: line.unitConversion, piecesPerUnit:productDetails.get(line.productId)?.piecesPerUnit, reason: `فاتورة مبيعات ${invoiceNumber}`, referenceId: invoiceId, referenceType: "sale", branchId, date });
         }
         appendChunkedRows("stockMovements", movements, rows);
         markSaleStage("stockMovementAppendMs");

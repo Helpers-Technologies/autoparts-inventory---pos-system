@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { stockBaseUnits } from "@partflow/inventory-units";
 import { ArrowLeftRight, Building2, Copy, KeyRound, LockKeyhole, MapPin, MessageCircle, Plus, Search, Warehouse } from "lucide-react";
 import { AutoPartsHero } from "../components/AutoPartsHero";
 import { Badge } from "../components/ui/Badge";
@@ -6,7 +7,7 @@ import { Button } from "../components/ui/Button";
 import { Card, CardBody, CardHeader } from "../components/ui/Card";
 import { Dialog } from "../components/ui/Dialog";
 import { EmptyState } from "../components/ui/EmptyState";
-import { Field, Input, Textarea } from "../components/ui/Input";
+import { Field, Input, Select, Textarea } from "../components/ui/Input";
 import { SearchableSelect } from "../components/ui/SearchableSelect";
 import { SearchableProductSelect } from "../components/ui/SearchableProductSelect";
 import { useToast } from "../components/ui/Toast";
@@ -59,6 +60,7 @@ export function BranchesPage() {
   const [toBranchId, setToBranchId] = useState("");
   const [productId, setProductId] = useState("");
   const [quantity, setQuantity] = useState(0);
+  const [transferUnitId, setTransferUnitId] = useState("");
   const [transferNotes, setTransferNotes] = useState("");
 
   const selectedBranch = activeBranches.find((branch) => branch.id === selectedBranchId);
@@ -67,10 +69,15 @@ export function BranchesPage() {
     .map((product) => ({ product, quantity: pro.branchQuantity(selectedBranchId, product.id) }))
     .sort((a, b) => b.quantity - a.quantity), [products, pro, query, selectedBranchId]);
   const selectedValue = productRows.reduce((sum, row) => sum + row.quantity * row.product.purchasePrice, 0);
-  const sourceAvailable = productId ? pro.branchQuantity(fromBranchId, productId) : 0;
+  const transferProduct = products.find(product => product.id === productId);
+  const transferUnit = transferProduct?.additionalUnits?.find(unit => unit.id === transferUnitId);
+  const sourceStock = pro.branchStocks.find(row => row.branchId === fromBranchId && row.productId === productId);
+  const sourceAvailable = transferUnit && transferProduct && sourceStock
+    ? Math.floor(stockBaseUnits(transferProduct, sourceStock) / transferUnit.baseQuantity)
+    : productId ? pro.branchQuantity(fromBranchId, productId) : 0;
   // Only what the source branch actually holds can be transferred out of it.
   const transferableProducts = useMemo(
-    () => products.filter((product) => !product.archived && pro.branchQuantity(fromBranchId, product.id) > 0),
+    () => products.filter((product) => !product.archived && (pro.branchQuantity(fromBranchId, product.id) > 0 || pro.branchStocks.some(row => row.branchId === fromBranchId && row.productId === product.id && (row.looseQuantity ?? 0) > 0))),
     [products, pro, fromBranchId],
   );
   const machineCode = branchLicenseStatus?.machineCode ?? licenseStatus?.machineCode ?? "";
@@ -180,7 +187,7 @@ export function BranchesPage() {
     const operation = transferOperation.current;
     setTransferring(true);
     try {
-      const item = await pro.transferStockAwait({ date: operation.date, fromBranchId, toBranchId, productId, productName: product.name, quantity, notes: transferNotes.trim() || undefined }, operation.id);
+      const item = await pro.transferStockAwait({ date: operation.date, fromBranchId, toBranchId, productId, productName: product.name, quantity, unitConversion: transferUnit && { unitId: transferUnit.id, baseQuantity: transferUnit.baseQuantity }, notes: transferNotes.trim() || undefined }, operation.id);
       transferOperation.current = null;
       if (!item) {
         toast.error("تعذر التحويل", "راجع الفرعين والكمية المتاحة في فرع المصدر.");
@@ -188,6 +195,7 @@ export function BranchesPage() {
       }
       setTransferDialog(false);
       setProductId("");
+      setTransferUnitId("");
       setQuantity(0);
       setTransferNotes("");
       toast.success("تم تحويل المخزون", item.transferNumber);
@@ -257,7 +265,7 @@ export function BranchesPage() {
         <Card>
           <CardHeader title="آخر التحويلات" subtitle="سجل حركة المخزون بين الفروع" />
           <CardBody>
-            {pro.stockTransfers.length === 0 ? <EmptyState icon={<ArrowLeftRight className="h-6 w-6" />} title="لا توجد تحويلات" /> : <div className="space-y-2">{pro.stockTransfers.slice(0, 12).map((transferRow) => <div key={transferRow.id} className="rounded-2xl border border-line p-3"><div className="flex items-center justify-between gap-2"><span className="font-mono text-xs text-brand-700" dir="ltr">{transferRow.transferNumber}</span><Badge tone="green">{transferRow.quantity} وحدة</Badge></div><div className="mt-1 text-sm font-semibold text-ink">{transferRow.productName}</div><div className="mt-2 flex items-center gap-2 text-xs text-ink-muted"><span>{pro.branches.find((branch) => branch.id === transferRow.fromBranchId)?.name}</span><ArrowLeftRight className="h-3.5 w-3.5" /><span>{pro.branches.find((branch) => branch.id === transferRow.toBranchId)?.name}</span></div><div className="mt-1 text-[11px] text-ink-faint" dir="ltr">{transferRow.date}</div></div>)}</div>}
+            {pro.stockTransfers.length === 0 ? <EmptyState icon={<ArrowLeftRight className="h-6 w-6" />} title="لا توجد تحويلات" /> : <div className="space-y-2">{pro.stockTransfers.slice(0, 12).map((transferRow) => <div key={transferRow.id} className="rounded-2xl border border-line p-3"><div className="flex items-center justify-between gap-2"><span className="font-mono text-xs text-brand-700" dir="ltr">{transferRow.transferNumber}</span><Badge tone="green">{transferRow.quantity} {transferRow.unit ?? "وحدة"}</Badge></div><div className="mt-1 text-sm font-semibold text-ink">{transferRow.productName}</div><div className="mt-2 flex items-center gap-2 text-xs text-ink-muted"><span>{pro.branches.find((branch) => branch.id === transferRow.fromBranchId)?.name}</span><ArrowLeftRight className="h-3.5 w-3.5" /><span>{pro.branches.find((branch) => branch.id === transferRow.toBranchId)?.name}</span></div><div className="mt-1 text-[11px] text-ink-faint" dir="ltr">{transferRow.date}</div></div>)}</div>}
           </CardBody>
         </Card>
       </div>
@@ -322,11 +330,18 @@ export function BranchesPage() {
           <Field label="القطعة" required className="md:col-span-2">
             <SearchableProductSelect
               value={productId}
-              onChange={(value) => setProductId(value)}
+              onChange={(value) => { setProductId(value); setTransferUnitId(""); }}
               products={transferableProducts}
               placeholder="اختر القطعة المراد تحويلها"
             />
           </Field>
+          {!!transferProduct?.additionalUnits?.length && <Field label="وحدة التحويل">
+            <Select aria-label="وحدة التحويل"
+              value={transferUnitId} onChange={event => setTransferUnitId(event.target.value)}>
+              <option value="">{transferProduct.unit}</option>
+              {transferProduct.additionalUnits.map(unit => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
+            </Select>
+          </Field>}
           <Field label="الكمية" hint={`المتاح في المصدر: ${sourceAvailable}`} required>
             <Input
               type="number"

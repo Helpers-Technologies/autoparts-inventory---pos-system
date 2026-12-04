@@ -2307,6 +2307,76 @@ test("Sahl pilot prevents two concurrent sales of the last available stock", asy
   } finally { await shop.close(); }
 });
 
+test("three inventory units conserve branch stock and purchase valuation", async () => {
+  test.setTimeout(180_000);
+  const shop = await auditShop("multi-unit");
+  try {
+    const purchase = await shop.page.evaluate(async () => window.desktopAPI!.purchases!.create({
+      operationId: crypto.randomUUID(),
+      invoice: {
+        invoiceNumber: "TEST-UNITS", date: new Date().toISOString().slice(0, 10),
+        supplierId: "supplier", supplierName: "AUD Supplier", branchId: "other",
+        lines: [{ id: "pack-order", productId: "A100", productName: "AUD A100", quantity: 3, price: 40,
+          subtotal: 120, unit: "عبوة", unitConversion: { unitId: "pack", baseQuantity: 4 } }],
+        total: 120, amountPaid: 0,
+      },
+    }));
+    expect(purchase.ok).toBe(true);
+    const received = shop.inspect();
+    expect(received.branchStocks.find(row => row.branchId === "other" && row.productId === "A100")).toMatchObject({ quantity: 1, looseQuantity: 0 });
+    expect(received.products.find(row => row.id === "A100")).toMatchObject({ quantity: 11, looseQuantity: 0, purchasePrice: 120 });
+    expect(received.products.find(row => row.id === "A100")?.avgCost).toBeCloseTo(620 / 11);
+    const sale = await shop.page.evaluate(async () => window.desktopAPI!.sales!.create({
+      operationId: crypto.randomUUID(),
+      invoice: {
+        date: new Date().toISOString().slice(0, 10), customerId: "customer", customerName: "AUD Customer",
+        branchId: "other", paymentType: "cash", paymentMethod: "cash", priceType: "wholesale",
+        lines: [
+          { id: "pack", productId: "A100", productName: "AUD A100", quantity: 1, price: 60,
+            subtotal: 60, unit: "عبوة", unitConversion: { unitId: "pack", baseQuantity: 4 } },
+          { id: "piece", productId: "A100", productName: "AUD A100", quantity: 3, price: 20,
+            subtotal: 60, unit: "قطعة", isRetailUnit: true },
+        ],
+        total: 120, amountReceived: 120,
+      },
+    }));
+    expect(sale.ok).toBe(true);
+    expect(sale.invoice?.lines[0]).toMatchObject({ unit: "عبوة", unitConversion: { unitId: "pack", baseQuantity: 4 } });
+    expect(sale.invoice?.lines[0]?.costPrice).toBeCloseTo(620 / 11 / 3);
+    const sold = shop.inspect();
+    expect(sold.branchStocks.find(row => row.branchId === "other" && row.productId === "A100")).toMatchObject({ quantity: 0, looseQuantity: 5 });
+    expect(sold.branchStocks.find(row => row.branchId === "main" && row.productId === "A100")).toMatchObject({ quantity: 10 });
+    expect(sold.products.find(row => row.id === "A100")).toMatchObject({ quantity: 10, looseQuantity: 5 });
+    await shop.restart();
+    await route(shop.page, `/purchases/${purchase.invoice!.id}`);
+    await button(shop.page, /إنشاء مرتجع|مرتجع/).first().click();
+    const dialog = shop.page.getByRole("dialog");
+    await dialog.getByRole("spinbutton").fill("1");
+    await dialog.getByRole("button", { name: "اعتماد المرتجع", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    const returned = shop.inspect();
+    expect(returned.purchaseReturns[0]).toMatchObject({ total: 40, lines: [{ quantity: 1, unitConversion: { unitId: "pack", baseQuantity: 4 } }] });
+    expect(returned.branchStocks.find(row => row.branchId === "other" && row.productId === "A100")).toMatchObject({ quantity: 0, looseQuantity: 1 });
+    expect(returned.products.find(row => row.id === "A100")).toMatchObject({ quantity: 10, looseQuantity: 1 });
+    const transfers = await shop.page.evaluate(async () => {
+      const command = {
+        operationId: crypto.randomUUID(), productId: "A100", productName: "AUD A100", fromBranchId: "main", toBranchId: "other",
+        date: new Date().toISOString().slice(0, 10), quantity: 1, unitConversion: { unitId: "pack", baseQuantity: 4 },
+      };
+      const inventory = window.desktopAPI!.inventory!;
+      return [await inventory.transfer!(command), await inventory.transfer!(command),
+        await inventory.transfer!({ ...command, unitConversion: { unitId: "pack", baseQuantity: 6 } })];
+    });
+    expect(transfers[0]).toMatchObject({ ok: true, transfer: { unit: "عبوة", quantity: 1 } });
+    expect(transfers[1]).toMatchObject({ ok: true, replayed: true });
+    expect(transfers[2]).toEqual({ ok: false, error: "stock_transfer_conflict" });
+    const transferred = shop.inspect();
+    expect(transferred.products).toEqual(returned.products);
+    expect(transferred.branchStocks.find(row => row.branchId === "main" && row.productId === "A100")).toMatchObject({ quantity: 9, looseQuantity: 8 });
+    expect(transferred.branchStocks.find(row => row.branchId === "other" && row.productId === "A100")).toMatchObject({ quantity: 0, looseQuantity: 5 });
+  } finally { await shop.close(); }
+});
+
 test("Sahl pilot keeps purchase return valuation when a mixed inventory cost would reach zero", async () => {
   test.setTimeout(240_000);
   const shop = await auditShop("sahl-purchase-return-cost");

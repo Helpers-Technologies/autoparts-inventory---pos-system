@@ -13,7 +13,7 @@ import { useCatalog } from "../store/CatalogContext";
 import { useSettings } from "../store/SettingsContext";
 import { useToast } from "../components/ui/Toast";
 import { todayISO, uid } from "../lib/utils";
-import type { InvoiceLine, Product } from "../types";
+import type { InventoryUnitConversion, InvoiceLine, Product } from "../types";
 import { formatCurrency } from "../lib/format";
 import { BarcodeScanInput } from "../features/products/BarcodeScanInput";
 import { findProductScanCandidates } from "../lib/partSearch";
@@ -31,6 +31,7 @@ interface LineDraft {
   quantity: number;
   price: number;
   expiryDate?: string;
+  unitConversion?: InventoryUnitConversion;
 }
 
 function nextInvoiceNumber(existing: string[]): string {
@@ -130,7 +131,7 @@ export function PurchaseInvoiceNewPage() {
   function getLatestPurchasePrice(p: Product): number {
     const lastLine = purchaseInvoices
       .flatMap((inv) => inv.lines)
-      .filter((l) => l.productId === p.id && l.price > 0)
+      .filter((l) => l.productId === p.id && l.price > 0 && !l.unitConversion && !l.isRetailUnit)
       .pop();
     return lastLine?.price ?? p.purchasePrice ?? 0;
   }
@@ -160,10 +161,10 @@ export function PurchaseInvoiceNewPage() {
       toast.error("الكود غير معروف", `لا يوجد باركود أو Part Number أو OEM مطابق: ${code}`);
       return;
     }
-    const wasExisting = lines.some((l) => l.productId === product.id);
+    const wasExisting = lines.some((l) => l.productId === product.id && !l.unitConversion);
     // Functional update keeps rapid consecutive scans of the same item accurate.
     setLines((arr) => {
-      const existing = arr.find((l) => l.productId === product.id);
+      const existing = arr.find((l) => l.productId === product.id && !l.unitConversion);
       if (existing) {
         return arr.map((l) =>
           l.id === existing.id ? { ...l, quantity: l.quantity + 1 } : l
@@ -193,6 +194,7 @@ export function PurchaseInvoiceNewPage() {
           if (p) {
             next.price = getLatestPurchasePrice(p);
             next.expiryDate = p.expiryDate;
+            next.unitConversion = undefined;
           }
         }
         return next;
@@ -212,7 +214,8 @@ export function PurchaseInvoiceNewPage() {
       toast.error("أضف بنود الفاتورة");
       return;
     }
-    const invalidIdx = lines.findIndex((l) => !l.productId || !Number.isFinite(l.quantity) || !Number.isFinite(l.price) || l.price < 0 || l.quantity <= 0);
+    const invalidIdx = lines.findIndex((l) => !l.productId || !Number.isFinite(l.quantity) || !Number.isFinite(l.price) || l.price < 0 || l.quantity <= 0 ||
+      (l.unitConversion && !Number.isSafeInteger(l.quantity)));
     if (invalidIdx >= 0) {
       toast.error(`السطر ${invalidIdx + 1}: تأكد من اختيار المنتج وإدخال كمية صحيحة`);
       return;
@@ -236,7 +239,8 @@ export function PurchaseInvoiceNewPage() {
         partNumber: p.partNumber,
         partBrand: p.partBrand,
         warrantyMonths: p.warrantyMonths,
-        unit: p.unit,
+        unit: p.additionalUnits?.find(unit => unit.id === l.unitConversion?.unitId)?.name ?? p.unit,
+        unitConversion: l.unitConversion,
         quantity: l.quantity,
         price: l.price,
         expiryDate: expiryTrackingEnabled ? l.expiryDate : undefined,
@@ -260,7 +264,7 @@ export function PurchaseInvoiceNewPage() {
     // Route the received stock to the receiving branch itself, instead of
     // letting the branch-stock reconciler dump the new quantity on main.
     if (branchId && !window.desktopAPI) {
-      pro.receivePurchaseStock(branchId, invLines.map((line) => ({ productId: line.productId, quantity: line.quantity })));
+      pro.receivePurchaseStock(branchId, invLines.map((line) => ({ productId: line.productId, quantity: line.quantity, unitConversion: line.unitConversion })));
     }
 
     const issuedNum = parseInt(inv.invoiceNumber.replace(/\D/g, ""), 10);
@@ -409,6 +413,16 @@ export function PurchaseInvoiceNewPage() {
                             </Button>
                           )}
                         </div>
+                        {!!p?.additionalUnits?.length && <Select className="mt-2" aria-label="وحدة الشراء" value={l.unitConversion?.unitId ?? ""}
+                          onChange={event => {
+                            const unit = p.additionalUnits?.find(choice => choice.id === event.target.value);
+                            const price = getLatestPurchasePrice(p);
+                            updateLine(l.id, { unitConversion: unit && { unitId: unit.id, baseQuantity: unit.baseQuantity },
+                              price: unit ? Number((price / (p.piecesPerUnit ?? 1) * unit.baseQuantity).toFixed(4)) : price });
+                          }}>
+                          <option value="">{p.unit}</option>
+                          {p.additionalUnits.map(unit => <option key={unit.id} value={unit.id}>{unit.name}</option>)}
+                        </Select>}
                       </TD>
                       <TD>
                         <Input

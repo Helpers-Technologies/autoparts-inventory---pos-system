@@ -102,7 +102,7 @@ import {
   aggregateSalesPriceType,
   sahlProductPrices,
   salesInvoicePriceTypeLabel,
-  selectSalesLinePrice,
+  selectSalesInvoiceUnit,
 } from "../lib/salesPrice";
 import { printAppRoute, savePdfAppRoute } from "../lib/print";
 import { usePrintPreviewMode } from "../lib/usePrintPreviewMode";
@@ -177,6 +177,7 @@ interface LineDraft {
   price: number;
   priceType: SalesPriceType;
   sahlPriceTier?: InvoiceLine["sahlPriceTier"];
+  unitConversion?: InvoiceLine["unitConversion"];
   expiryDate?: string;
 }
 
@@ -212,7 +213,9 @@ function quantityAsBaseUnits(
   product: Product | undefined,
   quantity: number,
   priceType: SalesPriceType,
+  unitConversion?: InvoiceLine["unitConversion"],
 ) {
+  if (unitConversion) return quantity * unitConversion.baseQuantity;
   if (!product?.piecesPerUnit) return quantity;
   return priceType === "retail" ? quantity : quantity * product.piecesPerUnit;
 }
@@ -798,7 +801,7 @@ export function POSPage() {
       byProduct.set(
         l.productId,
         (byProduct.get(l.productId) ?? 0) +
-          quantityAsBaseUnits(product, l.quantity, ept),
+          quantityAsBaseUnits(product, l.quantity, ept, l.unitConversion),
       );
     });
     byProduct.forEach((requestedBase, pid) => {
@@ -858,7 +861,7 @@ export function POSPage() {
     }
     const defaultPriceType = DEFAULT_PRICE_TYPE;
     const existing = lines.find(
-      (l) => l.productId === product.id && l.priceType === defaultPriceType && !l.sahlPriceTier,
+      (l) => l.productId === product.id && l.priceType === defaultPriceType && !l.sahlPriceTier && !l.unitConversion,
     );
 
     // Check stock warning
@@ -951,8 +954,8 @@ export function POSPage() {
     if (!product) return;
 
     const priceType = line.priceType;
-    const baseQtyRequested = quantityAsBaseUnits(product, newQty, priceType);
-    if(product.piecesPerUnit&&!Number.isSafeInteger(baseQtyRequested)){
+    const baseQtyRequested = quantityAsBaseUnits(product, newQty, priceType, line.unitConversion);
+    if (product.piecesPerUnit && (!Number.isSafeInteger(baseQtyRequested) || (line.unitConversion && !Number.isSafeInteger(newQty)))) {
       toast.error('كمية غير صالحة',financialErrorMessage('invalid_piece_quantity'));return;
     }
     const available = branchAvailableAsBaseUnits(product);
@@ -974,16 +977,16 @@ export function POSPage() {
   const changePriceType = (id: string, value: string) => {
     const line = lines.find((item) => item.id === id);
     const product = products.find((item) => item.id === line?.productId);
-    if (!line || !product || (line.sahlPriceTier ?? line.priceType) === value) return;
-    const selection = selectSalesLinePrice(product, value);
+    if (!line || !product || (line.unitConversion ? "unit:" + line.unitConversion.unitId : line.sahlPriceTier ?? line.priceType) === value) return;
+    const selection = selectSalesInvoiceUnit(product, value);
     if (!selection) return;
-    const quantity = quantityAsBaseUnits(product, line.quantity, selection.priceType);
-    if (product.piecesPerUnit && !Number.isSafeInteger(quantity)) {
+    const quantity = quantityAsBaseUnits(product, line.quantity, selection.priceType, selection.unitConversion);
+    if (product.piecesPerUnit && (!Number.isSafeInteger(quantity) || (selection.unitConversion && !Number.isSafeInteger(line.quantity)))) {
       toast.error("كمية غير صالحة", financialErrorMessage("invalid_piece_quantity"));
       return;
     }
     const otherUnits = lines.reduce((sum, item) => item.id !== id && item.productId === product.id
-      ? sum + quantityAsBaseUnits(product, item.quantity, item.priceType) : sum, 0);
+      ? sum + quantityAsBaseUnits(product, item.quantity, item.priceType, item.unitConversion) : sum, 0);
     if (quantity + otherUnits > branchAvailableAsBaseUnits(product)) {
       toast.error("الكمية المطلوبة تتجاوز المخزون المتاح", product.name);
       return;
@@ -1128,7 +1131,8 @@ export function POSPage() {
     const invLines: InvoiceLine[] = lines.map((l) => {
       const p = products.find((x) => x.id === l.productId)!;
       const ept = l.priceType;
-      const isRetailUnit = ept === "retail" && !!p.piecesPerUnit;
+      const isRetailUnit = !l.unitConversion && ept === "retail" && !!p.piecesPerUnit;
+      const customUnit = p.additionalUnits?.find(unit => unit.id === l.unitConversion?.unitId);
       return {
         id: l.id,
         productId: p.id,
@@ -1136,7 +1140,8 @@ export function POSPage() {
         partNumber: p.partNumber,
         partBrand: p.partBrand,
         warrantyMonths: p.warrantyMonths,
-        unit: isRetailUnit ? (p.retailUnit ?? "قطعة") : p.unit,
+        unit: customUnit?.name ?? (isRetailUnit ? (p.retailUnit ?? "قطعة") : p.unit),
+        unitConversion: l.unitConversion,
         quantity: l.quantity,
         price: l.price,
         priceType: ept,
@@ -1848,7 +1853,7 @@ export function POSPage() {
                           <td className="py-2 px-1 text-center">
                             <Select
                               aria-label={`نوع سعر ${product.name}`}
-                              value={line.sahlPriceTier ?? line.priceType}
+                              value={line.unitConversion ? "unit:" + line.unitConversion.unitId : line.sahlPriceTier ?? line.priceType}
                               onChange={(event) => changePriceType(line.id, event.target.value)}
                               className="h-8 w-full max-w-[140px] px-2 text-xs"
                             >
@@ -1856,6 +1861,7 @@ export function POSPage() {
                               {(product.retailPrice > 0 || line.priceType === "retail") && (
                                 <option value="retail">تجزئة ({formatCurrency(product.retailPrice)})</option>
                               )}
+                              {product.additionalUnits?.map(unit => <option key={unit.id} value={"unit:" + unit.id}>{unit.name}</option>)}
                               {sahlProductPrices(product).map(({ tier, label, price }) =>
                                 <option key={tier} value={tier}>{label} ({formatCurrency(price)})</option>
                               )}

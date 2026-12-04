@@ -2,7 +2,7 @@ import { invoiceEditLock, isOnlyInvoiceNotesPatch } from "@partflow/invoice-edit
 import { calculateSalesTotals } from "@partflow/sales-totals";
 import { assertWalkInSale, WALK_IN_CUSTOMER } from "@partflow/pos-walk-in";
 import { canApplyDebtFirst } from "@partflow/sales-return-settlement";
-import { saleLineCost, editedSaleLineCost, stockAdjustment, inventoryValue, purchaseReturnValuation, lineBaseUnits, changeStockBaseUnits, changeBranchLines, adjustmentBranches } from "@partflow/inventory-units";
+import { assertAdditionalInventoryUnits, captureLineUnit, receivePurchaseLines, saleLineCost, editedSaleLineCost, stockAdjustment, inventoryValue, purchaseReturnValuation, lineBaseUnits, lineUnitBaseQuantity, stockBaseUnits, changeStockBaseUnits, changeBranchLines, adjustmentBranches } from "@partflow/inventory-units";
 import { decimalMoneySum, decimalMoneyNumber, moneyAdd, moneySubtract, moneySum, moneyMultiply, splitSalesTender } from "@partflow/decimal-money";
 import { validateReturnLines, salesReturnSubtotal, salesReturnUnitPrice, salesReturnVatAllocation, sameFinancialValue } from "../lib/returnValidation";
 import { returnBranchStocks } from "../lib/returnBranchStock";
@@ -512,10 +512,14 @@ function normalizeSalesInvoice(invoice: LegacySalesInvoice): SalesInvoice {
 
 function applySalesLinesToProductStock(
   product: Product,
-  lines: Pick<InvoiceLine, "quantity" | "isRetailUnit">[],
+  lines: Pick<InvoiceLine, "quantity" | "isRetailUnit" | "unitConversion">[],
   mode: "deduct" | "add"
 ): Product {
   if (lines.length === 0) return product;
+  if (lines.some(line => line.unitConversion)) {
+    const delta = moneySum(lines.map(line => lineBaseUnits(product, line)));
+    return changeStockBaseUnits(product, product, mode === "add" ? delta : -delta);
+  }
 
   if (product.piecesPerUnit) {
     const wholeQty = lines
@@ -1587,6 +1591,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Products
   const addProduct: AppActions["addProduct"] = (p) => {
+    assertAdditionalInventoryUnits(p);
     assertMoney({ p });
     // BUG-01: respect an explicitly provided code (CSV import); otherwise
     // auto-generate from the ref-mirrored counter so bulk adds stay distinct.
@@ -1629,6 +1634,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // other. Without this the ledger could no longer reconstruct the
     // product's stock, and nothing recorded where the difference went.
     const before = products.find((p) => p.id === id);
+    if (before) assertAdditionalInventoryUnits({ ...before, ...patch }, before);
     const quantityDelta =
       before && patch.quantity !== undefined && patch.quantity !== before.quantity
         ? patch.quantity - before.quantity
@@ -2030,6 +2036,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     assertMoney({ inv });
     if (inv.amountPaid < 0 || inv.total < 0 || inv.lines.some((line) => line.quantity <= 0 || line.price < 0 || !sameFinancialValue(line.subtotal, line.quantity * line.price)) || !sameFinancialValue(inv.total, moneySum(inv.lines.map((line) => line.subtotal)))) throw new Error("invalid_purchase_financials");
     if (window.desktopAPI) throw new Error("desktop_purchase_requires_durable_command");
+    const initialProducts = liveStateRef.current.products;
+    const lines = inv.lines.map(line => {
+      const product = initialProducts.find(item => item.id === line.productId);
+      return product ? { ...line, ...captureLineUnit(product, line) } : line;
+    });
+    inv = { ...inv, lines };
     const id = uid("pur");
     // Cap amountPaid at total and surface any excess as supplier credit (overpayment).
     const amountPaid = Math.min(inv.amountPaid, inv.total);
@@ -2057,22 +2069,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       list.map((p) => {
         const matchingLines = inv.lines.filter((l) => l.productId === p.id);
         if (matchingLines.length === 0) return p;
-        const totalQty = matchingLines.reduce((sum, l) => sum + l.quantity, 0);
-        const addedValue = matchingLines.reduce((sum, l) => sum + l.price * l.quantity, 0);
-        const lastExpiry = matchingLines.filter((l) => l.expiryDate).pop()?.expiryDate;
-        const latestPrice = matchingLines.filter((l) => l.price > 0).pop()?.price;
-        const patch: Partial<Product> = {
-          quantity: p.quantity + totalQty,
-          avgCost: applyWeightedAverageCostDelta({
-            currentQty: p.quantity,
-            currentAvgCost: p.avgCost ?? p.purchasePrice,
-            addQty: totalQty,
-            addValue: addedValue,
-          }),
-        };
-        if (latestPrice && latestPrice > 0) patch.purchasePrice = latestPrice;
-        if (lastExpiry && p.hasExpiry) patch.expiryDate = lastExpiry;
-        return { ...p, ...patch };
+        const { product } = receivePurchaseLines(p, matchingLines);
+        const expiryDate = matchingLines.findLast(line => line.expiryDate)?.expiryDate;
+        return expiryDate && p.hasExpiry ? { ...product, expiryDate } : product;
       })
     );
 
@@ -2084,6 +2083,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       type: "purchase",
       quantity: l.quantity,
       isRetailUnit:l.isRetailUnit,
+      unit: l.unitConversion ? l.unit : undefined,
+      unitConversion: l.unitConversion,
       piecesPerUnit:products.find(p=>p.id===l.productId)?.piecesPerUnit,
       reason: `فاتورة مشتريات ${inv.invoiceNumber}`,
       referenceId: id,
@@ -2242,22 +2243,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
       paidSoFar: moneyAdd(inv.amountPaid, inv.overpayment ?? 0),
     });
 
-    const stockDeltas: Array<{productId:string;quantity:number}> = [];
+    const stockDeltas: Array<{ productId: string; quantity: number; isRetailUnit?: boolean }> = [];
     const currentProducts = liveStateRef.current.products;
     const nextProducts = currentProducts.map((p) => {
         const oldLines = inv.lines.filter((l) => l.productId === p.id);
         const newLines = patch.lines.filter((l) => l.productId === p.id);
         if (oldLines.length === 0 && newLines.length === 0) return p;
-        const oldQty = moneySum(oldLines.map(l => l.quantity));
-        const newQty = moneySum(newLines.map(l => l.quantity));
+        const pieces = p.piecesPerUnit ?? 1;
+        const oldBase = moneySum(oldLines.map(line => lineBaseUnits(p, line)));
+        const newBase = moneySum(newLines.map(line => lineBaseUnits(p, line)));
+        const oldQty = oldBase / pieces;
+        const newQty = newBase / pieces;
         const oldValue = oldLines.reduce((sum, l) => sum + l.price * l.quantity, 0);
         const newValue = newLines.reduce((sum, l) => sum + l.price * l.quantity, 0);
-        const delta = moneySubtract(newQty, oldQty);
-        if (delta !== 0) stockDeltas.push({ productId: p.id, quantity: delta });
-        const stock = changeStockBaseUnits(p, p, lineBaseUnits(p, { quantity: delta }));
+        const delta = moneySubtract(newBase, oldBase);
+        if (delta !== 0) stockDeltas.push({ productId: p.id, quantity: delta, isRetailUnit: Boolean(p.piecesPerUnit) || undefined });
+        const stock = changeStockBaseUnits(p, p, delta);
         const qty = stock.quantity;
         const avgCost = applyWeightedAverageCostDelta({
-          currentQty: p.quantity,
+          currentQty: stockBaseUnits(p) / pieces,
           currentAvgCost: p.avgCost ?? p.purchasePrice,
           removeQty: oldQty,
           removeValue: oldValue,
@@ -2266,8 +2270,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         });
         const lastNewExpiry = newLines.filter((l) => l.expiryDate).pop()?.expiryDate;
         const expiryDate = lastNewExpiry && p.hasExpiry ? lastNewExpiry : p.expiryDate;
-        const latestNewPrice = newLines.filter((l) => l.price > 0).pop()?.price;
-        const purchasePrice = latestNewPrice && latestNewPrice > 0 ? latestNewPrice : p.purchasePrice;
+        const latest = newLines.findLast(line => line.price > 0);
+        const purchasePrice = latest ? latest.price * (pieces / lineUnitBaseQuantity(p, latest)) : p.purchasePrice;
         return qty !== p.quantity || stock.looseQuantity !== p.looseQuantity || avgCost !== p.avgCost || expiryDate !== p.expiryDate || purchasePrice !== p.purchasePrice
           ? { ...stock, avgCost, expiryDate, purchasePrice }
           : p;
@@ -2292,6 +2296,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         productName: currentProducts.find(p => p.id === l.productId)!.name,
         type: "purchase" as const,
         quantity: l.quantity,
+        isRetailUnit: l.isRetailUnit,
+        piecesPerUnit: currentProducts.find(p => p.id === l.productId)?.piecesPerUnit,
         reason: `فاتورة مشتريات ${inv.invoiceNumber}`,
         referenceId: id,
         referenceType: "purchase" as const,
@@ -2454,6 +2460,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const inv = purchaseInvoices.find((i) => i.id === id);
     if (!inv) return false;
     if (isDesktop && inv.paymentLog?.some(entry => entry.operationId)) return false;
+    // A named-unit receipt must use the audited return path to reverse its branch allocation.
+    if (inv.lines.some(line => line.unitConversion)) return false;
     // FIX-06: Block deleting purchase invoices that have returns (mirrors sales logic)
     if (purchaseReturns.some((r) => r.originalInvoiceId === id)) return false;
     // revert stock and its weighted-average cost contribution
@@ -2702,6 +2710,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         type: "sale",
         quantity: -line.quantity,
         isRetailUnit:line.isRetailUnit,
+        unit: line.unitConversion ? line.unit : undefined,
+        unitConversion: line.unitConversion,
         piecesPerUnit:products.find(p=>p.id===line.productId)?.piecesPerUnit,
         reason: `فاتورة مبيعات ${inv.invoiceNumber}`,
         referenceId: id,
@@ -3121,6 +3131,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       type: "return" as const,
       quantity: l.quantity,
       isRetailUnit:l.isRetailUnit,
+      unit: l.unitConversion ? l.unit : undefined,
+      unitConversion: l.unitConversion,
       piecesPerUnit:products.find(p=>p.id===l.productId)?.piecesPerUnit,
       reason: `إلغاء فاتورة مبيعات ${inv.invoiceNumber}`,
       referenceId: id,
@@ -3563,6 +3575,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       referenceId: id,
       referenceType: "purchase",
       isRetailUnit: l.isRetailUnit,
+      unit: l.unitConversion ? l.unit : undefined,
+      unitConversion: l.unitConversion,
       branchId: original.branchId,
       date: r.date,
       reason: `مرتجع توريد ${num}`,

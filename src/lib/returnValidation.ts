@@ -94,7 +94,7 @@ export function validateReturnLines(
     const subtotal = subtotalFor(line, item.quantity, allocated);
     if (!sameFinancialValue(item.price, price) || !sameFinancialValue(item.subtotal, subtotal)) throw new Error("قيمة بند المرتجع لا تطابق الفاتورة الأصلية");
     remaining.set(line.id, moneySubtract(remaining.get(line.id) ?? 0, item.quantity));
-    const normalized = { ...item, sourceLineId: line.id, productName: line.productName, unit: line.unit, priceType: line.priceType, price, subtotal, costPrice: line.costPrice };
+    const normalized = { ...item, sourceLineId: line.id, productName: line.productName, unit: line.unit, unitConversion: line.unitConversion, priceType: line.priceType, price, subtotal, costPrice: line.costPrice };
     allocated.push(normalized);
     return normalized;
   });

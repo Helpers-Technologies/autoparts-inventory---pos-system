@@ -996,7 +996,7 @@ export function InventoryPage() {
                       }`}
                     >
                       {m.quantity > 0 ? "+" : ""}
-                      {m.quantity}
+                      {m.quantity} {m.unit}
                     </TD>
                     <TD className="text-xs">
                       {(() => {
