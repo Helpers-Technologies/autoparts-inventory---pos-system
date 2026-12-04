@@ -423,6 +423,7 @@ export function PurchaseInvoiceDetailPage() {
           <div className="print-preview-area w-full max-w-[820px] bg-white rounded-xl shadow-2xl overflow-hidden force-light invoice-preview-modal">
             <InvoicePrintLayout
               kind="purchase"
+              printTemplate={inv.printTemplate}
               invoiceNumber={inv.invoiceNumber}
               date={inv.date}
               partyLabel="المورد"

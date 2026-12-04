@@ -4740,7 +4740,7 @@ function normalizePrintRoute(route) {
   if (!cleanRoute.startsWith("/")) {
     throw new Error("Invalid print route");
   }
-  if (!/^\/(sales|purchases|quotations)\/[^/]+\/print$/.test(cleanRoute)) {
+  if (!/^\/(sales|purchases|quotations)\/[^/?#]+\/print$/.test(cleanRoute) && !/^\/sales\/[^/?#]+\/receipt$/.test(cleanRoute)) {
     throw new Error("Unsupported print route");
   }
   return cleanRoute;
@@ -4829,7 +4829,7 @@ function getInvoicePrintMeta(route) {
   const { kind, invoice } = getInvoiceForPrint(route);
   const title =
     kind === "sales"
-      ? "فاتورة مبيعات"
+      ? route.endsWith("/receipt") ? "إيصال مبيعات" : "فاتورة مبيعات"
       : kind === "quotation"
         ? "عرض سعر"
         : "فاتورة مشتريات";
@@ -4869,13 +4869,20 @@ async function askForPdfPath(ownerWindow, defaultPath) {
   return ensurePdfExtension(result.filePath);
 }
 
-function getInvoicePrintOptions() {
+async function getInvoicePrintOptions(webContents) {
+  const layout = await webContents.executeJavaScript(`(() => {
+    const dataset = document.querySelector("[data-print-template]")?.dataset;
+    return dataset ? [Number(dataset.printWidthMm), Number(dataset.printHeightMm)] : null;
+  })()`).catch(() => null);
+  const width = layout?.[0], height = layout?.[1];
+  const measuredSize = Number.isFinite(width) && Number.isFinite(height) && width >= 57 && width <= 210 && height >= 50 && height <= 2000
+    ? { width: Math.round(width * 1000), height: Math.round(height * 1000) } : null;
   return {
     silent: false,
     printBackground: true,
     landscape: false,
-    pageSize: "A4",
-    margins: { marginType: "default" },
+    pageSize: measuredSize ?? "A4",
+    margins: { marginType: measuredSize ? "none" : "default" },
   };
 }
 
@@ -4906,7 +4913,7 @@ async function waitForInvoicePrintLayout(webContents) {
   while (Date.now() - startedAt < 12000) {
     const state = await webContents.executeJavaScript(`
       (() => {
-        const invoice = document.querySelector(".invoice-page");
+        const invoice = document.querySelector(".invoice-page, .receipt-print-root");
         if (invoice) return "ready";
         const bodyText = document.body ? document.body.innerText : "";
         if (bodyText.includes("الفاتورة غير موجودة")) return "invoice_not_found";
@@ -4966,7 +4973,7 @@ function isPaidPrintFeatureEnabled(key, settings) {
 function getInvoiceForPrint(route) {
   const cleanRoute = normalizePrintRoute(route);
   const match = cleanRoute.match(
-    /^\/(sales|purchases|quotations)\/([^/]+)\/print$/,
+    /^\/(sales|purchases|quotations)\/([^/?#]+)\/(?:print|receipt)$/,
   );
   if (!match) {
     throw new Error("Unsupported print route");
@@ -5645,7 +5652,51 @@ function buildInvoicePrintHtml(route) {
 </html>`;
 }
 
-function printRoute(route) {
+async function openRendererPrintDocument(route, meta) {
+  const isDev = Boolean(process.env.ELECTRON_RENDERER_URL);
+  const window = new BrowserWindow({
+    show: false, width: 900, height: 1200, title: meta.windowTitle, autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false,
+      sandbox: true, devTools: isDev, webSecurity: true, allowRunningInsecureContent: false,
+      additionalArguments: ["--hw-internal-print"],
+    },
+  });
+  const contents = window.webContents;
+  const id = contents.id;
+  const target = getRendererRouteUrl(route);
+  internalPrintWebContents.add(id);
+  printDocumentNames.set(id, meta.fileBaseName);
+  window.once("closed", () => {
+    internalPrintWebContents.delete(id);
+    printDocumentNames.delete(id);
+  });
+  contents.on("will-navigate", (event, url) => {
+    if (url !== target) event.preventDefault();
+  });
+  contents.setWindowOpenHandler(() => ({ action: "deny" }));
+  try {
+    await window.loadURL(target);
+    await waitForInvoicePrintLayout(contents);
+    return window;
+  } catch (error) {
+    if (!window.isDestroyed()) window.close();
+    throw error;
+  }
+}
+
+async function printRoute(route) {
+  try {
+    const { kind, invoice } = getInvoiceForPrint(route);
+    if (kind !== "quotation" && (route.endsWith("/receipt") || invoice.printTemplate || getPrintSettings().printTemplates)) {
+      const printWindow = await openRendererPrintDocument(route, getInvoicePrintMeta(route));
+      printWindow.show();
+      printWindow.focus();
+      return { ok: true };
+    }
+  } catch (error) {
+    return { ok: false, error: error.message || "print_failed" };
+  }
   return new Promise((resolve) => {
     let printWindow = null;
     let resolved = false;
@@ -6649,7 +6700,9 @@ function registerIpc() {
         const branchId = input.branchId || user.branchId || branches.find(row => row.isMain)?.id || branches[0]?.id;
         if (branchId && !branches.some(row => row.id === branchId)) throw new Error("branch_not_found");
         requireBranchAccess(user, branchId);
-        invoice = { ...input, branchId, id, lines, total, supplierName: supplier.name, amountPaid: paid, remaining,
+        const printSettings = readJsonKey(`${STORE_PREFIX}settings`, {});
+        const printTemplate = printSettings.printTemplates ? require("./print-template.cjs").snapshotPrintTemplates(printSettings) : undefined;
+        invoice = { ...input, printTemplate, branchId, id, lines, total, supplierName: supplier.name, amountPaid: paid, remaining,
           overpayment: Math.max(0, moneySubtract(input.amountPaid, total)) || undefined,
           status: total <= 0 ? "paid" : paid <= 0 ? "unpaid" : paid >= total ? "paid" : "partial", createdAt };
         assertMoney(invoice);
@@ -8496,8 +8549,11 @@ function registerIpc() {
 
         const paid = tender.paid;
         const remaining = tender.remaining;
+        const printSettings = readJsonKey(`${STORE_PREFIX}settings`, {});
+        const printTemplate = printSettings.printTemplates ? require("./print-template.cjs").snapshotPrintTemplates(printSettings) : undefined;
         invoice = {
           ...input,
+          printTemplate,
           id: invoiceId,
           invoiceNumber,
           branchId: branchId || undefined,
@@ -9528,9 +9584,9 @@ function registerIpc() {
     return printRoute(route);
   });
   ipcMain.handle("print:current-window", async (event) => {
-    if (!getSession(event) && !internalPrintWebContents.has(event.sender.id)) return { ok: false, error: "not_authorized" };
+    if (!getSession(event) && !printDocumentNames.has(event.sender.id)) return { ok: false, error: "not_authorized" };
     try {
-      const printOpts = getInvoicePrintOptions();
+      const printOpts = await getInvoicePrintOptions(event.sender);
       return new Promise((resolve) => {
         event.sender.print(printOpts, (success, failureReason) => {
           if (success) {
@@ -9548,7 +9604,7 @@ function registerIpc() {
     }
   });
   ipcMain.handle("print:save-current-pdf", async (event) => {
-    if (!getSession(event) && !internalPrintWebContents.has(event.sender.id)) return { ok: false, error: "not_authorized" };
+    if (!getSession(event) && !printDocumentNames.has(event.sender.id)) return { ok: false, error: "not_authorized" };
     const ownerWindow = BrowserWindow.fromWebContents(event.sender);
     const baseName =
       printDocumentNames.get(event.sender.id) ||
@@ -9581,49 +9637,7 @@ function registerIpc() {
       const defaultPath = path.join(baseDir, `${meta.fileBaseName}.pdf`);
       const pdfPath = await askForPdfPath(ownerWindow, defaultPath);
       if (!pdfPath) return { ok: false, error: "cancelled" };
-      const isDev = Boolean(process.env.ELECTRON_RENDERER_URL);
-
-      pdfWin = new BrowserWindow({
-        show: false,
-        width: 900,
-        height: 1200,
-        title: meta.windowTitle,
-        autoHideMenuBar: true,
-        webPreferences: {
-          preload: path.join(__dirname, "preload.cjs"),
-          contextIsolation: true,
-          nodeIntegration: false,
-          sandbox: true,
-          devTools: isDev,
-          webSecurity: true,
-          allowRunningInsecureContent: false,
-          // SECURITY: marks this as a main-authorized internal print renderer so
-          // the print pages skip the interactive auth guard (it has no React
-          // session). The main-side session+permission check above is what
-          // actually gates access; this only unblocks the trusted render.
-          additionalArguments: ["--hw-internal-print"],
-        },
-      });
-      const webContentsId = pdfWin.webContents.id;
-      internalPrintWebContents.add(webContentsId);
-      pdfWin.on("closed", () => {
-        internalPrintWebContents.delete(webContentsId);
-      });
-      pdfWin.webContents.on("will-navigate", (navEvent, navigationUrl) => {
-        const expectedUrl = getRendererRouteUrl(route);
-        if (navigationUrl !== expectedUrl) navEvent.preventDefault();
-      });
-      pdfWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-
-      await new Promise((resolve, reject) => {
-        pdfWin.webContents.once("did-finish-load", resolve);
-        pdfWin.webContents.once("did-fail-load", (_e, _c, desc) =>
-          reject(new Error(desc)),
-        );
-        pdfWin.loadURL(getRendererRouteUrl(route));
-      });
-      await waitForInvoicePrintLayout(pdfWin.webContents);
-
+      pdfWin = await openRendererPrintDocument(route, meta);
       const pdf = await pdfWin.webContents.printToPDF(getInvoicePdfOptions());
       if (!pdfWin.isDestroyed()) pdfWin.close();
       pdfWin = null;
@@ -9643,7 +9657,7 @@ function registerIpc() {
     }
   });
   ipcMain.handle("print:close-current-window", (event) => {
-    if (!getSession(event) && !internalPrintWebContents.has(event.sender.id)) return { ok: false, error: "not_authorized" };
+    if (!getSession(event) && !printDocumentNames.has(event.sender.id)) return { ok: false, error: "not_authorized" };
     const ownerWindow = BrowserWindow.fromWebContents(event.sender);
     if (ownerWindow && !ownerWindow.isDestroyed()) {
       ownerWindow.close();

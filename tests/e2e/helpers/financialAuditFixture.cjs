@@ -69,6 +69,13 @@ async function seed(db) {
     branches: [{ id: "main", name: "AUD Main", code: "MAIN", isMain: true, active: true, createdAt },
       { id: "other", name: "AUD Other", code: "OTHER", active: true, createdAt }],
   };
+  if (scenario === "print-templates") {
+    products[0].name = "صمام عربي للاختبار مع اسم صنف طويل للتحقق من عرض الإيصال على الورق الضيق";
+    rows.settings.printTemplates = {
+      invoice: { version: 1, paper: "dotMatrix", fields: ["partNumber", "notes"], columns: ["product", "quantity", "total", "price"] },
+      receipt: { version: 1, paper: "57mm", fields: ["notes"], columns: ["quantity", "product", "price", "total"] },
+    };
+  }
   if (scenario === "sahl-pos-walk-in") rows.customers = [];
   if (scenario === "sahl-optional-invoice-vat") rows.settings.features.reports = true;
   if (scenario === "sahl-manual-cash-audit") rows.settings.features.activityLog = true;

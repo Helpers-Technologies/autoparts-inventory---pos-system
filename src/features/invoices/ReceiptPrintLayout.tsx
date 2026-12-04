@@ -1,7 +1,9 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import { printColumnLabels, resolveInvoicePrintTemplate, type PrintTemplateSnapshot } from "../../lib/invoicePrintTemplate";
+import { printCurrentDocument } from "../../lib/print";
 import { useSettings } from "../../store/SettingsContext";
 import { formatCurrency, formatDate } from "../../lib/format";
-import type { CustomerAddressSnapshot, DeliveryMethod, InvoiceLine, Settings } from "../../types";
+import type { CustomerAddressSnapshot, DeliveryMethod, InvoiceLine, SalesVat, Settings } from "../../types";
 import { EInvoiceQrBlock } from "../einvoicing/EInvoiceQrBlock";
 
 interface Props {
@@ -31,13 +33,31 @@ interface Props {
   deliveryAddress?: CustomerAddressSnapshot;
   shippingProviderName?: string;
   shippingFee?: number;
+  vat?: SalesVat;
   settingsOverride?: Settings;
   showToolbar?: boolean;
+  printTemplate?: PrintTemplateSnapshot;
 }
 
 export function ReceiptPrintLayout({ settingsOverride, showToolbar = true, ...props }: Props) {
   const { settings: contextSettings } = useSettings();
   const settings = settingsOverride ?? contextSettings;
+  const template = resolveInvoicePrintTemplate(settings, "receipt", props.printTemplate);
+  const { widthMm, fields, columns } = template;
+  const narrow = widthMm === 57;
+  const body = useRef<HTMLDivElement>(null);
+  const [heightMm, setHeightMm] = useState(120);
+
+  useEffect(() => {
+    const node = body.current;
+    if (!node) return;
+    const update = () => setHeightMm(Math.max(50, Math.ceil(node.scrollHeight * 25.4 / 96 + 8)));
+    update();
+    if (!globalThis.ResizeObserver) return;
+    const observer = new ResizeObserver(update);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [widthMm]);
 
   useEffect(() => {
     if (!showToolbar) return;
@@ -53,14 +73,17 @@ export function ReceiptPrintLayout({ settingsOverride, showToolbar = true, ...pr
   const isCollectOnDelivery = props.collectOnDelivery === true;
 
   return (
-    <div className="receipt-print-root bg-white text-black p-4 max-w-[80mm] mx-auto text-xs" dir="rtl">
+    <div className="receipt-print-root bg-white text-black mx-auto text-xs" dir="rtl"
+      style={{ width: widthMm + "mm", maxWidth: "100%" }} data-print-template={template.version}
+      data-print-width-mm={widthMm} data-print-height-mm={heightMm}>
       <style dangerouslySetInnerHTML={{
         __html: `
           @media print {
-            @page { size: 80mm auto; margin: 0; }
+            @page { size: ${widthMm}mm ${heightMm}mm; margin: 0; }
             body { background: white; -webkit-print-color-adjust: exact; print-color-adjust: exact; margin: 0; }
             .no-print { display: none !important; }
-            .receipt-container { width: 100% !important; padding: 4mm 2mm !important; box-shadow: none !important; margin: 0 !important; }
+            .receipt-container { width: 100% !important; box-shadow: none !important; margin: 0 !important; }
+            .receipt-line { break-inside: avoid; }
           }
           .receipt-print-root {
             font-family: 'Cairo', sans-serif !important;
@@ -77,17 +100,19 @@ export function ReceiptPrintLayout({ settingsOverride, showToolbar = true, ...pr
           ← رجوع
         </button>
         <button
-          onClick={() => window.print()}
+          onClick={() => void printCurrentDocument()}
           className="py-1 px-3 bg-blue-600 text-white rounded text-xs font-medium hover:bg-blue-700"
         >
           طباعة
         </button>
+        {window.desktopAPI?.print?.saveCurrentPdf && <button type="button" className="rounded border px-3 py-1 text-sm"
+          onClick={() => void window.desktopAPI?.print?.saveCurrentPdf?.()}>حفظ PDF</button>}
       </div> : null}
 
-      <div className="receipt-container w-full">
+      <div ref={body} className="receipt-container w-full p-2">
         {/* Header */}
         <div className="text-center mb-3">
-          {settings.logoImage ? (
+          {fields.includes("logo") && settings.logoImage ? (
             <img src={settings.logoImage} alt="شعار المحل" className="mx-auto mb-2 h-14 w-14 object-contain" />
           ) : null}
           <h1 className="font-bold text-sm">{settings.companyNameAr || settings.companyName || "الشركة"}</h1>
@@ -95,7 +120,7 @@ export function ReceiptPrintLayout({ settingsOverride, showToolbar = true, ...pr
         </div>
 
         {/* Info */}
-        <div className="mb-2 grid grid-cols-2 gap-x-3 gap-y-1 border-b pb-2 text-[9.5px]">
+        <div className={`mb-2 grid ${narrow ? "grid-cols-1" : "grid-cols-2"} gap-x-3 gap-y-1 border-b pb-2 text-[9.5px]`}>
           <ReceiptInfo label="رقم الفاتورة" value={props.invoiceNumber} bold />
           <ReceiptInfo label="التاريخ" value={formatDate(props.date)} />
           <ReceiptInfo label="العميل" value={props.partyName} bold />
@@ -119,29 +144,31 @@ export function ReceiptPrintLayout({ settingsOverride, showToolbar = true, ...pr
 
         {/* Lines */}
         <div className="border-b pb-2 mb-3">
-          <div className="flex justify-between font-bold text-[10px] border-b pb-1 mb-1">
-            <span className="w-1/2 text-right">المنتج</span>
-            <span className="w-1/6 text-center">الكمية</span>
-            <span className="w-1/6 text-left">السعر</span>
-            <span className="w-1/6 text-left">الإجمالي</span>
-          </div>
-          <div className="space-y-1.5">
-            {props.lines.map((l) => (
-              <div key={l.id} className="flex justify-between items-start text-[10px]">
-                <span className="w-1/2 text-right leading-tight font-medium">{l.productName}{l.partNumber ? <small className="block font-mono text-[8px] text-gray-500" dir="ltr">{l.partNumber}{l.partBrand ? ` · ${l.partBrand}` : ""}{l.warrantyMonths ? ` · ضمان ${l.warrantyMonths} شهر` : ""}</small> : null}</span>
-                <span className="w-1/6 text-center">{l.quantity}</span>
-                <span className="w-1/6 text-left">{formatCurrency(l.price)}</span>
-                <span className="w-1/6 text-left font-semibold">{formatCurrency(l.subtotal)}</span>
-              </div>
-            ))}
-          </div>
+          <table className={`w-full table-fixed text-right ${narrow ? "text-[9px]" : "text-[10px]"}`}>
+            <thead><tr className="border-b">{columns.map(column => (
+              <th key={column} scope="col" className={column === "product" ? "w-2/5 py-1" : "py-1 text-center"}>{printColumnLabels[column]}</th>
+            ))}</tr></thead>
+            <tbody>{props.lines.map(line => {
+              const cells = {
+                product: <>{line.productName}{fields.includes("partNumber") && line.partNumber && (
+                  <small className="block font-mono text-[8px] text-gray-500" dir="ltr">{line.partNumber}{line.partBrand ? ` · ${line.partBrand}` : ""}{line.warrantyMonths ? ` · ضمان ${line.warrantyMonths} شهر` : ""}</small>
+                )}</>,
+                quantity: <>{line.quantity}<small className="block">{line.unit}</small></>,
+                price: formatCurrency(line.price, settings.currency),
+                total: formatCurrency(line.subtotal, settings.currency),
+              };
+              return <tr key={line.id} className="receipt-line align-top">{columns.map(column => (
+                <td key={column} className={`break-words py-1 ${column === "product" ? "font-medium" : "text-center"}`}>{cells[column]}</td>
+              ))}</tr>;
+            })}</tbody>
+          </table>
         </div>
 
         {/* Financials */}
         <div className="space-y-1 text-[10px] border-b pb-2 mb-3">
           <div className="flex justify-between">
             <span>إجمالي البنود:</span>
-            <span>{formatCurrency(props.total - (props.shippingFee ?? 0) + (props.discount || 0))}</span>
+            <span>{formatCurrency(props.lines.reduce((sum, line) => sum + line.subtotal, 0), settings.currency)}</span>
           </div>
           {props.discount ? (
             <div className="flex justify-between text-red-600">
@@ -149,6 +176,10 @@ export function ReceiptPrintLayout({ settingsOverride, showToolbar = true, ...pr
               <span>-{formatCurrency(props.discount)}</span>
             </div>
           ) : null}
+          {props.vat && <div className="flex justify-between gap-2">
+            <span>{props.vat.mode === "inclusive" ? "الضريبة المشمولة" : "ضريبة القيمة المضافة"}</span>
+            <span>{formatCurrency(props.vat.amount, settings.currency)}</span>
+          </div>}
           {props.shippingFee ? <div className="flex justify-between text-blue-700"><span>رسوم التوصيل:</span><span>+{formatCurrency(props.shippingFee)}</span></div> : null}
           <div className="flex justify-between font-bold text-[11px] pt-1 border-t border-dashed">
             <span>الصافي المطلوب:</span>
@@ -196,7 +227,8 @@ export function ReceiptPrintLayout({ settingsOverride, showToolbar = true, ...pr
 
         {/* Footer */}
         <div className="text-center space-y-1 text-[9px] text-gray-500 pt-1">
-          {settings.invoiceFooter && <p className="whitespace-pre-line leading-relaxed">{settings.invoiceFooter}</p>}
+          {fields.includes("notes") && props.notes && <p className="whitespace-pre-line">{props.notes}</p>}
+          {fields.includes("footer") && settings.invoiceFooter && <p className="whitespace-pre-line leading-relaxed">{settings.invoiceFooter}</p>}
         </div>
       </div>
     </div>

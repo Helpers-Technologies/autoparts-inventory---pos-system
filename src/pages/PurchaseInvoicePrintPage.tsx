@@ -1,4 +1,4 @@
-﻿import { useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { useInvoicing } from "../store/InvoicingContext";
 import { useAuth } from "../store/AuthContext";
 import { InvoicePrintLayout } from "../features/invoices/InvoicePrintLayout";
@@ -30,6 +30,7 @@ export function PurchaseInvoicePrintPage() {
   return (
     <InvoicePrintLayout
       kind="purchase"
+      printTemplate={inv.printTemplate}
       invoiceNumber={inv.invoiceNumber}
       date={inv.date}
       partyLabel="المورد"

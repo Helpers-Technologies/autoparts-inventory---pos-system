@@ -2355,7 +2355,7 @@ export function POSPage() {
                   onClick={() => setInvoicePreviewOpen(true)}
                   className="w-full py-3 h-auto bg-blue-600 text-white hover:bg-blue-700 text-sm font-bold flex items-center justify-center gap-2 rounded-xl"
                 >
-                  <FileText className="w-4 h-4" /> معاينة وطباعة فاتورة A4 / A5
+                  <FileText className="w-4 h-4" /> معاينة وطباعة الفاتورة
                 </Button>
               </div>
             </div>
@@ -2468,6 +2468,7 @@ export function POSPage() {
                 <InvoicePrintLayout
                   kind="sales"
                   invoiceNumber={completedInvoice.invoiceNumber}
+                  printTemplate={completedInvoice.printTemplate}
                   date={completedInvoice.date}
                   partyLabel="العميل"
                   partyName={completedInvoice.customerName}

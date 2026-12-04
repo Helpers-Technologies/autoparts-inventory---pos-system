@@ -1,3 +1,11 @@
+export async function printCurrentDocument(): Promise<void> {
+  if (window.desktopAPI?.print?.current) {
+    await window.desktopAPI.print.current();
+    return;
+  }
+  window.print();
+}
+
 export async function printAppRoute(route: string): Promise<{ ok: boolean; error?: string }> {
   // Account statements are full renderer pages with their own Print/PDF/Excel
   // toolbar. Electron's native print route only accepts invoice documents, so

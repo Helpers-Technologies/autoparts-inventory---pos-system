@@ -694,6 +694,8 @@ declare global {
         ) => Promise<{ ok: boolean; error?: MfaActionError }>;
       };
       print: {
+        current?: () => Promise<{ ok: boolean; error?: string }>;
+        saveCurrentPdf?: () => Promise<{ ok: boolean; error?: string; path?: string }>;
         route: (route: string) => Promise<{ ok: boolean; error?: string }>;
         savePdfRoute: (
           route: string,
