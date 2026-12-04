@@ -1,6 +1,6 @@
 "use strict";
 
-const { createDecimalMoneyAccumulator, decimalMoneyNumber, decimalMoneyProduct, moneyProportion, moneySubtract } = require("./decimal-money.cjs");
+const { createDecimalMoneyAccumulator, decimalMoneyNumber, decimalMoneyProduct, moneyProportion, moneySubtract, moneySum } = require("./decimal-money.cjs");
 function pieceCount(product, required = false) {
   const value = product.piecesPerUnit;
   if (value === undefined || value === null || value === 0) {
@@ -10,11 +10,62 @@ function pieceCount(product, required = false) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) throw new Error("invalid_piece_unit_metadata");
   return value;
 }
+function assertAdditionalInventoryUnits(product, previous) {
+  const units = product.additionalUnits;
+  if (previous?.additionalUnits?.length && pieceCount(product) !== pieceCount(previous)) {
+    throw new Error("inventory_base_unit_locked");
+  }
+  if (units === undefined) return;
+  if (!Array.isArray(units) || units.length > 20) throw new Error("invalid_inventory_unit");
+  if (!units.length) return;
+  const pieces = pieceCount(product, true);
+  const labelKey = name => String(name ?? "").trim().normalize("NFKC").toLowerCase();
+  const ids = new Set();
+  const names = new Set([labelKey(product.unit), labelKey(product.retailUnit ?? "قطعة")]);
+  const quantities = new Set([1, pieces]);
+  for (const unit of units) {
+    if (!unit || typeof unit.id !== "string" || !unit.id || unit.id.length > 80 ||
+        typeof unit.name !== "string" || !unit.name.trim() || unit.name.length > 80 ||
+        !Number.isSafeInteger(unit.baseQuantity) || unit.baseQuantity <= 0 ||
+        ids.has(unit.id) || names.has(labelKey(unit.name)) || quantities.has(unit.baseQuantity)) {
+      throw new Error("invalid_inventory_unit");
+    }
+    ids.add(unit.id);
+    names.add(labelKey(unit.name));
+    quantities.add(unit.baseQuantity);
+  }
+}
+
+function lineUnitBaseQuantity(product, line) {
+  const snapshot = line.unitConversion;
+  if (snapshot !== undefined) {
+    pieceCount(product, true);
+    if (!snapshot || !Number.isSafeInteger(snapshot.baseQuantity) || snapshot.baseQuantity <= 0 || line.isRetailUnit) {
+      throw new Error("invalid_inventory_unit");
+    }
+    return snapshot.baseQuantity;
+  }
+  return line.isRetailUnit ? 1 : pieceCount(product);
+}
+
+/** Resolve a selected unit against the live catalog before persisting the invoice. */
+function captureLineUnit(product, line) {
+  if (line.unitConversion === undefined) return {};
+  assertAdditionalInventoryUnits(product);
+  const { unitId, baseQuantity } = line.unitConversion ?? {};
+  const chosen = product.additionalUnits?.find(unit => unit.id === unitId);
+  if (!chosen || chosen.baseQuantity !== baseQuantity) throw new Error("inventory_unit_changed");
+  lineBaseUnits(product, line);
+  return { unit: chosen.name, unitConversion: { unitId, baseQuantity } };
+}
+
 /** Explicit costPrice is already a snapshot in the sold unit. Only derive absent snapshots. */
 function saleLineCost(product, line) {
-  const pieces = pieceCount(product, Boolean(line.isRetailUnit));
-  if (line.isRetailUnit && (!Number.isSafeInteger(line.quantity) || line.quantity <= 0)) throw new Error("invalid_piece_quantity");
-  const cost = line.costPrice === undefined ? (product.avgCost ?? product.purchasePrice) / (line.isRetailUnit ? pieces : 1) : line.costPrice;
+  const pieces = pieceCount(product, Boolean(line.isRetailUnit || line.unitConversion !== undefined));
+  const unitPieces = lineUnitBaseQuantity(product, line);
+  if ((line.isRetailUnit || line.unitConversion !== undefined) && (!Number.isSafeInteger(line.quantity) || line.quantity <= 0)) throw new Error("invalid_piece_quantity");
+  const average = product.avgCost ?? product.purchasePrice;
+  const cost = line.costPrice === undefined ? (unitPieces === pieces ? average : average / pieces * unitPieces) : line.costPrice;
   return validateSaleCost(cost);
 }
 function validateSaleCost(cost) { if (typeof cost !== 'number' || !Number.isFinite(cost) || cost < 0) throw new Error('invalid_sale_cost');return cost; }
@@ -22,8 +73,9 @@ function validateSaleCost(cost) { if (typeof cost !== 'number' || !Number.isFini
 function editedSaleLineCost(product, line, previous) {
   if (line.costPrice !== undefined || !previous || previous.costPrice === undefined) return saleLineCost(product,line);
   const old = saleLineCost(product,previous);
-  const changed = Boolean(previous.isRetailUnit) !== Boolean(line.isRetailUnit);
-  const costPrice = !changed ? old : line.isRetailUnit ? old / pieceCount(product,true) : old * pieceCount(product,true);
+  const oldUnit = lineUnitBaseQuantity(product, previous);
+  const newUnit = lineUnitBaseQuantity(product, line);
+  const costPrice = oldUnit === newUnit ? old : old / oldUnit * newUnit;
   return saleLineCost(product,{...line,costPrice});
 }
 /** Branch and product quantities remain whole units plus integer loose pieces. */
@@ -37,7 +89,8 @@ function stockBaseUnits(product, stock = product) {
   return result;
 }
 function lineBaseUnits(product, line) {
-  const value = line.quantity * (line.isRetailUnit ? 1 : pieceCount(product));
+  if (line.unitConversion !== undefined && !Number.isSafeInteger(line.quantity)) throw new Error("invalid_piece_quantity");
+  const value = line.quantity * lineUnitBaseQuantity(product, line);
   if (!Number.isFinite(value) || (product.piecesPerUnit && !Number.isSafeInteger(value))) throw new Error('invalid_piece_quantity');
   return value;
 }
@@ -61,6 +114,23 @@ function remainingCostPool(quantity, avgCost, removedValue) {
   const pool = createDecimalMoneyAccumulator(decimalMoneyProduct(quantity, avgCost));
   pool.add(removedValue, -1);
   return decimalMoneyNumber(pool.value());
+}
+
+/** Purchase quantity and prices may use different units while the catalog cost stays per standard unit. */
+function receivePurchaseLines(product, lines) {
+  const pieces = pieceCount(product);
+  const receiptUnits = moneySum(lines.map(line => lineBaseUnits(product, line)));
+  const stock = changeStockBaseUnits(product, product, receiptUnits);
+  const oldUnits = stockBaseUnits(product);
+  const value = moneySum(lines.map(line => line.subtotal));
+  const previousAverage = product.avgCost ?? product.purchasePrice;
+  const totalUnits = moneySum([oldUnits, receiptUnits]);
+  const pool = createDecimalMoneyAccumulator(decimalMoneyProduct(oldUnits, previousAverage));
+  pool.add(decimalMoneyProduct(value, pieces));
+  const avgCost = totalUnits ? decimalMoneyNumber(pool.value()) / totalUnits : previousAverage;
+  const latest = lines.findLast(line => line.price > 0);
+  const purchasePrice = latest ? latest.price * (pieces / lineUnitBaseQuantity(product, latest)) : product.purchasePrice;
+  return { product: { ...stock, avgCost, purchasePrice }, receiptUnits };
 }
 
 function weightedAverageCostDelta({
@@ -145,4 +215,4 @@ function adjustmentBranches(rows, branches, product, previousProduct) {
   }
   return next;
 }
-module.exports={pieceCount,saleLineCost,validateSaleCost,editedSaleLineCost,stockBaseUnits,lineBaseUnits,changeStockBaseUnits,changeBranchLines,inventoryValue,stockAdjustment,adjustmentBranches,weightedAverageCostDelta,purchaseReturnValuation};
+module.exports={pieceCount,assertAdditionalInventoryUnits,captureLineUnit,lineUnitBaseQuantity,saleLineCost,validateSaleCost,editedSaleLineCost,receivePurchaseLines,stockBaseUnits,lineBaseUnits,changeStockBaseUnits,changeBranchLines,inventoryValue,stockAdjustment,adjustmentBranches,weightedAverageCostDelta,purchaseReturnValuation};

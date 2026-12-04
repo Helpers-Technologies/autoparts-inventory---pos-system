@@ -25,6 +25,18 @@ export function selectSalesLinePrice(product: Product, selection: string): {
   }
 }
 
+export function selectSalesInvoiceUnit(product: Product, selection: string) {
+  const unit = product.additionalUnits?.find(row => "unit:" + row.id === selection);
+  if (unit) return {
+    priceType: "wholesale" as const,
+    sahlPriceTier: undefined,
+    price: Number((product.wholesalePrice / (product.piecesPerUnit ?? 1) * unit.baseQuantity).toFixed(4)),
+    unitConversion: { unitId: unit.id, baseQuantity: unit.baseQuantity },
+  };
+  const standard = selectSalesLinePrice(product, selection);
+  return standard && { ...standard, unitConversion: undefined };
+}
+
 export function salesPriceTypeLabel(priceType: SalesPriceType) {
   return priceType === "retail" ? "تجزئة" : "جملة";
 }

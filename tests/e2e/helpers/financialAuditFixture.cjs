@@ -38,6 +38,10 @@ async function seed(db) {
     { id: "B200", code: "B200", name: "AUD B200", category: "AUD", unit: "unit", purchasePrice: 10, avgCost: 10,
       wholesalePrice: 25, retailPrice: 25, quantity: 5, minStock: 0, createdAt },
   ];
+  if (scenario === "multi-unit") {
+    Object.assign(products[0], { unit: "كرتونة", retailUnit: "قطعة", piecesPerUnit: 12,
+      additionalUnits: [{ id: "pack", name: "عبوة", baseQuantity: 4 }] });
+  }
   if (scenario === "pos-checkout-credit") {
     for (let index = 1; index <= 14; index++) {
       const code = `CREDIT-${String(index).padStart(2, "0")}`;

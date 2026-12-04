@@ -136,6 +136,7 @@ export function PurchaseInvoiceEditPage() {
     try {
     const invLines: InvoiceLine[] = lines.map((l) => {
       const p = products.find((x) => x.id === l.productId)!;
+      const originalLine = inv.lines.find(line => line.id === l.id && line.productId === l.productId);
       return {
         id: l.id,
         productId: p.id,
@@ -143,7 +144,8 @@ export function PurchaseInvoiceEditPage() {
         partNumber: p.partNumber,
         partBrand: p.partBrand,
         warrantyMonths: p.warrantyMonths,
-        unit: p.unit,
+        unit: originalLine?.unitConversion ? originalLine.unit : p.unit,
+        unitConversion: originalLine?.unitConversion,
         quantity: l.quantity,
         price: l.price,
         expiryDate: expiryTrackingEnabled ? l.expiryDate : undefined,

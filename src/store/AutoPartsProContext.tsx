@@ -1,5 +1,5 @@
 import { assertMoney } from "../lib/moneySafety";
-import {changeBranchLines,stockBaseUnits} from '@partflow/inventory-units';
+import {captureLineUnit, changeBranchLines, lineBaseUnits, stockBaseUnits} from '@partflow/inventory-units';
 import {
   createContext,
   useCallback,
@@ -16,6 +16,7 @@ import type {
   BranchCreationResult,
   BranchStock,
   CustomerVehicle,
+  InventoryUnitConversion,
   PriceTier,
   Product,
   ProductFitment,
@@ -219,7 +220,7 @@ export interface AutoPartsProContextValue {
   transferStockAwait: (input: Omit<StockTransfer, "id" | "transferNumber" | "createdAt" | "status">, operationId: string) => Promise<StockTransfer | null>;
   branchQuantity: (branchId: string, productId: string) => number;
   consumeBranchStock: (branchId: string, lines: Array<{ productId: string; quantity: number }>) => void;
-  receivePurchaseStock: (branchId: string, lines: Array<{ productId: string; quantity: number }>) => void;
+  receivePurchaseStock: (branchId: string, lines: Array<{ productId: string; quantity: number; unitConversion?: InventoryUnitConversion }>) => void;
   addPriceTier: (input: NewPriceTier) => PriceTier;
   updatePriceTier: (id: string, patch: Partial<PriceTier>) => void;
   deletePriceTier: (id: string) => boolean;
@@ -229,7 +230,7 @@ export interface AutoPartsProContextValue {
 export function branchStocksAfterSale(
   rows: BranchStock[],
   branchId: string,
-  lines: Array<{ productId: string; quantity: number;isRetailUnit?:boolean }>,
+  lines: Array<{ productId: string; quantity: number;isRetailUnit?:boolean; unitConversion?: InventoryUnitConversion }>,
   updatedAt = new Date().toISOString(),
   products:Array<{id:string;piecesPerUnit?:number}>=[],
 ): BranchStock[] {
@@ -508,19 +509,20 @@ export function AutoPartsProProvider({ children }: { children: ReactNode }) {
     const product=productsRef.current.find(p=>p.id===input.productId);
     const source=branchStocksRef.current.find(row=>row.branchId===input.fromBranchId&&row.productId===input.productId);
     if(!product||!source)return null;
-    const available=stockBaseUnits(product,source)/(product.piecesPerUnit||1);
-    if (available < input.quantity) return null;
+    const selected = captureLineUnit(product, input);
+    if (stockBaseUnits(product, source) < lineBaseUnits(product, { ...input, ...selected })) return null;
     transferInFlightRef.current = true;
     const now = new Date().toISOString();
     const item: StockTransfer = {
       ...input,
+      ...selected,
       id: uid("transfer"),
       transferNumber: `TR-${String(stockTransfers.length + 1).padStart(5, "0")}`,
       status: "completed",
       createdAt: now,
     };
-    const fromRows=changeBranchLines(branchStocksRef.current,input.fromBranchId,[{productId:input.productId,quantity:input.quantity}],productsRef.current,-1);
-    const next=changeBranchLines(fromRows,input.toBranchId,[{productId:input.productId,quantity:input.quantity}],productsRef.current,1);
+    const fromRows=changeBranchLines(branchStocksRef.current,input.fromBranchId,[item],productsRef.current,-1);
+    const next=changeBranchLines(fromRows,input.toBranchId,[item],productsRef.current,1);
     branchStocksRef.current=next;
     setBranchStocks(next.map(row=>row.productId===input.productId?[input.fromBranchId,input.toBranchId].includes(row.branchId)?{...row,updatedAt:now}:row:row));
     setStockTransfers((items) => [item, ...items]);
@@ -565,7 +567,11 @@ export function AutoPartsProProvider({ children }: { children: ReactNode }) {
   // Routes incoming purchase-invoice stock to the branch that actually
   // received it, instead of leaving it for reconcileBranchStocks' generic
   // diff-reconciliation to silently dump onto the main branch.
-  const receivePurchaseStock = useCallback((branchId: string, lines: Array<{ productId: string; quantity: number }>) => {
+  const receivePurchaseStock = useCallback((branchId: string, lines: Array<{ productId: string; quantity: number; unitConversion?: InventoryUnitConversion }>) => {
+    if (lines.some(line => line.unitConversion)) {
+      setBranchStocks(rows => changeBranchLines(rows, branchId, lines, productsRef.current, 1));
+      return;
+    }
     const receivedByProduct = new Map<string, number>();
     for (const line of lines) receivedByProduct.set(line.productId, (receivedByProduct.get(line.productId) ?? 0) + line.quantity);
     const now = new Date().toISOString();

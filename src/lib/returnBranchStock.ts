@@ -1,8 +1,9 @@
 import type { Branch, BranchStock } from '../types';
 import {changeBranchLines} from '@partflow/inventory-units';
+import type { InventoryUnitConversion } from '../types';
 
 /** Reverse the source allocation, never infer it from the current main-branch surplus. */
-export function returnBranchStocks(rows: BranchStock[], branches: Branch[], sourceBranchId: string | undefined, deltas: Array<{ productId: string; quantity: number; isRetailUnit?:boolean }>,products?:Array<{id:string;piecesPerUnit?:number}>): BranchStock[] {
+export function returnBranchStocks(rows: BranchStock[], branches: Branch[], sourceBranchId: string | undefined, deltas: Array<{ productId: string; quantity: number; isRetailUnit?:boolean; unitConversion?: InventoryUnitConversion }>,products?:Array<{id:string;piecesPerUnit?:number}>): BranchStock[] {
   // Legacy single-branch data has one possible allocation. Multi-branch history
   // without provenance requires operator resolution rather than a guessed main.
   const branchId = sourceBranchId ?? (branches.length === 1 ? branches[0]?.id : undefined);

@@ -140,6 +140,7 @@ export function SalesReturnDialog({
         priceType: l.priceType,
         subtotal: subtotals.get(l.id)!,
         isRetailUnit: l.isRetailUnit,
+        unitConversion: l.unitConversion,
       };
     });
 

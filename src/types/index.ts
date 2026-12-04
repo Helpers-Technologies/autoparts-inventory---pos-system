@@ -355,6 +355,7 @@ export interface Product {
   sahlPrice3?: number;
   sahlPrice4?: number;
   piecesPerUnit?: number;
+  additionalUnits?: AdditionalInventoryUnit[];
   quantity: number;
   looseQuantity?: number;
   minStock: number;
@@ -381,6 +382,17 @@ export interface Product {
   createdAt: string;
 }
 
+export interface InventoryUnitConversion {
+  unitId: string;
+  baseQuantity: number;
+}
+
+export interface AdditionalInventoryUnit {
+  id: string;
+  name: string;
+  baseQuantity: number;
+}
+
 export interface InvoiceLine {
   id: ID;
   productId: ID;
@@ -398,6 +410,7 @@ export interface InvoiceLine {
   warrantyMonths?: number;
   subtotal: number;
   isRetailUnit?: boolean;
+  unitConversion?: InventoryUnitConversion;
 }
 
 export interface PurchaseInvoice {
@@ -699,6 +712,7 @@ export interface ReturnLine {
   subtotal: number;
   vatAmount?: number;
   isRetailUnit?: boolean;
+  unitConversion?: InventoryUnitConversion;
 }
 
 export interface SalesReturn {
@@ -751,8 +765,10 @@ export interface StockMovement {
   productName: string;
   type: StockMovementType;
   quantity: number;
+  unit?: string;
   /** Sale/return quantity is in the sold unit; true identifies individual pieces. */
   isRetailUnit?: boolean;
+  unitConversion?: InventoryUnitConversion;
   reason?: string;
   referenceId?: ID;
   referenceType?: "purchase" | "sale" | "manual" | "stocktake" | "transfer";
@@ -1332,6 +1348,8 @@ export interface StockTransfer {
   quantity: number;
   date: string;
   status: "completed" | "pending" | string;
+  unit?: string;
+  unitConversion?: InventoryUnitConversion;
   notes?: string;
   createdAt: string;
 }

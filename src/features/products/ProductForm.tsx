@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
+import { assertAdditionalInventoryUnits } from "@partflow/inventory-units";
+import { uid } from "../../lib/utils";
 import { CarFront, Check, Plus, Trash2, Wand2, X } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
@@ -460,6 +462,8 @@ export function ProductFormDialog({
     if (multiSalePricesEnabled && form.piecesPerUnit && !form.retailUnit?.trim()) {
       e.retailUnit = "اسم وحدة التجزئة مطلوب";
     }
+    try { assertAdditionalInventoryUnits(form, editing ?? undefined); }
+    catch { e.additionalUnits = "اكتب اسمًا مختلفًا وعددًا صحيحًا من القطع لكل وحدة إضافية."; }
     if (form.quantity < 0) e.quantity = "يجب أن يكون موجباً";
     if (form.minStock < 0) e.minStock = "يجب أن يكون موجباً";
     if (expiryTrackingEnabled && form.hasExpiry && !form.expiryDate) e.expiryDate = "تاريخ الصلاحية مطلوب";
@@ -926,7 +930,7 @@ export function ProductFormDialog({
               <Input
                 type="number"
                 min={1}
-                readOnly={scopedStockEdit}
+                readOnly={scopedStockEdit || Boolean(editing?.additionalUnits?.length)}
                 value={form.piecesPerUnit ?? ""}
                 onChange={(e) => {
                   const val = e.target.value ? Number(e.target.value) : undefined;
@@ -965,6 +969,29 @@ export function ProductFormDialog({
             </Field>
           </>
         ) : null}
+
+        {multiSalePricesEnabled && (form.piecesPerUnit ?? 0) > 1 && (
+          <fieldset className="col-span-full space-y-2">
+            <legend className="text-sm font-semibold">وحدات إضافية للصنف</legend>
+            {form.additionalUnits?.map((unit, index) => (
+              <div className="flex flex-wrap items-center gap-2" key={unit.id}>
+                <Input aria-label={`اسم الوحدة الإضافية ${index + 1}`} className="w-44" value={unit.name} maxLength={80}
+                  onChange={event => set("additionalUnits", form.additionalUnits?.map(row => row.id === unit.id ? { ...row, name: event.target.value } : row))} />
+                <Input aria-label={`عدد القطع في الوحدة الإضافية ${index + 1}`} className="w-28" type="number" min={2} step={1} value={unit.baseQuantity || ""}
+                  onChange={event => set("additionalUnits", form.additionalUnits?.map(row => row.id === unit.id ? { ...row, baseQuantity: Number(event.target.value) } : row))} />
+                <Button type="button" variant="ghost" size="sm" aria-label={`حذف الوحدة الإضافية ${index + 1}`}
+                  onClick={() => set("additionalUnits", form.additionalUnits?.filter(row => row.id !== unit.id))}>
+                  <Trash2 size={16} aria-hidden="true" />
+                </Button>
+              </div>
+            ))}
+            {errors.additionalUnits && <p role="alert" className="text-sm text-red-600">{errors.additionalUnits}</p>}
+            <Button type="button" size="sm" variant="outline" disabled={(form.additionalUnits?.length ?? 0) >= 20}
+              onClick={() => set("additionalUnits", [...(form.additionalUnits ?? []), { id: uid("unit"), name: "", baseQuantity: 0 }])}>
+              أضف وحدة
+            </Button>
+          </fieldset>
+        )}
 
         {/* الكمية الحالية + الحد الأدنى + موقع الرف + كمية إعادة الطلب */}
         <Field label={`الكمية الحالية (${form.unit})`} required error={errors.quantity} className="col-span-1" hint={scopedStockEdit ? "اضبط رصيد الفرع من شاشة المخزون" : undefined}>

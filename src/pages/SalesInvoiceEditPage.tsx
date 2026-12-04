@@ -4,7 +4,7 @@ import { SalesVatField } from "../features/invoicing/SalesVatField";
 import {salesTotalsView} from "../lib/salesTotals";
 import {financialErrorMessage} from '../lib/moneySafety';
 import {moneyMultiply} from "@partflow/decimal-money";
-import { saleLineCost, pieceCount } from "@partflow/inventory-units";
+import { editedSaleLineCost } from "@partflow/inventory-units";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useBlocker, useNavigate, useParams } from "react-router-dom";
 import { ArrowRight, Plus, Save, Trash2 } from "lucide-react";
@@ -34,7 +34,7 @@ import {
   aggregateSalesPriceType,
   resolveSalesLinePriceType,
   sahlProductPrices,
-  selectSalesLinePrice,
+  selectSalesInvoiceUnit,
 } from "../lib/salesPrice";
 import { useFeatures } from "../lib/useFeatures";
 import { SearchableProductSelect } from "../components/ui/SearchableProductSelect";
@@ -47,6 +47,7 @@ interface LineDraft {
   price: number;
   priceType: SalesPriceType;
   sahlPriceTier?: InvoiceLine["sahlPriceTier"];
+  unitConversion?: InvoiceLine["unitConversion"];
   expiryDate?: string;
 }
 
@@ -56,7 +57,9 @@ function quantityAsBaseUnits(
   product: Product | undefined,
   quantity: number,
   priceType: SalesPriceType,
+  unitConversion?: InvoiceLine["unitConversion"],
 ) {
+  if (unitConversion) return quantity * unitConversion.baseQuantity;
   if (!product?.piecesPerUnit) return quantity;
   return priceType === "retail" ? quantity : quantity * product.piecesPerUnit;
 }
@@ -134,6 +137,7 @@ export function SalesInvoiceEditPage() {
           ? resolveSalesLinePriceType(l, invoicePriceType)
           : invoicePriceType,
         sahlPriceTier: l.sahlPriceTier,
+        unitConversion: l.unitConversion,
         expiryDate: l.expiryDate,
       })) ?? [],
   );
@@ -202,7 +206,7 @@ export function SalesInvoiceEditPage() {
       m.set(
         l.productId,
         (m.get(l.productId) ?? 0) +
-          quantityAsBaseUnits(product, l.quantity, stockPriceType),
+          quantityAsBaseUnits(product, l.quantity, stockPriceType, l.unitConversion),
       );
     });
     return m;
@@ -240,7 +244,7 @@ export function SalesInvoiceEditPage() {
       requestedBaseByProduct.set(
         l.productId,
         (requestedBaseByProduct.get(l.productId) ?? 0) +
-          quantityAsBaseUnits(p, l.quantity, effectiveStockPriceType(l)),
+          quantityAsBaseUnits(p, l.quantity, effectiveStockPriceType(l), l.unitConversion),
       );
     });
     const out: {
@@ -295,6 +299,7 @@ export function SalesInvoiceEditPage() {
           : globalPriceType;
         if (patch.productId !== undefined) {
           next.sahlPriceTier = undefined;
+          next.unitConversion = undefined;
           const p = products.find((x) => x.id === next.productId);
           if (p) next.price = productPrice(p, next.priceType);
         }
@@ -313,7 +318,7 @@ export function SalesInvoiceEditPage() {
       toast.error("أضف بنود الفاتورة");
       return;
     }
-    const invalidIdx = lines.findIndex((l) => !l.productId || l.quantity <= 0);
+    const invalidIdx = lines.findIndex((l) => !l.productId || l.quantity <= 0 || (l.unitConversion && !Number.isSafeInteger(l.quantity)));
     if (invalidIdx >= 0) {
       toast.error(
         `السطر ${invalidIdx + 1}: تأكد من اختيار المنتج وإدخال كمية صحيحة`,
@@ -350,13 +355,12 @@ export function SalesInvoiceEditPage() {
     const invLines: InvoiceLine[] = lines.map((l) => {
       const p = products.find((x) => x.id === l.productId)!;
       const ept = effectiveStockPriceType(l);
-      const isRetailUnit = ept === "retail" && !!p.piecesPerUnit;
-      // FIX-04: Preserve existing costPrice or fall back to current purchase price
+      const isRetailUnit = !l.unitConversion && ept === "retail" && !!p.piecesPerUnit;
       const existingLine = originalLinesById.get(l.id);
-      const oldCost = existingLine?.costPrice;
-      const costPrice = oldCost === undefined ? saleLineCost(p, {isRetailUnit, quantity:l.quantity})
-        : Boolean(existingLine?.isRetailUnit) === isRetailUnit ? oldCost
-        : isRetailUnit ? oldCost / pieceCount(p,true) : oldCost * pieceCount(p,true);
+      const originalUnit = existingLine?.productId === p.id && existingLine.unitConversion?.unitId === l.unitConversion?.unitId &&
+        existingLine.unitConversion?.baseQuantity === l.unitConversion?.baseQuantity ? existingLine.unit : undefined;
+      const customUnit = l.unitConversion && (originalUnit ?? p.additionalUnits?.find(unit => unit.id === l.unitConversion?.unitId)?.name);
+      const costPrice = editedSaleLineCost(p, { isRetailUnit, quantity: l.quantity, unitConversion: l.unitConversion }, existingLine?.productId === p.id ? existingLine : undefined);
       return {
         id: l.id,
         productId: p.id,
@@ -364,11 +368,12 @@ export function SalesInvoiceEditPage() {
         partNumber: p.partNumber,
         partBrand: p.partBrand,
         warrantyMonths: p.warrantyMonths,
-        unit: isRetailUnit ? (p.retailUnit ?? "قطعة") : p.unit,
+        unit: customUnit ?? (isRetailUnit ? (p.retailUnit ?? "قطعة") : p.unit),
         quantity: l.quantity,
         price: l.price,
         priceType: ept,
         sahlPriceTier: l.sahlPriceTier,
+        unitConversion: l.unitConversion,
         costPrice,
         expiryDate: l.expiryDate,
         subtotal: moneyMultiply(l.quantity,l.price),
@@ -633,6 +638,7 @@ export function SalesInvoiceEditPage() {
                     p,
                     l.quantity,
                     ept,
+                    l.unitConversion,
                   );
                   const availableBase = p
                     ? (p.piecesPerUnit
@@ -654,6 +660,7 @@ export function SalesInvoiceEditPage() {
                           otherProduct,
                           ol.quantity,
                           effectiveStockPriceType(ol),
+                          ol.unitConversion,
                         )
                       );
                     }, 0);
@@ -662,12 +669,10 @@ export function SalesInvoiceEditPage() {
                     availableBase - otherDraftBaseQty,
                   );
                   const available = p
-                    ? availableFromBaseUnits(p, remainingBaseForLine, ept)
+                    ? l.unitConversion ? Math.floor(remainingBaseForLine / l.unitConversion.baseQuantity) : availableFromBaseUnits(p, remainingBaseForLine, ept)
                     : 0;
                   const availUnit = p
-                    ? ept === "retail" && p.piecesPerUnit
-                      ? (p.retailUnit ?? "قطعة")
-                      : p.unit
+                    ? l.unitConversion ? originalLinesById.get(l.id)?.unit ?? p.unit : ept === "retail" && p.piecesPerUnit ? (p.retailUnit ?? "قطعة") : p.unit
                     : "";
                   const exceeds = !!p && currentBaseQty > remainingBaseForLine;
                   return (
@@ -687,14 +692,18 @@ export function SalesInvoiceEditPage() {
                         <TD>
                           <Select
                             aria-label={p ? `نوع سعر ${p.name}` : "نوع السعر"}
-                            value={l.sahlPriceTier ?? l.priceType}
+                            value={l.unitConversion ? "unit:" + l.unitConversion.unitId : l.sahlPriceTier ?? l.priceType}
                             onChange={(e) => {
-                              const selection = p && selectSalesLinePrice(p, e.target.value);
+                              const selection = p && selectSalesInvoiceUnit(p, e.target.value);
                               if (selection) updateLine(l.id, selection);
                             }}
                           >
                             <option value="wholesale">جملة</option>
                             <option value="retail">تجزئة</option>
+                            {l.unitConversion && !p?.additionalUnits?.some(unit => unit.id === l.unitConversion?.unitId) && (
+                              <option value={"unit:" + l.unitConversion.unitId}>{originalLinesById.get(l.id)?.unit}</option>
+                            )}
+                            {p?.additionalUnits?.map(unit => <option key={unit.id} value={"unit:" + unit.id}>{unit.name}</option>)}
                             {sahlProductPrices(p).map(({ tier, label }) => <option key={tier} value={tier}>{label}</option>)}
                           </Select>
                         </TD>

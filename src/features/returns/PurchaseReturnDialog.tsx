@@ -1,3 +1,4 @@
+import { lineUnitBaseQuantity, stockBaseUnits } from "@partflow/inventory-units";
 import { financialErrorMessage } from "../../lib/moneySafety";
 import { useState } from "react";
 import { Dialog } from "../../components/ui/Dialog";
@@ -45,7 +46,7 @@ export function PurchaseReturnDialog({
     for (const l of selectedLines) {
       const q = quantities[l.id] || 0;
       const product = products.find((p) => p.id === l.productId);
-      const stock = product ? product.quantity : 0;
+      const stock = product ? stockBaseUnits(product) / lineUnitBaseQuantity(product, l) : 0;
       if (q > stock) {
         toast.error(
           "الرصيد المتاح بالمخزون غير كافٍ للإرجاع",
@@ -63,6 +64,8 @@ export function PurchaseReturnDialog({
         productId: l.productId,
         productName: l.productName,
         unit: l.unit,
+        unitConversion: l.unitConversion,
+        isRetailUnit: l.isRetailUnit,
         quantity: q,
         price: l.price,
         subtotal: q * l.price,

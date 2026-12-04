@@ -12,6 +12,9 @@ export function financialInvoiceCreateError(code?: string): string | undefined {
     invoice_operation_conflict: "استُخدم معرّف عملية الحفظ مع بيانات مختلفة.",
     invoice_receipt_unavailable: "سبق تسجيل العملية، لكن الفاتورة غير متاحة في قاعدة البيانات الحالية.",
     invoice_recovery_failed: "تعذّر استعادة إيصال الفاتورة. أعد المحاولة.",
+    inventory_unit_changed: "تغيّر معامل الوحدة. أعد اختيارها قبل حفظ الفاتورة.",
+    invalid_inventory_unit: "بيانات وحدة الصنف غير صالحة.",
+    invalid_piece_quantity: "أدخل عددًا صحيحًا من العبوات أو القطع.",
     shift_access_denied: "الوردية المحددة لا تخصّك أو لا تتبع فرع الفاتورة. اختر فرع الوردية أو افتح وردية للفرع المطلوب.",
   };
   return code ? messages[code] : undefined;
