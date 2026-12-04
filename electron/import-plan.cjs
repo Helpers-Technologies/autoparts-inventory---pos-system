@@ -35,6 +35,37 @@ function requireValue(value, name) {
   return value;
 }
 
+function catalogIdentityTokens(kind, record) {
+  return [
+    ["code", key(record.code)],
+    ["externalId", key(record.externalId)],
+    ...(kind === "products" ? [["partNumber", key(record.partNumber)], ["barcode", key(record.barcode)]]
+      : kind === "customers" ? [["phone", normalizeCustomerPhone(record.phone)]] : []),
+  ].filter(([, value]) => value).map(([field, value]) => `${field}:${value}`);
+}
+
+function buildCatalogRecord(kind, item, code) {
+  const name = requireValue(item.name, "name");
+  const base = { code, externalId: item.externalId || undefined, name, archived: false };
+  let record;
+  if (kind === "products") {
+    record = { ...base, partNumber: item.partNumber || code, barcode: item.barcode || undefined,
+      oemNumbers: item.oemNumbers?.split(/[,،;|]/).map(value => value.trim()).filter(Boolean) ?? [],
+      partBrand: item.partBrand || undefined, rackLocation: item.rackLocation || undefined,
+      warrantyMonths: number(item.warrantyMonths, { integer: true }) || undefined, qualityGrade: item.qualityGrade || undefined,
+      condition: item.condition === "used" || item.condition === "مستعمل" ? "used" : "new",
+      category: item.category || "عام", unit: item.unit || "قطعة", piecesPerUnit: number(item.piecesPerUnit, { integer: true }) || undefined,
+      purchasePrice: number(item.purchasePrice), wholesalePrice: number(item.wholesalePrice), retailPrice: number(item.retailPrice),
+      quantity: 0, looseQuantity: 0, minStock: number(item.minStock), hasExpiry: false };
+    record.avgCost = item.openingUnitCost ? number(item.openingUnitCost, { required: true }) : record.purchasePrice;
+    if (item.sahlPrice3) record.sahlPrice3 = number(item.sahlPrice3);
+    if (item.sahlPrice4) record.sahlPrice4 = number(item.sahlPrice4);
+  } else {
+    record = { ...base, phone: item.phone || undefined, address: item.address || undefined, notes: item.notes || undefined };
+  }
+  return record;
+}
+
 function buildImportPlan({ sheets, mappings, mode, date, currency, branchMapping, batchId, mergeSahlOpeningStock }, existing, timestamp) {
   if (!["daily", "migration"].includes(mode) || !Array.isArray(mappings) || !mappings.length || mappings.length > sheets.length ||
       typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || new Date(date).toISOString().slice(0, 10) !== date) {
@@ -83,12 +114,7 @@ function buildImportPlan({ sheets, mappings, mode, date, currency, branchMapping
   for (const kind of CATALOG) {
     const keys = new Map();
     let sequence = 1;
-    const tokens = record => [
-      ["code", key(record.code)],
-      ["externalId", key(record.externalId)],
-      ...(kind === "products" ? [["partNumber", key(record.partNumber)], ["barcode", key(record.barcode)]]
-        : kind === "customers" ? [["phone", normalizeCustomerPhone(record.phone)]] : []),
-    ].filter(([, value]) => value).map(([field, value]) => `${field}:${value}`);
+    const tokens = record => catalogIdentityTokens(kind, record);
     for (const record of existing[kind]) {
       if (key(record.code)) records[kind].set(key(record.code), record);
       if (key(record.externalId)) external[kind].set(key(record.externalId), record);
@@ -101,24 +127,7 @@ function buildImportPlan({ sheets, mappings, mode, date, currency, branchMapping
         do { code = `${prefix}-${String(sequence++).padStart(4, "0")}`; } while (keys.has(`code:${key(code)}`));
       }
       requireValue(code, "code");
-      const name = requireValue(item.name, "name");
-      const base = { id: randomUUID(), code, externalId: item.externalId || undefined, name, createdAt: timestamp, archived: false };
-      let record;
-      if (kind === "products") {
-        record = { ...base, partNumber: item.partNumber || code, barcode: item.barcode || undefined,
-          oemNumbers: item.oemNumbers?.split(/[,،;|]/).map(value => value.trim()).filter(Boolean) ?? [],
-          partBrand: item.partBrand || undefined, rackLocation: item.rackLocation || undefined,
-          warrantyMonths: number(item.warrantyMonths, { integer: true }) || undefined, qualityGrade: item.qualityGrade || undefined,
-          condition: item.condition === "used" || item.condition === "مستعمل" ? "used" : "new",
-          category: item.category || "عام", unit: item.unit || "قطعة", piecesPerUnit: number(item.piecesPerUnit, { integer: true }) || undefined,
-          purchasePrice: number(item.purchasePrice), wholesalePrice: number(item.wholesalePrice), retailPrice: number(item.retailPrice),
-          quantity: 0, looseQuantity: 0, minStock: number(item.minStock), hasExpiry: false };
-        record.avgCost = item.openingUnitCost ? number(item.openingUnitCost, { required: true }) : record.purchasePrice;
-        if (item.sahlPrice3) record.sahlPrice3 = number(item.sahlPrice3);
-        if (item.sahlPrice4) record.sahlPrice4 = number(item.sahlPrice4);
-      } else {
-        record = { ...base, phone: item.phone || undefined, address: item.address || undefined, notes: item.notes || undefined };
-      }
+      const record = { id: randomUUID(), ...buildCatalogRecord(kind, item, code), createdAt: timestamp };
       const identities = tokens(record);
       if (identities.some(token => keys.has(token))) throw new Error("duplicate_identity");
       if (kind === "products" && mode === "daily") {
@@ -252,4 +261,4 @@ function buildImportPlan({ sheets, mappings, mode, date, currency, branchMapping
   } };
 }
 
-module.exports = { buildImportPlan, FIELDS };
+module.exports = { buildImportPlan, buildCatalogRecord, catalogIdentityKey: key, catalogIdentityTokens, FIELDS };
