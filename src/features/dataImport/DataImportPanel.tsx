@@ -166,6 +166,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
   const [mysqlPassword, setMysqlPassword] = useState("");
   const [mysqlDatabase, setMysqlDatabase] = useState("sahl1");
   const [catalogReview, setCatalogReview] = useState<SahlCatalogReview>();
+  const [selectedCatalogUpdateKeys, setSelectedCatalogUpdateKeys] = useState<string[]>([]);
   const [mysqlIncludeOpening, setMysqlIncludeOpening] = useState(true);
   const [mysqlIncludeInactive, setMysqlIncludeInactive] = useState(false);
   const [mysqlRememberConnection, setMysqlRememberConnection] = useState(false);
@@ -266,6 +267,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
     setLoaded(undefined);
     setMysqlSourceDatabase(undefined);
     setCatalogReview(undefined);
+    setSelectedCatalogUpdateKeys([]);
     setLoadedDiscoveredNames([]);
     setMysqlDiagnostics(undefined);
     setMappings([]);
@@ -284,6 +286,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
     effectiveMappings: ImportMapping[];
     effectiveBranches: Record<string, string>;
     mergeSahlOpeningStock?: boolean;
+    selectedUpdateKeys?: string[];
     navigateToPreview?: boolean;
   }) => {
     if (!api) return;
@@ -299,6 +302,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
         mappings: params.effectiveMappings,
         branchMapping: params.effectiveBranches,
         ...(params.mergeSahlOpeningStock ? { mergeSahlOpeningStock: true } : {}),
+        ...(params.selectedUpdateKeys?.length ? { selectedUpdateKeys: params.selectedUpdateKeys } : {}),
       });
       if (!result.ok) {
         setPreview(undefined);
@@ -490,6 +494,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
       setMysqlSourceDatabase(result.database);
       if (result.catalogReview) {
         setCatalogReview(result.catalogReview);
+        setSelectedCatalogUpdateKeys([]);
         setMappings(result.suggestedMappings);
         return;
       }
@@ -612,7 +617,10 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
   const activeStoreBlocksOpening = loadedViaMysql && openingBalancesBlocked;
   const availableCatalogMappings = activeStoreBlocksOpening ? catalogOnlyMappings(mappings) : [];
   const branchNames = new Map((receipt?.summary ?? preview?.summary)?.branches.map(branch => [branch.branchId, branch.name]));
-  const hasImportableRows = !!preview && Object.values(preview.summary.counts).some(count => count > 0);
+  const hasImportableRows = !!preview && (
+    Object.values(preview.summary.counts).some(count => count > 0) ||
+    Object.values(preview.summary.updatedCounts ?? {}).some(count => count > 0)
+  );
   const canReview = !busy && hasImportableRows && !!preview && (!preview.errors.length || (previewMode === "daily" && confirmSkipped));
   const chooseSource = mode === "migration" && step === "files" && !sourceSelected;
   const mappedBranches = branchOptions?.branchLabels.map(label => branches[label]).filter(Boolean) ?? [];
@@ -638,6 +646,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
       effectiveMappings: mappings,
       effectiveBranches: branches,
       mergeSahlOpeningStock: merge,
+      selectedUpdateKeys: fromSahlCatalog ? selectedCatalogUpdateKeys : undefined,
       navigateToPreview: true,
     });
   }
@@ -734,6 +743,7 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
       setLoaded(undefined);
       setMysqlSourceDatabase(undefined);
       setCatalogReview(undefined);
+    setSelectedCatalogUpdateKeys([]);
       setLoadedDiscoveredNames([]);
       setMysqlDiagnostics(undefined);
       setFiles([]);
@@ -935,11 +945,29 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
           )}
 
           {fromSahlCatalog && catalogReview && <section aria-label="نتيجة مطابقة سهل" className="space-y-3">
-            <p className="text-sm text-ink-muted">الاعتماد يضيف الأصناف والعملاء الجدد فقط. الفروقات والتعارضات متاحة للمراجعة.</p>
-            <SahlCatalogReviewTable review={catalogReview} fields={fields} issueText={issueText} />
-            {catalogReview.counts.new > 0 && <Button type="button" disabled={busy} onClick={() => void inspect()}>
-              راجع الإضافات للاعتماد
-            </Button>}
+            <p className="text-sm text-ink-muted">يمكنك اعتماد الأصناف والعملاء والموردين الجدد، أو تحديد سجلات مختلفة لتحديث حقولها بعد المراجعة (دون تعديل المخزون أو الأرصدة). التعارضات للعرض فقط.</p>
+            <SahlCatalogReviewTable
+              review={catalogReview}
+              fields={fields}
+              issueText={issueText}
+              selectedUpdateKeys={selectedCatalogUpdateKeys}
+              onToggleUpdateKey={key => setSelectedCatalogUpdateKeys(current =>
+                current.includes(key) ? current.filter(item => item !== key) : [...current, key],
+              )}
+              onSelectAllChanged={() => setSelectedCatalogUpdateKeys(
+                catalogReview.rows.filter(row => row.status === "changed").map(row => row.key ?? `${row.kind}:${row.row}`),
+              )}
+              onClearSelectedUpdates={() => setSelectedCatalogUpdateKeys([])}
+            />
+            {(catalogReview.counts.new > 0 || selectedCatalogUpdateKeys.length > 0) && (
+              <Button type="button" disabled={busy} onClick={() => void inspect()}>
+                {selectedCatalogUpdateKeys.length > 0
+                  ? catalogReview.counts.new > 0
+                    ? "راجع الإضافات والتحديثات للاعتماد"
+                    : "راجع التحديثات للاعتماد"
+                  : "راجع الإضافات للاعتماد"}
+              </Button>
+            )}
           </section>}
 
           {!fromSahlCatalog && <div className={fromSahlDatabase ? "max-w-xl" : "grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(16rem,.5fr)]"}>
@@ -1273,9 +1301,13 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
           {/* Summary KPI strip */}
           <div className="space-y-2 text-sm">
             <p className="font-semibold text-ink">
-              {preview.summary.counts.products ?? 0} منتج · {preview.summary.counts.customers ?? 0} عميل
-              {!fromSahlCatalog && <> · {preview.summary.counts.suppliers ?? 0} مورد</>}
+              {preview.summary.counts.products ?? 0} منتج · {preview.summary.counts.customers ?? 0} عميل · {preview.summary.counts.suppliers ?? 0} مورد
             </p>
+            {preview.summary.updatedCounts && Object.values(preview.summary.updatedCounts).some(c => c > 0) && (
+              <p className="font-semibold text-brand-700 dark:text-brand-300">
+                تحديثات مختارة: {preview.summary.updatedCounts.products ?? 0} منتج · {preview.summary.updatedCounts.customers ?? 0} عميل · {preview.summary.updatedCounts.suppliers ?? 0} مورد
+              </p>
+            )}
             {preview.summary.branches.map(branch => <p className="break-words text-ink-muted" key={branch.branchId}>
               {branch.name} · {branch.stockLines} صف مخزون
               {branch.stockValue !== undefined && <> · قيمة المخزون <bdi>{stockValueDisplay.format(Number(branch.stockValue))} {preview.summary.currency}</bdi></>}
@@ -1297,7 +1329,13 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
 
           {/* Interactive Edit / Delete / Quick-Fix Staging Table when supported by preload */}
           {fromSahlCatalog && catalogReview ? (
-            <SahlCatalogReviewTable review={catalogReview} fields={fields} issueText={issueText} additionsOnly />
+            <SahlCatalogReviewTable
+              review={catalogReview}
+              fields={fields}
+              issueText={issueText}
+              selectedUpdateKeys={selectedCatalogUpdateKeys}
+              additionsOnly
+            />
           ) : api?.getSheetRows && api?.editRows && loaded ? (
             <SahlStagingReviewTable
               api={api}
@@ -1401,11 +1439,13 @@ export function DataImportPanel({ mode = "daily", onDraftChange }: { mode?: Impo
           </div> : preview && <>
             {zeroCostWarning}
             <dl className="space-y-2 rounded-lg border border-line p-3 text-sm">
-              <div className="flex gap-2"><dt className="font-semibold">المسار</dt><dd>{fromSahlCatalog ? "إضافة أصناف وعملاء جدد من سهل" : loadedViaMysql ? "نقل مباشر من قاعدة بيانات سهل (قراءة فقط)" : sahlOnlyParties ? "إضافة عملاء وموردين من سهل" : mode === "daily" ? "استيراد يومي" : "نقل من نظام آخر"}</dd></div>
+              <div className="flex gap-2"><dt className="font-semibold">المسار</dt><dd>{fromSahlCatalog ? "مطابقة وإضافة/تحديث الأصناف والعملاء والموردين من سهل" : loadedViaMysql ? "نقل مباشر من قاعدة بيانات سهل (قراءة فقط)" : sahlOnlyParties ? "إضافة عملاء وموردين من سهل" : mode === "daily" ? "استيراد يومي" : "نقل من نظام آخر"}</dd></div>
               <div className="flex gap-2"><dt className="font-semibold">المصدر</dt><dd>{loadedViaMysql ? <>قاعدة بيانات سهل (MySQL) · <bdi>{mysqlSourceDatabase}</bdi></> : loadedDiscoveredNames.length > 0 ? `${countFormat.format(loadedDiscoveredNames.length)} ملف (مكتشف تلقائياً)` : `${countFormat.format(files.length)} ملف`}</dd></div>
               {previewMode === "migration" && <div className="flex gap-2"><dt className="font-semibold">تاريخ بداية الأرصدة</dt><dd>{formatOpeningDate(preview.summary.date)}</dd></div>}
-              <div className="flex gap-2"><dt className="font-semibold">السجلات</dt><dd>{preview.summary.counts.products ?? 0} منتج · {preview.summary.counts.customers ?? 0} عميل
-              {!fromSahlCatalog && <> · {preview.summary.counts.suppliers ?? 0} مورد</>}</dd></div>
+              <div className="flex gap-2"><dt className="font-semibold">السجلات</dt><dd>{preview.summary.counts.products ?? 0} منتج · {preview.summary.counts.customers ?? 0} عميل · {preview.summary.counts.suppliers ?? 0} مورد</dd></div>
+              {preview.summary.updatedCounts && Object.values(preview.summary.updatedCounts).some(c => c > 0) && (
+                <div className="flex gap-2"><dt className="font-semibold">التحديثات المعتمدة</dt><dd>{preview.summary.updatedCounts.products ?? 0} منتج · {preview.summary.updatedCounts.customers ?? 0} عميل · {preview.summary.updatedCounts.suppliers ?? 0} مورد</dd></div>
+              )}
               {previewMode === "migration" && <div className="flex gap-2"><dt className="font-semibold">الخزينة</dt><dd>{preview.summary.cash} {preview.summary.currency}</dd></div>}
               {!!preview.errors.length && <div className="flex gap-2"><dt className="font-semibold">الصفوف التي ستُتخطّى</dt><dd>{preview.errors.length}</dd></div>}
             </dl>

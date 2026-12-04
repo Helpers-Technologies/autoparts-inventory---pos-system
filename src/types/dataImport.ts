@@ -15,6 +15,7 @@ export type ImportSummary = {
   currency: string;
   date: string;
   counts: Record<string, number>;
+  updatedCounts?: Record<string, number>;
   cash: number;
   branches: { branchId: string; name: string; stockLines: number; stockValue?: string; cash: number; customers: number; suppliers: number }[];
   branchStock?: {
@@ -82,12 +83,14 @@ export type SahlCatalogStatus = "new" | "unchanged" | "changed" | "conflict";
 export type SahlCatalogReview = {
   counts: Record<SahlCatalogStatus, number>;
   rows: {
-    kind: "products" | "customers";
+    key?: string;
+    kind: "products" | "customers" | "suppliers";
     sheet: string;
     row: number;
     code: string;
     externalId: string;
     name: string;
+    destinationId?: string;
     status: SahlCatalogStatus;
     reason?: string;
     changes: { field: string; before: string | number; after: string | number }[];
@@ -137,6 +140,7 @@ export interface DataImportApi {
     mappings: ImportMapping[];
     branchMapping: Record<string, string>;
     mergeSahlOpeningStock?: boolean;
+    selectedUpdateKeys?: string[];
   }): Reply<{
     previewId: string;
     fingerprint: string;

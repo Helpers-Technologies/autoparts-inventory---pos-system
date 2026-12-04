@@ -388,7 +388,6 @@ function transformSahlMysqlRowsToSheets(raw, options = {}) {
       unclassifiedAccounts++;
       continue;
     }
-    if (catalogReconciliation && !isCustomer) continue;
     const idStr = catalogReconciliation ? cleanText(acc.id) : String(num(acc.id));
     const code = accountCode || (catalogReconciliation ? "" : idStr);
     const name = accountTitle || (catalogReconciliation ? "" : isCustomer ? `عميل ${idStr}` : `مورد ${idStr}`);

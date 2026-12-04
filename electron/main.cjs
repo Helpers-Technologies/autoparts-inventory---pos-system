@@ -7266,12 +7266,13 @@ function registerIpc() {
       const inputId = crypto.randomUUID();
       if (catalogReconciliation) {
         const { reconcileSahlCatalog } = require("./sahl-catalog-reconciliation.cjs");
-        const { review, sheets, mappings } = reconcileSahlCatalog(pulled, {
+        const { review, sheets, mappings, updates } = reconcileSahlCatalog(pulled, {
           products: readEffectiveCollection("products"),
           customers: readEffectiveCollection("customers"),
+          suppliers: readEffectiveCollection("suppliers"),
         });
-        if (sheets.length) {
-          importInputs.set(senderId, { inputId, ownerId, sheets, mappings, source: "sahl-catalog" });
+        if (sheets.length || updates.length) {
+          importInputs.set(senderId, { inputId, ownerId, sheets, mappings, updates, source: "sahl-catalog" });
           event.sender.once("destroyed", () => importInputs.delete(senderId));
         }
         return {
@@ -7371,8 +7372,13 @@ function registerIpc() {
     }
     try {
       const { buildImportPlan } = require("./import-plan.cjs");
+      const { buildCatalogUpdatePlan } = require("./sahl-catalog-reconciliation.cjs");
+      let selectedUpdateKeys = [];
       if (input.source === "sahl-catalog") {
         if (command.mode !== "daily") return { ok: false, error: "import_invalid_plan" };
+        selectedUpdateKeys = Array.isArray(command.selectedUpdateKeys)
+          ? [...new Set(command.selectedUpdateKeys.map(k => String(k ?? "").trim()).filter(Boolean))].sort()
+          : [];
         command = { inputId: command.inputId, mode: "daily", date: command.date, mappings: input.mappings, branchMapping: {} };
       }
       const state = importState();
@@ -7381,14 +7387,36 @@ function registerIpc() {
           importCollections.slice(4).some(name => state[name].length))) return { ok: false, error: "import_destination_has_activity" };
       const previewId = crypto.randomUUID(), now = new Date().toISOString();
       const mergeSahlOpeningStock = input.source === "sahl-mysql" && command.mergeSahlOpeningStock === true;
-      const plan = buildImportPlan({
-        ...command, mergeSahlOpeningStock, sheets: input.sheets, currency: settings.currency, batchId: previewId,
-      }, state, now);
+      let plan;
+      if (input.source === "sahl-catalog" && !input.sheets.length) {
+        if (!selectedUpdateKeys.length) return { ok: false, error: "import_empty" };
+        plan = {
+          summary: {
+            currency: settings.currency || "EGP",
+            date: command.date,
+            counts: { products: 0, customers: 0, suppliers: 0 },
+            cash: 0,
+            branches: [],
+            stock: [],
+          },
+          changes: { products: [], customers: [], suppliers: [] },
+          errors: [],
+        };
+      } else {
+        plan = buildImportPlan({
+          ...command, mergeSahlOpeningStock, sheets: input.sheets, currency: settings.currency, batchId: previewId,
+        }, state, now);
+      }
       if (input.source === "sahl-catalog" && plan.errors.length) return { ok: false, error: "import_preview_stale" };
+      if (input.source === "sahl-catalog" && selectedUpdateKeys.length) {
+        const updatePlan = buildCatalogUpdatePlan(input.updates ?? [], selectedUpdateKeys, state, now, plan.changes);
+        plan.updates = updatePlan.updatesByKind;
+        plan.summary = { ...plan.summary, updatedCounts: updatePlan.updatedCounts };
+      }
       const branchLabels = [...new Set(command.mappings.filter(mapping => Number.isInteger(mapping.columns.branch)).flatMap(mapping =>
         input.sheets.find(sheet => sheet.id === mapping.sheetId).rows.slice(1)
           .map(row => String(row.cells[mapping.columns.branch] ?? "").trim()).filter(Boolean)))];
-      const fingerprint = sha256(JSON.stringify([command.mode, command.date, command.mappings, command.branchMapping, mergeSahlOpeningStock, input.sheets]));
+      const fingerprint = sha256(JSON.stringify([command.mode, command.date, command.mappings, command.branchMapping, mergeSahlOpeningStock, input.sheets, selectedUpdateKeys]));
       input.preview = { previewId, fingerprint, mode: command.mode, plan, stateHash: importFingerprint(state, settings) };
       return { ok: true, previewId, fingerprint, summary: plan.summary, errors: plan.errors, branchLabels, branches: state.branches.filter(row => row.active !== false).map(({ id, name }) => ({ id, name })) };
     } catch (error) { return { ok: false, error: error.message || "import_preview_failed" }; }
@@ -7410,7 +7438,9 @@ function registerIpc() {
       if (!preview || preview.previewId !== command.previewId || preview.fingerprint !== command.fingerprint) {
         return { ok: false, error: "import_preview_expired" };
       }
-      if (!Object.values(preview.plan.changes).some(rows => rows.length) ||
+      const hasAdditions = Object.values(preview.plan.changes).some(rows => rows.length);
+      const hasUpdates = Object.values(preview.plan.updates ?? {}).some(rows => rows.length);
+      if ((!hasAdditions && !hasUpdates) ||
           (preview.plan.errors.length && (preview.mode === "migration" || command.confirmSkipped !== true))) {
         return { ok: false, error: "import_unresolved_rows" };
       }
@@ -7442,10 +7472,22 @@ function registerIpc() {
         }
         const timestamp = new Date().toISOString(), rows = {};
         const flat = new Set(["suppliers", "openingBalances"]);
-        for (const [name, additions] of Object.entries(preview.plan.changes)) {
-          if (!additions.length) continue;
-          if (flat.has(name)) rows[`${STORE_PREFIX}${name}`] = JSON.stringify([...state[name], ...additions]);
-          else appendChunkedRows(name, additions, rows);
+        const planUpdates = preview.plan.updates ?? {};
+        const touchedNames = new Set([...Object.keys(preview.plan.changes), ...Object.keys(planUpdates)]);
+        for (const name of touchedNames) {
+          const additions = preview.plan.changes[name] ?? [];
+          const updatesList = planUpdates[name] ?? [];
+          if (!additions.length && !updatesList.length) continue;
+          if (updatesList.length) {
+            const byId = new Map(updatesList.map(item => [item.id, item]));
+            const merged = [...state[name].map(item => byId.get(item.id) ?? item), ...additions];
+            if (flat.has(name)) rows[`${STORE_PREFIX}${name}`] = JSON.stringify(merged);
+            else writeWholeChunkedRows(name, merged, rows);
+          } else if (flat.has(name)) {
+            rows[`${STORE_PREFIX}${name}`] = JSON.stringify([...state[name], ...additions]);
+          } else {
+            appendChunkedRows(name, additions, rows);
+          }
         }
         const receipt = { id: preview.previewId, fingerprint: preview.fingerprint, mode: preview.mode, actorId: session.userId,
           summary: preview.plan.summary, skipped: preview.plan.errors.length, backupName, committedAt: timestamp };

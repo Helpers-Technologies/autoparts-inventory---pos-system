@@ -884,6 +884,27 @@ test("SAHL catalog reconciliation previews safely and applies the same additions
       for (const field of ["products", "customers", "suppliers", "stockMovements", "openingBalances", "cashEntries", "importReceipts"] as const) {
         expect(afterSecondPull[field]).toEqual(applied[field]);
       }
+
+      // PR-14: explicitly approve updating the changed product, verify atomic update + backup + replay
+      await shop.page.getByRole("checkbox", { name: /اعتماد تحديث ITEM-21/ }).check();
+      await button(shop.page, "راجع التحديثات للاعتماد").click();
+      await expect(shop.page.getByText("تحديثات مختارة: 1 منتج · 0 عميل · 0 مورد")).toBeVisible();
+      await button(shop.page, "متابعة للاعتماد").click();
+      await button(shop.page, "اعتماد الدفعة").click();
+      await expect(shop.page.getByText("تم حفظ الدفعة", { exact: true })).toBeVisible();
+      const updatedState = shop.inspect();
+      expect(updatedState.importReceipts).toHaveLength(2);
+      const updateReceipt = updatedState.importReceipts[1];
+      expect(updateReceipt.backupName).toMatch(/^before-import-/);
+      expect(updateReceipt.summary.updatedCounts).toEqual({ products: 1, customers: 0, suppliers: 0 });
+      expect(updatedState.products).toMatchObject([{ code: "ITEM-21", name: "Changed in SAHL", quantity: 0, retailPrice: 108.25 }]);
+      for (const field of ["customers", "suppliers", "stockMovements", "openingBalances", "cashEntries"] as const) {
+        expect(updatedState[field]).toEqual(applied[field]);
+      }
+      const replayUpdate = await shop.page.evaluate(command => window.desktopAPI!.dataImport!.commit(command),
+        { previewId: updateReceipt.id, fingerprint: updateReceipt.fingerprint });
+      expect(replayUpdate).toMatchObject({ ok: true, replayed: true });
+
       expect(mysql.queries.filter(query => / LIMIT 50001$/.test(query))).toHaveLength(6);
       expect(mysql.queries.some(query => /FROM `(?:stores_items|money|banks)`|`(?:balance_in|balance_out)`/.test(query))).toBe(false);
     } finally {
