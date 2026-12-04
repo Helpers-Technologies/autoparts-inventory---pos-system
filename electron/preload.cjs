@@ -30,6 +30,18 @@ contextBridge.exposeInMainWorld("desktopAPI", {
     list: filter => ipcRenderer.invoke("opening-balances:list", filter),
     settle: command => ipcRenderer.invoke("opening-balances:settle", command),
   },
+  installments: {
+    list: filter => ipcRenderer.invoke("installments:list", filter),
+    createSchedule: command => ipcRenderer.invoke("installments:create-schedule", command),
+  },
+  cheques: {
+    list: filter => ipcRenderer.invoke("cheques:list", filter),
+    create: command => ipcRenderer.invoke("cheques:create", command),
+    deposit: command => ipcRenderer.invoke("cheques:deposit", command),
+    clear: command => ipcRenderer.invoke("cheques:clear", command),
+    bounce: command => ipcRenderer.invoke("cheques:bounce", command),
+    cancel: command => ipcRenderer.invoke("cheques:cancel", command),
+  },
   isInternalPrint,
   license: {
     getMachineCode: () => ipcRenderer.invoke("license:get-machine-code"),

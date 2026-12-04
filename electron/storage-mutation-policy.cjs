@@ -7,7 +7,7 @@ const CHUNKED = new Set(["salesInvoices", "purchaseInvoices", "stockMovements", 
 const ARRAYS = new Set([...CHUNKED, "users", "suppliers", "drivers", "stocktakes", "offlineEmployees", "offlineTransactions", "vehicleMakes", "vehicleModels", "vehicleGenerations", "vehicleEngines", "productFitments", "productAlternatives", "customerVehicles", "warrantyClaims", "branches", "branchStocks", "stockTransfers", "priceTiers", "marketingCampaigns", "marketingContactLog", "shippingProviders", "shippingRates", "deliveryOrders"]);
 const OWNER_KEYS = new Set(["users", "settings", "branches", "priceTiers", "offlineEmployees", "offlineTransactions", "shippingProviders", "shippingRates", "marketingCampaigns", "marketingContactLog", "inventory_auto_backup_internal", "inventory_auto_backups_history", "autoPartsStarterCatalogVersion", "vehicleCatalogSchemaVersion"]);
 const PREFS = new Set(["sidebarCollapsed", "sidebarOpenGroup", "dashboardCards", "dashboardSections", "whatsNew_lastSeenVersion"]);
-const IMPORT_COLLECTIONS = new Set(["openingBalances", "openingSettlements", "importReceipts"]);
+const IMPORT_COLLECTIONS = new Set(["openingBalances", "openingSettlements", "importReceipts", "installmentSchedules", "cheques"]);
 for (const name of IMPORT_COLLECTIONS) ARRAYS.add(name);
 const COUNTERS = { nextProductCode: "products", nextSupplierCode: "suppliers", nextCustomerCode: "customers" };
 const RULES = {

@@ -46,6 +46,8 @@ const LAN_ALLOWED_CHANNELS = new Set([
   "query:catalog-detail",
   "query:branch-stock-detail",
   "opening-balances:list",
+  "installments:list",
+  "cheques:list",
   // Atomic & idempotent business mutations
   "sales:create",
   "purchases:create",
@@ -62,6 +64,12 @@ const LAN_ALLOWED_CHANNELS = new Set([
   "storage:remove",
   "storage:financial-mutation-receipt",
   "opening-balances:settle",
+  "installments:create-schedule",
+  "cheques:create",
+  "cheques:deposit",
+  "cheques:clear",
+  "cheques:bounce",
+  "cheques:cancel",
 ]);
 
 /** Channels that mutate business/financial state and trigger SSE revision broadcast. */
@@ -77,6 +85,12 @@ const LAN_MUTATING_CHANNELS = new Set([
   "storage:set-batch",
   "storage:remove",
   "opening-balances:settle",
+  "installments:create-schedule",
+  "cheques:create",
+  "cheques:deposit",
+  "cheques:clear",
+  "cheques:bounce",
+  "cheques:cancel",
 ]);
 
 /** Channels allowed BEFORE a terminal user logs in (bootstrap + auth). */

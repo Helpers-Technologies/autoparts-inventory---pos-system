@@ -54,7 +54,7 @@ function requestFor(command, actor) {
   if (typeof command.operationId !== "string" || !/^[A-Za-z0-9_-]{1,120}$/.test(command.operationId)) throw new Error("invalid_payment_operation_id");
   if (typeof command.amount !== "number" || !Number.isFinite(command.amount) || command.amount <= 0) throw new Error("invalid_money:amount");
   const paymentMethod = command.paymentMethod ?? "cash";
-  if (!["cash", "card", "instapay", "vodafone"].includes(paymentMethod)) throw new Error("payment_method_unavailable");
+  if (!["cash", "card", "instapay", "vodafone", "cheque"].includes(paymentMethod)) throw new Error("payment_method_unavailable");
   if (command.notes !== undefined && typeof command.notes !== "string") throw new Error("invalid_payment_notes");
   return { kind: command.kind, invoiceId: command.invoiceId, amount: command.amount,
     paymentMethod, notes: command.notes?.trim() || "", actorId: actor.id };

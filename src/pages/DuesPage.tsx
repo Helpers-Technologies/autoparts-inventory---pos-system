@@ -1,5 +1,7 @@
 import { CustomerCreditorInfo } from "../components/ui/CustomerCreditorInfo";
 import { OpeningBalancesPanel } from "../features/dataImport/OpeningBalances";
+import { InstallmentsTab } from "../features/installments/InstallmentsTab";
+import { ChequesTab } from "../features/installments/ChequesTab";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
@@ -933,6 +935,8 @@ export function DuesPage() {
           <TabsTrigger value="alerts">تحصيل مبيعات القطع</TabsTrigger>
           <TabsTrigger value="parties">أرصدة العملاء والموردين</TabsTrigger>
           <TabsTrigger value="suppliers">مديونية موردي القطع</TabsTrigger>
+          <TabsTrigger value="installments">جدول الأقساط</TabsTrigger>
+          <TabsTrigger value="cheques">حافظة الشيكات</TabsTrigger>
         </TabsList>
 
         <TabsContent value="alerts">
@@ -1362,6 +1366,14 @@ export function DuesPage() {
               {queryBacked ? <RemotePagination page={purchasePage} pageSize={100} total={purchasesRemote.total} loading={purchasesRemote.loading} onPageChange={setPurchasePage} /> : null}
             </CardBody>
           </Card>
+        </TabsContent>
+
+        <TabsContent value="installments">
+          <InstallmentsTab />
+        </TabsContent>
+
+        <TabsContent value="cheques">
+          <ChequesTab />
         </TabsContent>
       </Tabs>
 

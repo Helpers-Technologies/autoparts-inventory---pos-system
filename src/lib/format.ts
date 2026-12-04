@@ -49,6 +49,7 @@ export const PAYMENT_METHOD_LABELS: Record<string, string> = {
   // what it is rather than after one operator.
   vodafone: "محفظة إلكترونية",
   instapay: "إنستاباي",
+  cheque: "شيك",
   other: "أخرى",
   credit: "رصيد",
 };

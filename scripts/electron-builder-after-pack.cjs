@@ -99,6 +99,7 @@ async function verifyPackagedEntrypoints(asarPath, expectedVersion) {
     "electron/sahl-staging.cjs",
     "electron/lan-cert.cjs",
     "electron/lan-network.cjs",
+    "electron/installments-cheques.cjs",
     "electron/einvoicing/ipc.cjs",
     "electron/einvoicing/service.cjs",
     "electron/einvoicing/eta-eg-provider.cjs",
