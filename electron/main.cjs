@@ -148,14 +148,15 @@ const HW_E2E = process.env.HW_E2E === "1" && !app.isPackaged;
     app.exit(1);
     process.exit(1);
   };
+  const rawFs = require("original-fs");
   const asarPath = path.join(process.resourcesPath, "app.asar");
   const hashPath = path.join(process.resourcesPath, "asar-integrity.sha256");
-  if (!fs.existsSync(asarPath) || !fs.existsSync(hashPath)) {
+  if (!rawFs.existsSync(asarPath) || !rawFs.existsSync(hashPath)) {
     failIntegrity("missing_integrity_manifest");
   }
   let expected;
   try {
-    expected = fs.readFileSync(hashPath, "utf8").trim().toLowerCase();
+    expected = rawFs.readFileSync(hashPath, "utf8").trim().toLowerCase();
   } catch {
     failIntegrity("unreadable_integrity_manifest");
   }
@@ -166,7 +167,7 @@ const HW_E2E = process.env.HW_E2E === "1" && !app.isPackaged;
   try {
     actual = crypto
       .createHash("sha256")
-      .update(fs.readFileSync(asarPath))
+      .update(rawFs.readFileSync(asarPath))
       .digest("hex");
   } catch {
     failIntegrity("unreadable_asar_archive");
