@@ -11,6 +11,7 @@ const LICENSE_TOKEN_KEY = "__license_token";
 const LICENSE_LAST_SEEN_KEY = "__license_last_seen_at";
 const LICENSE_BOUND_HASHES_KEY = "__license_bound_hashes";
 const FINGERPRINT_PROBE_CACHE_KEY = "__fingerprint_probes";
+const LAN_PAIRED_TERMINALS_KEY = "__lan_paired_terminals";
 const AUTH_STATE_KEY = `${STORE_PREFIX}auth`;
 
 // The fingerprint rows decide which machine this install claims to be, so the
@@ -20,6 +21,7 @@ const PROTECTED_KEYS = new Set([
   LICENSE_LAST_SEEN_KEY,
   LICENSE_BOUND_HASHES_KEY,
   FINGERPRINT_PROBE_CACHE_KEY,
+  LAN_PAIRED_TERMINALS_KEY,
   AUTH_STATE_KEY,
 ]);
 

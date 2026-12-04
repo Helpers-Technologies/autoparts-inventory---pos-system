@@ -623,3 +623,7 @@ export function useAutoPartsPro(): AutoPartsProContextValue {
   if (!value) throw new Error("useAutoPartsPro must be used within AutoPartsProProvider");
   return value;
 }
+
+export function useOptionalAutoPartsPro(): AutoPartsProContextValue | null {
+  return useContext(AutoPartsProContext);
+}

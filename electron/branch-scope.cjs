@@ -1,6 +1,7 @@
 "use strict";
 
 function assignedBranchId(user) {
+  if (user?._terminalBranchId) return user._terminalBranchId;
   return user?.role === "owner" ? "" : user?.branchId || "";
 }
 

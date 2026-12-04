@@ -45,7 +45,9 @@ export async function dismissWhatsNewIfPresent(window: Page): Promise<void> {
   await dismissButton.waitFor({ state: "hidden", timeout: 1_500 });
 }
 
-export async function launchElectron(options: { dbPath?: string; rendererUrl?: string } = {}): Promise<ElectronHandle> {
+export async function launchElectron(
+  options: { dbPath?: string; rendererUrl?: string; extraEnv?: Record<string, string>; isolatedProfile?: boolean } = {},
+): Promise<ElectronHandle> {
   const tmpDir = options.dbPath
     ? path.dirname(path.resolve(options.dbPath))
     : path.join(os.tmpdir(), `hw-e2e-${crypto.randomUUID()}`);
@@ -63,6 +65,9 @@ export async function launchElectron(options: { dbPath?: string; rendererUrl?: s
     NODE_ENV: "test",
     HW_E2E: "1",
     HW_E2E_DB_PATH: dbPath,
+    PARTFLOW_LAN_CONFIG_PATH: path.join(tmpDir, "lan-config.json"),
+    PARTFLOW_LAN_CERT_PATH: path.join(tmpDir, "lan-host-cert.json"),
+    ...options.extraEnv,
   };
   if (options.rendererUrl) env.ELECTRON_RENDERER_URL = options.rendererUrl;
   else delete env.ELECTRON_RENDERER_URL;
@@ -71,8 +76,12 @@ export async function launchElectron(options: { dbPath?: string; rendererUrl?: s
   // runtime, not Electron's Node-compatible mode.
   delete env.ELECTRON_RUN_AS_NODE;
 
+  const launchArgs = [path.resolve("electron/main.cjs")];
+  if (options.isolatedProfile) {
+    launchArgs.push(`--user-data-dir=${path.join(tmpDir, "user-data")}`);
+  }
   const app = await electron.launch({
-    args: [path.resolve("electron/main.cjs")],
+    args: launchArgs,
     env: env as Record<string, string>,
   });
 

@@ -278,6 +278,27 @@ contextBridge.exposeInMainWorld("desktopAPI", {
       return () => ipcRenderer.removeListener("updates:blocked", handler);
     },
   },
+  lan: {
+    getStatus: () => ipcRenderer.invoke("lan:get-status"),
+    startHost: (options) => ipcRenderer.invoke("lan:start-host", options),
+    stopHost: () => ipcRenderer.invoke("lan:stop-host"),
+    createPairing: (payload) => ipcRenderer.invoke("lan:create-pairing", payload),
+    listTerminals: () => ipcRenderer.invoke("lan:list-terminals"),
+    revokeTerminal: (terminalId) => ipcRenderer.invoke("lan:revoke-terminal", { terminalId }),
+    pairTerminal: (payload) => ipcRenderer.invoke("lan:pair-terminal", payload),
+    disconnectClient: () => ipcRenderer.invoke("lan:disconnect-client"),
+    reconnectClient: () => ipcRenderer.invoke("lan:reconnect-client"),
+    onStatusChanged: (cb) => {
+      const handler = (_event, status) => cb(status);
+      ipcRenderer.on("lan:status-changed", handler);
+      return () => ipcRenderer.removeListener("lan:status-changed", handler);
+    },
+    onRemoteRevision: (cb) => {
+      const handler = (_event, payload) => cb(payload);
+      ipcRenderer.on("lan:remote-revision", handler);
+      return () => ipcRenderer.removeListener("lan:remote-revision", handler);
+    },
+  },
 });
 
 // Prevent internal file:// paths from appearing in the browser status bar

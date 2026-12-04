@@ -2111,7 +2111,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const user = currentUserRef.current;
     return Boolean(window.desktopAPI && user && localStorage.getItem(invoiceOperationKey(user.id, kind)));
   };
-  async function refreshFinancialState(revision?: number) {
+  const refreshFinancialState = useCallback(async (revision?: number) => {
     if (!await reloadStorageCache()) throw new Error("تعذّر قراءة الأرصدة المحفوظة. أعد المحاولة.");
     if (revision !== undefined && !await window.desktopAPI?.storage.adoptFinancialRevision?.(revision)) {
       throw new Error("تعذّر تأكيد الأرصدة الحالية. أعد المحاولة.");
@@ -2121,7 +2121,42 @@ export function AppProvider({ children }: { children: ReactNode }) {
     loadStoredStateFromDesktop();
     window.dispatchEvent(new Event("autoparts:pro-data-restored"));
     window.dispatchEvent(new CustomEvent("autoparts:sale-committed", { detail: { shippingChanged: true } }));
-  }
+  }, [loadStoredStateFromDesktop]);
+
+  useEffect(() => {
+    const lan = window.desktopAPI?.lan;
+    if (!lan?.onRemoteRevision || !auth.isAuthenticated) return;
+    let timer: number | null = null;
+    let cancelled = false;
+    const unsub = lan.onRemoteRevision((event) => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        void (async () => {
+          const loadedBefore = DEFERRED_COLLECTIONS.filter(
+            (key) => !unloadedDeferredKeysRef.current.has(key),
+          );
+          try {
+            if (event.type === "resync" && !(await window.desktopAPI?.auth.getSession())?.ok) {
+              if (!cancelled) setIsLocked(true);
+              return;
+            }
+            await refreshFinancialState();
+            if (!cancelled && loadedBefore.length > 0) {
+              await hydrateCollections(loadedBefore);
+            }
+          } catch {
+            // Keep UI usable if host is temporarily unreachable
+          }
+        })();
+      }, 350);
+    });
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+      unsub();
+    };
+  }, [auth.isAuthenticated, hydrateCollections, refreshFinancialState]);
   const settleOpeningBalance: import("../types/dataImport").OpeningBalancesApi["settle"] = async (command) => {
     const settle = window.desktopAPI?.openingBalances?.settle;
     if (!settle) return { ok: false, error: "desktop_settlement_unavailable" };

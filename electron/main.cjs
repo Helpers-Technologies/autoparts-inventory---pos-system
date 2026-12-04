@@ -18,6 +18,16 @@ const queryProjection = require("./query-projection.cjs");
 const { assignedBranchId, branchAccessAllowed, requireBranchAccess, selectPostingShift } = require("./branch-scope.cjs");
 const { scopedNames: scopedStorageCollections, branchStorageView, rebaseBranchStorage, projectCommittedRows, projectProductStock } = require("./branch-storage.cjs");
 const { assertBranchStockIntegrity } = require("./branch-stock-integrity.cjs");
+const {
+  DEFAULT_LAN_PORT,
+  LAN_ALLOWED_CHANNELS,
+  LAN_MUTATING_CHANNELS,
+  loadLanConfig,
+  saveLanConfig,
+  createLanHostController,
+  pairWithLanHost,
+  createLanClient,
+} = require("./lan-network.cjs");
 
 const PHASE9_PROFILE_PATH = process.env.PARTFLOW_PHASE9_PROFILE_PATH || "";
 const PHASE14B_CRASH_PATH = process.env.PARTFLOW_PHASE14B_CRASH_PATH || "";
@@ -224,6 +234,7 @@ const BOSTA_CONFIG_KEY = "__integration_bosta_config";
 const BOSTA_API_KEY = "__integration_bosta_api_key";
 const BOSTA_WEBHOOK_HEADER_VALUE = "__integration_bosta_webhook_header_value";
 const BOSTA_WEBHOOK_POLL_TOKEN = "__integration_bosta_webhook_poll_token";
+const LAN_PAIRED_TERMINALS_KEY = "__lan_paired_terminals";
 const BOSTA_API_BASE = "https://app.bosta.co/api/v2";
 const BOSTA_TRACKING_API_BASE = "https://tracking.bosta.co";
 
@@ -298,6 +309,89 @@ let walCheckpointInterval = null; // handle for the periodic WAL flush timer
 let isQuitting = false; // set once shutdown starts so late IPC never re-touches the DB
 let projectionUpgradeWorker = null;
 let projectionUpgradeStatus = { state: "NOT_REQUIRED", percent: 100, processedRecords: 0, totalRecords: 0 };
+
+// ── LAN Multi-Terminal state (ADR 001) ──────────────────────────────────
+let lanMode = "standalone"; // "standalone" | "host" | "client"
+let lanHostController = null;
+let lanClient = null;
+let clientStorageCache = {};
+const ipcHandlerRegistry = new Map();
+let activateLanClientFn = null;
+
+function getLanConfigPath() {
+  if (HW_E2E && process.env.PARTFLOW_LAN_CONFIG_PATH) {
+    return process.env.PARTFLOW_LAN_CONFIG_PATH;
+  }
+  return path.join(app.getPath("userData"), "lan-config.json");
+}
+
+function getLanCertPath() {
+  if (HW_E2E && process.env.PARTFLOW_LAN_CERT_PATH) {
+    return process.env.PARTFLOW_LAN_CERT_PATH;
+  }
+  return path.join(app.getPath("userData"), "lan-host-cert.json");
+}
+
+function getPublicLanStatus() {
+  return {
+    mode: lanMode,
+    host: lanHostController
+      ? lanHostController.getStatus()
+      : {
+          running: false,
+          port: null,
+          bindAddress: null,
+          fingerprint: "",
+          localAddresses: [],
+          onlineCount: 0,
+          terminals: [],
+        },
+    client: lanClient ? lanClient.getStatus() : null,
+  };
+}
+
+function broadcastLanStatus() {
+  const status = getPublicLanStatus();
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send("lan:status-changed", status);
+    }
+  }
+}
+
+function broadcastLanRemoteRevision(payload) {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed() && !win.webContents.isDestroyed()) {
+      win.webContents.send("lan:remote-revision", payload);
+    }
+  }
+}
+
+async function bootstrapLanMode() {
+  try {
+    if (HW_E2E && process.env.PARTFLOW_LAN_HOST_PORT && lanHostController) {
+      const port = Number(process.env.PARTFLOW_LAN_HOST_PORT);
+      if (Number.isInteger(port) && port >= 0 && port <= 65535) {
+        await lanHostController.start({ port, bindAddress: "127.0.0.1" });
+        lanMode = "host";
+        broadcastLanStatus();
+        return;
+      }
+    }
+    const cfg = loadLanConfig(getLanConfigPath(), HW_E2E ? null : safeStorage);
+    if (cfg.mode === "host" && lanHostController) {
+      const port = Number(cfg.host?.port) || DEFAULT_LAN_PORT;
+      const bindAddress = String(cfg.host?.bindAddress || "0.0.0.0");
+      await lanHostController.start({ port, bindAddress });
+      lanMode = "host";
+      broadcastLanStatus();
+    } else if (cfg.mode === "client" && cfg.client && typeof activateLanClientFn === "function") {
+      activateLanClientFn(cfg.client);
+    }
+  } catch (err) {
+    if (HW_E2E) console.error("[lan] bootstrap failed:", err?.message || err);
+  }
+}
 let projectionUpgradePeakRssBytes = 0;
 let einvoicingController = null;
 const printDocumentNames = new Map();
@@ -440,7 +534,16 @@ function canSelectSetupDirectory(event) {
 function getSessionUser(event) {
   const info = getSession(event);
   if (!info) return null;
-  return getUsers().find((user) => user.id === info.userId) || null;
+  const user = getUsers().find((u) => u.id === info.userId) || null;
+  if (!user) return null;
+  const terminalBranchId = event?.lanTerminal?.branchId || "";
+  return terminalBranchId ? { ...user, _terminalBranchId: terminalBranchId } : user;
+}
+
+function getRawSessionUserBySenderId(senderId) {
+  const info = rendererSessions.get(senderId);
+  if (!info) return null;
+  return getUsers().find((u) => u.id === info.userId) || null;
 }
 
 // SECURITY: server-side authorization for a permission module. Mirrors the
@@ -5620,6 +5723,47 @@ function printRoute(route) {
 }
 
 function registerIpc() {
+  // ── LAN Multi-Terminal IPC Registry & Client-Mode Proxy (ADR 001) ───
+  const rawIpcHandle = ipcMain.handle.bind(ipcMain);
+  let _lanRevisionGetter = () => 0;
+  ipcMain.handle = (channel, handler) => {
+    ipcHandlerRegistry.set(channel, handler);
+    return rawIpcHandle(channel, async (event, ...args) => {
+      if (lanMode === "client" && lanClient && LAN_ALLOWED_CHANNELS.has(channel)) {
+        const client = lanClient;
+        const result = await client.invoke(channel, args);
+        if (client !== lanClient) throw new Error("lan_client_changed");
+        if (channel === "storage:get-batch" && result && typeof result === "object") {
+          clientStorageCache = { ...result };
+        } else if (channel === "storage:set" && result && typeof args[0] === "string") {
+          clientStorageCache[args[0]] = String(args[1] ?? "");
+        } else if (channel === "storage:set-batch" && result && args[0] && typeof args[0] === "object") {
+          if (result.ok !== false) {
+            for (const [k, v] of Object.entries(args[0])) {
+              clientStorageCache[k] = String(v ?? "");
+            }
+          }
+        } else if (channel === "storage:remove" && result && typeof args[0] === "string") {
+          delete clientStorageCache[args[0]];
+        } else if (channel === "auth:logout") {
+          clientStorageCache = {};
+        }
+        return result;
+      }
+
+      const revBefore = _lanRevisionGetter();
+      const result = await handler(event, ...args);
+      if (
+        lanMode === "host" &&
+        lanHostController &&
+        (LAN_MUTATING_CHANNELS.has(channel) || _lanRevisionGetter() !== revBefore)
+      ) {
+        lanHostController.broadcastRevision({ channel, sourceTerminalId: "host" });
+      }
+      return result;
+    });
+  };
+
   // ── SECURITY: Validate storage keys exposed to the renderer ─────────
   const {
     isRendererStorageKey,
@@ -5650,6 +5794,7 @@ function registerIpc() {
   }
 
   let financialRevision = 0;
+  _lanRevisionGetter = () => financialRevision;
   const rendererFinancialRevisions = new Map();
   ipcMain.handle("storage:adopt-financial-revision", (event, revision) => {
     if (!getSessionUser(event) || revision !== financialRevision) return false;
@@ -5769,7 +5914,18 @@ function registerIpc() {
     // During shutdown the DB is closed; a late synchronous read (fired while the
     // renderer unloads) must not reopen or touch it — answer null instead of
     // throwing an uncaught exception in the main process.
-    if (isQuitting || !db) {
+    if (isQuitting) {
+      event.returnValue = null;
+      return;
+    }
+    if (lanMode === "client" && lanClient) {
+      event.returnValue =
+        typeof key === "string" && Object.hasOwn(clientStorageCache, key)
+          ? clientStorageCache[key]
+          : null;
+      return;
+    }
+    if (!db) {
       event.returnValue = null;
       return;
     }
@@ -9093,6 +9249,179 @@ function registerIpc() {
       }
     },
   });
+
+  // ── LAN Multi-Terminal Controller & Management IPC (ADR 001) ───────────
+  lanHostController = createLanHostController({
+    certPath: getLanCertPath(),
+    safeStorage: HW_E2E ? null : safeStorage,
+    readTerminals: () => readJsonKey(LAN_PAIRED_TERMINALS_KEY, []),
+    writeTerminals: (list) => {
+      storageSet(LAN_PAIRED_TERMINALS_KEY, JSON.stringify(list));
+      broadcastLanStatus();
+    },
+    invokeHandler: async (channel, syntheticEvent, args) => {
+      const fn = ipcHandlerRegistry.get(channel);
+      if (!fn) throw new Error(`lan_handler_missing:${channel}`);
+      return fn(syntheticEvent, ...args);
+    },
+    getSessionUserBySenderId: getRawSessionUserBySenderId,
+    clearSenderSession: (senderId) => {
+      rendererSessions.delete(senderId);
+      rendererFinancialRevisions.delete(senderId);
+      revokeSenderChallenges(senderId);
+    },
+    getFinancialRevision: () => financialRevision,
+    getShopName: () => {
+      const s = readJsonKey(`${STORE_PREFIX}settings`, {});
+      return s?.companyName || "PartFlow";
+    },
+    getAppVersion: () => app.getVersion(),
+    onRevisionBroadcast: (payload) => {
+      if (payload.sourceTerminalId && payload.sourceTerminalId !== "host") {
+        broadcastLanRemoteRevision(payload);
+      }
+    },
+  });
+
+  activateLanClientFn = (clientConfig) => {
+    if (lanClient) {
+      lanClient.stop();
+      lanClient = null;
+    }
+    clientStorageCache = {};
+    lanMode = "client";
+    lanClient = createLanClient(clientConfig, {
+      onStatusChange: () => broadcastLanStatus(),
+      onRevision: (payload) => broadcastLanRemoteRevision(payload),
+      onRevoked: () => {
+        clientStorageCache = {};
+        broadcastLanStatus();
+      },
+    });
+    lanClient.connectEvents();
+    broadcastLanStatus();
+  };
+
+  ipcMain.handle("lan:get-status", (event) => {
+    const status = getPublicLanStatus();
+    if (!hasOwnerSession(event) && status.host) {
+      status.host = { ...status.host, terminals: [] };
+    }
+    return { ok: true, ...status };
+  });
+
+  ipcMain.handle("lan:start-host", async (event, options = {}) => {
+    if (!hasOwnerSession(event)) return { ok: false, error: "not_authorized" };
+    if (lanMode === "client") {
+      return { ok: false, error: "lan_client_active_disconnect_first" };
+    }
+    const rawPort = options?.port !== undefined ? Number(options.port) : DEFAULT_LAN_PORT;
+    const minPort = HW_E2E ? 0 : 1024;
+    if (!Number.isInteger(rawPort) || rawPort < minPort || rawPort > 65535) {
+      return { ok: false, error: "lan_invalid_port" };
+    }
+    const bindAddress = String(options?.bindAddress || "0.0.0.0").trim() || "0.0.0.0";
+    try {
+      const res = await lanHostController.start({ port: rawPort, bindAddress });
+      lanMode = "host";
+      if (options?.persist !== false) {
+        saveLanConfig(
+          getLanConfigPath(),
+          { mode: "host", host: { port: res.port, bindAddress: res.bindAddress } },
+          HW_E2E ? null : safeStorage,
+        );
+      }
+      broadcastLanStatus();
+      return { ok: true, ...getPublicLanStatus() };
+    } catch (err) {
+      return { ok: false, error: err?.code === "EADDRINUSE" ? "lan_port_in_use" : err?.message || "lan_host_start_failed" };
+    }
+  });
+
+  ipcMain.handle("lan:stop-host", async (event) => {
+    if (!hasOwnerSession(event)) return { ok: false, error: "not_authorized" };
+    try {
+      await lanHostController.stop();
+      if (lanMode === "host") lanMode = "standalone";
+      saveLanConfig(getLanConfigPath(), { mode: "standalone" }, HW_E2E ? null : safeStorage);
+      broadcastLanStatus();
+      return { ok: true, ...getPublicLanStatus() };
+    } catch (err) {
+      return { ok: false, error: err?.message || "lan_host_stop_failed" };
+    }
+  });
+
+  ipcMain.handle("lan:create-pairing", (event, payload = {}) => {
+    if (!hasOwnerSession(event)) return { ok: false, error: "not_authorized" };
+    const user = getSessionUser(event);
+    return lanHostController.createPairing({
+      label: payload?.label,
+      branchId: payload?.branchId,
+      advertiseHost: payload?.advertiseHost,
+      createdByUserId: user?.id || "",
+    });
+  });
+
+  ipcMain.handle("lan:list-terminals", (event) => {
+    if (!hasOwnerSession(event)) return { ok: false, error: "not_authorized" };
+    return { ok: true, terminals: lanHostController.listTerminals() };
+  });
+
+  ipcMain.handle("lan:revoke-terminal", (event, payload = {}) => {
+    if (!hasOwnerSession(event)) return { ok: false, error: "not_authorized" };
+    const terminalId = String(payload?.terminalId || "").trim();
+    if (!terminalId) return { ok: false, error: "lan_terminal_not_found" };
+    const user = getSessionUser(event);
+    const res = lanHostController.revokeTerminal(terminalId, user?.id || "");
+    broadcastLanStatus();
+    return res;
+  });
+
+  ipcMain.handle("lan:pair-terminal", async (event, payload = {}) => {
+    if (lanMode === "host") {
+      return { ok: false, error: "lan_host_active_stop_first" };
+    }
+    const pairingToken = String(payload?.pairingToken || "").trim();
+    const label = String(payload?.label || "").trim();
+    if (!pairingToken) return { ok: false, error: "lan_invalid_pairing_token" };
+    if (!HW_E2E && !safeStorage.isEncryptionAvailable()) return { ok: false, error: "lan_safe_storage_unavailable" };
+    try {
+      const paired = await pairWithLanHost({ pairingToken, label });
+      saveLanConfig(
+        getLanConfigPath(),
+        { mode: "client", client: paired },
+        HW_E2E ? null : safeStorage,
+      );
+      rendererSessions.clear();
+      rendererFinancialRevisions.clear();
+      activateLanClientFn(paired);
+      return { ok: true, ...getPublicLanStatus() };
+    } catch (err) {
+      return { ok: false, error: err?.message || "lan_pairing_failed" };
+    }
+  });
+
+  ipcMain.handle("lan:disconnect-client", () => {
+    if (lanClient) {
+      lanClient.stop();
+      lanClient = null;
+    }
+    clientStorageCache = {};
+    if (lanMode === "client") lanMode = "standalone";
+    saveLanConfig(getLanConfigPath(), { mode: "standalone" }, HW_E2E ? null : safeStorage);
+    rendererSessions.clear();
+    rendererFinancialRevisions.clear();
+    broadcastLanStatus();
+    return { ok: true, ...getPublicLanStatus() };
+  });
+
+  ipcMain.handle("lan:reconnect-client", () => {
+    if (lanMode !== "client" || !lanClient) {
+      return { ok: false, error: "lan_not_client_mode" };
+    }
+    lanClient.connectEvents();
+    return { ok: true, ...getPublicLanStatus() };
+  });
 }
 
 app.whenReady().then(() => {
@@ -9124,6 +9453,7 @@ app.whenReady().then(() => {
 
   registerIpc();
   openDatabase();
+  void bootstrapLanMode();
 
   // Start heartbeat API polling
   void checkLicenseOnline();
@@ -9165,6 +9495,13 @@ app.on("window-all-closed", () => {
 
 app.on("before-quit", () => {
   isQuitting = true;
+  if (lanClient) {
+    try { lanClient.stop(); } catch { /* ignore */ }
+    lanClient = null;
+  }
+  if (lanHostController) {
+    void lanHostController.stop().catch(() => {});
+  }
   if (projectionUpgradeWorker) void interruptProjectionUpgrade();
   // Install-on-quit: if a downloaded update is pending and the user opted in,
   // trigger the installer now so the machine restarts into the new version.
