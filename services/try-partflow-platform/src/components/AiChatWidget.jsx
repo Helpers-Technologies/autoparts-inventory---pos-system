@@ -8,6 +8,34 @@ const QUICK_PROMPTS = [
   "هل السيستم شغال أوفلاين من غير نت؟",
 ];
 
+/** Safely renders `**bold**` segments cleanly without showing literal `*` stars. */
+function FormattedChatText({ text }) {
+  const lines = String(text || "").split("\n");
+  return (
+    <div className="space-y-1.5">
+      {lines.map((line, lineIdx) => {
+        const trimmed = line.trim();
+        if (!trimmed) return null;
+        const parts = trimmed.split(/(\*\*[^*]+\*\*)/g);
+        return (
+          <p key={lineIdx} className="leading-relaxed">
+            {parts.map((part, pIdx) => {
+              if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+                return (
+                  <strong key={pIdx} className="font-extrabold text-white">
+                    {part.slice(2, -2)}
+                  </strong>
+                );
+              }
+              return <React.Fragment key={pIdx}>{part.replace(/\*/g, "")}</React.Fragment>;
+            })}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function AiChatWidget({ onOpenDownload }) {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
@@ -113,13 +141,13 @@ export default function AiChatWidget({ onOpenDownload }) {
             {messages.map((m, idx) => (
               <div key={idx} className={`flex flex-col ${m.role === "user" ? "items-start" : "items-end"}`}>
                 <div
-                  className={`max-w-[88%] whitespace-pre-line rounded-2xl px-3.5 py-2.5 leading-relaxed ${
+                  className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 leading-relaxed ${
                     m.role === "user"
                       ? "bg-blue-600 text-white"
                       : "border border-white/10 bg-white/[0.06] text-slate-100"
                   }`}
                 >
-                  {m.text}
+                  <FormattedChatText text={m.text} />
                 </div>
 
                 {/* Video cards attached by the AI */}

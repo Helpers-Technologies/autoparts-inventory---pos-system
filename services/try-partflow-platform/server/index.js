@@ -395,8 +395,8 @@ export async function createApp(options = {}) {
           contents: `${conversationText}${videoHint}`,
           config: {
             systemInstruction: PARTFLOW_SYSTEM_PROMPT,
-            temperature: 0.35,
-            maxOutputTokens: 450,
+            temperature: 0.2,
+            maxOutputTokens: 200,
           },
         });
         reply = response.text?.trim() || "";
@@ -415,8 +415,8 @@ export async function createApp(options = {}) {
           },
           body: JSON.stringify({
             model: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
-            temperature: 0.35,
-            max_tokens: 450,
+            temperature: 0.2,
+            max_tokens: 200,
             messages: [
               { role: "system", content: PARTFLOW_SYSTEM_PROMPT },
               ...history.map((h) => ({
@@ -426,7 +426,7 @@ export async function createApp(options = {}) {
               { role: "user", content: `${message}${videoHint}` },
             ],
           }),
-          signal: AbortSignal.timeout(12000),
+          signal: AbortSignal.timeout(10000),
         });
         const groqData = await groqRes.json().catch(() => null);
         reply = groqData?.choices?.[0]?.message?.content?.trim() || "";
@@ -436,13 +436,16 @@ export async function createApp(options = {}) {
     }
 
     if (!reply) {
-      // Deterministic grounded fallback when GEMINI_API_KEY is not configured yet
+      // Concise grounded fallback when AI is unavailable
       reply =
-        "أهلًا بيك في **PartFlow 11.0 من DarTech**! النظام شغال أوفلاين بالكامل لـ Windows 10/11 ومصمم مخصوص لمحلات قطع غيار السيارات.\n" +
-        "• الباقات تبدأ من **Starter بـ 4,900 ج.م/سنة** (13.4 ج.م/يوم) أو مدى الحياة 11,900 ج.م.\n" +
-        "• باقة **Pro الأكثر طلبًا ⭐** بـ 8,900 ج.م/سنة أو مدى الحياة 21,900 ج.م (تشمل كتالوج 352 ماركة وبدائل القطع والأقساط والشيكات و3 كاشير LAN).\n" +
-        "تقدر تحمّل النسخة التجريبية المجانية دلوقتي من الصفحة وتجرب كل الباقات بنفسك، أو تكلمنا واتساب على 01118445625!";
+        "أهلًا بيك في PartFlow 11.0 من دار تيك! النظام شغال أوفلاين لمحلات قطع الغيار والباقات بتبدأ من 4,900 ج.م/سنة (أو 11,900 مدى الحياة).\nتحب تحمل النسخة التجريبية المجانية ولا تسألني عن ميزة معينة؟";
     }
+
+    // Normalize list markers (* item -> • item) and clean stray unmatched asterisks
+    reply = reply
+      .replace(/^\s*\*\s+/gm, "• ")
+      .replace(/^\s*-\s+/gm, "• ")
+      .replace(/\*{3,}/g, "**");
 
     await db.logChat({ sessionId, userMessage: message, botReply: reply, suggestedTier });
 
