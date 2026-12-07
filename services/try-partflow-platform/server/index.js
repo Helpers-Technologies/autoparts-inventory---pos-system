@@ -27,6 +27,22 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, "..", "dist");
 
+// Load local `.env` automatically if present (zero extra dependencies)
+(function loadLocalEnv() {
+  const envPath = path.resolve(__dirname, "..", ".env");
+  if (!fs.existsSync(envPath)) return;
+  const lines = fs.readFileSync(envPath, "utf8").split(/\r?\n/);
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const eq = trimmed.indexOf("=");
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    const val = trimmed.slice(eq + 1).trim().replace(/^["']|["']$/g, "");
+    if (key && !(key in process.env)) process.env[key] = val;
+  }
+})();
+
 function normalizeEgyptianPhone(raw) {
   const digits = String(raw || "").replace(/[^\d+]/g, "");
   if (/^01[0125]\d{8}$/.test(digits)) return digits;
@@ -79,7 +95,12 @@ export async function createApp(options = {}) {
   const chatLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 50, standardHeaders: true, legacyHeaders: false });
 
   app.get("/api/health", (_req, res) => {
-    res.json({ ok: true, db: db.kind, service: "try-partflow-platform" });
+    res.json({
+      ok: true,
+      db: db.kind,
+      service: "try-partflow-platform",
+      aiEnabled: Boolean(process.env.GEMINI_API_KEY),
+    });
   });
 
   // ── 1. Lead Capture & Download Funnel ────────────────────────────────
