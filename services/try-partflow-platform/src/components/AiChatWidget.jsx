@@ -82,6 +82,7 @@ export default function AiChatWidget({ onOpenDownload }) {
           role: "bot",
           text: data.reply || "حصلت مشكلة مؤقتة — تقدر تكلمنا فورًا على واتساب 01118445625.",
           videos: Array.isArray(data.videos) ? data.videos : [],
+          capturedLead: data.capturedLead || null,
           whatsappUrl: data.whatsappUrl || "https://wa.me/201118445625",
         },
       ]);
@@ -152,6 +153,35 @@ export default function AiChatWidget({ onOpenDownload }) {
                 >
                   <FormattedChatText text={m.text} />
                 </div>
+
+                {/* Instant Trial Code & Download Card when a valid 11-digit phone is captured */}
+                {m.role === "bot" && m.capturedLead && (
+                  <div className="mt-2 w-[88%] rounded-2xl border border-emerald-400/40 bg-emerald-950/40 p-3 text-[11px]">
+                    <div className="font-extrabold text-emerald-300">✓ تم تسجيل رقمك ({m.capturedLead.phone}) بنجاح</div>
+                    <div className="mt-1.5 flex items-center justify-between rounded-xl bg-slate-950/70 px-3 py-2">
+                      <span className="text-slate-400">كود التجربة:</span>
+                      <span className="font-mono text-sm font-black text-cyan-300" dir="ltr">
+                        {m.capturedLead.trialCode}
+                      </span>
+                    </div>
+                    <div className="mt-2 grid grid-cols-2 gap-1.5">
+                      <a
+                        href={m.capturedLead.downloadUrl}
+                        className="rounded-lg bg-blue-600 px-2 py-1.5 text-center font-black text-white hover:bg-blue-500"
+                      >
+                        تحميل للكمبيوتر
+                      </a>
+                      <a
+                        href={m.capturedLead.directWhatsappUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="rounded-lg bg-emerald-500 px-2 py-1.5 text-center font-black text-slate-950 hover:bg-emerald-400"
+                      >
+                        استلم على واتساب الآن
+                      </a>
+                    </div>
+                  </div>
+                )}
 
                 {/* Video cards attached by the AI */}
                 {m.role === "bot" && m.videos && m.videos.length > 0 && (

@@ -23,6 +23,7 @@ import {
   buildWhatsappHandoffUrl,
   matchRelevantVideos,
 } from "./knowledge-base.js";
+import { notifyNewLead } from "./notifier.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, "..", "dist");
@@ -138,6 +139,7 @@ export async function createApp(options = {}) {
         email: parsed.data.email || null,
         trialCode,
       });
+      void notifyNewLead(lead, { source: "download_form" });
     }
 
     const downloadUrl = `/api/download/latest?code=${encodeURIComponent(lead.trialCode)}`;
@@ -375,33 +377,55 @@ export async function createApp(options = {}) {
     const suggestedTier = matchedVideos[0]?.planTier || "pro";
     let reply = "";
 
-    // In-chat Lead Capture: automatically detect Egyptian mobile numbers dropped in chat!
+    // In-chat Lead Capture: validate exact 11-digit Egyptian mobile number!
     let capturedLead = null;
-    const phoneMatch = message.match(/(?:\+?2)?(01[0125]\d{8})/);
-    if (phoneMatch) {
-      const cleanPhone = phoneMatch[1];
-      let lead = await db.findLeadByPhone(cleanPhone);
-      if (!lead) {
-        lead = await db.createLead({
-          name: "عميل من الشات الذكي",
-          phone: cleanPhone,
-          email: null,
-          shopName: "استفسار مبيعات عبر الشات",
-          businessType: "قطع غيار سيارات",
-          deviceType: "desktop",
-          utmSource: "ai-chat-closer",
-          utmCampaign: suggestedTier,
-          trialCode: generateTrialCode(),
-        });
+    let invalidPhoneDetected = false;
+    const digitsOnlyRuns = message.match(/\+?\d[\d\s-]{7,14}\d/g) || [];
+    for (const run of digitsOnlyRuns) {
+      const normalized = normalizeEgyptianPhone(run);
+      if (normalized) {
+        let lead = await db.findLeadByPhone(normalized);
+        if (!lead) {
+          lead = await db.createLead({
+            name: "عميل من الشات الذكي",
+            phone: normalized,
+            email: null,
+            shopName: "استفسار مبيعات عبر الشات",
+            businessType: "قطع غيار سيارات",
+            deviceType: "desktop",
+            utmSource: "ai-chat-closer",
+            utmCampaign: suggestedTier,
+            trialCode: generateTrialCode(),
+          });
+          void notifyNewLead(lead, { source: "ai_chat" });
+        }
+        capturedLead = {
+          phone: normalized,
+          trialCode: lead.trialCode,
+          downloadUrl: `/api/download/latest?code=${encodeURIComponent(lead.trialCode)}`,
+          directWhatsappUrl: `https://wa.me/${DARTECH_WHATSAPP}?text=${encodeURIComponent(
+            `السلام عليكم — سجلت رقمي (${normalized}) في شات PartFlow\nكود التجربة: ${lead.trialCode}\nابعتولي رابط التحميل`,
+          )}`,
+        };
+        break;
+      } else {
+        const cleanDigits = run.replace(/\D/g, "");
+        if (cleanDigits.startsWith("01") || cleanDigits.startsWith("201")) {
+          invalidPhoneDetected = true;
+        }
       }
-      capturedLead = { phone: cleanPhone, trialCode: lead.trialCode };
     }
 
     const apiKey = process.env.GEMINI_API_KEY;
     const groqKey = process.env.GROQ_API_KEY;
+    const hasAutoWhatsapp = Boolean(process.env.WHATSAPP_CLOUD_TOKEN && process.env.WHATSAPP_PHONE_NUMBER_ID);
     const leadHint = capturedLead
-      ? `\n\n[معلومة داخلية: العميل كتب رقمه (${capturedLead.phone}) وتم تسجيله تلقائيًا في المبيعات وكود تجربته المجانية هو ${capturedLead.trialCode}. اشكره بحرارة في سطرين، أعطه كود التجربة ${capturedLead.trialCode}، وطمّنه إن فريق مبيعات دار تيك هيتواصل معاه على الواتساب فورًا!]`
-      : "";
+      ? hasAutoWhatsapp
+        ? `\n\n[معلومة داخلية: تم تسجيل رقم العميل الصحيح (${capturedLead.phone}) وإرسال رسالة واتساب تلقائية له، وكود تجربته هو ${capturedLead.trialCode}. اشكره باختصار واعرض له كود التجربة.]`
+        : `\n\n[معلومة داخلية: تم حفظ رقم العميل (${capturedLead.phone}) في نظام مبيعات دار تيك وكود تجربته المجانية هو ${capturedLead.trialCode}. اشكره باختصار، اعرض له الكود ${capturedLead.trialCode}، وقوله يضغط زر التحميل أو زر الواتساب اللي ظهر تحت الرسالة فورًا للاستلام السريع — وماتقولش "اتبعتلك دلوقتي على الواتساب" لأن فريق المبيعات هيكلمه بنفسه.]`
+      : invalidPhoneDetected
+        ? `\n\n[معلومة داخلية مهمة جدًا: الرقم اللي كتبه العميل غير مكتمل أو غلط (رقم الموبايل المصري لازم يكون 11 رقم بيبدأ بـ 010 أو 011 أو 012 أو 015). ممنوع تقول "تم تسجيل رقمك"! نبّهه بلطف يراجع الرقم ويكتبه 11 رقم كامل عشان نسجله ونطلعله كود التجربة فورًا.]`
+        : "";
     const videoHint =
       matchedVideos.length > 0
         ? `\n\n[فيديوهات متاحة سيراها العميل أسفل ردك تلقائيًا: ${matchedVideos.map((v) => v.titleAr).join(" | ")} — أشر لها باختصار.]`
