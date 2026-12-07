@@ -99,7 +99,7 @@ export async function createApp(options = {}) {
       ok: true,
       db: db.kind,
       service: "try-partflow-platform",
-      aiEnabled: Boolean(process.env.GEMINI_API_KEY),
+      aiEnabled: Boolean(process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY),
     });
   });
 
@@ -376,19 +376,20 @@ export async function createApp(options = {}) {
     let reply = "";
 
     const apiKey = process.env.GEMINI_API_KEY;
+    const groqKey = process.env.GROQ_API_KEY;
+    const videoHint =
+      matchedVideos.length > 0
+        ? `\n\n[فيديوهات متاحة سيراها العميل أسفل ردك تلقائيًا: ${matchedVideos.map((v) => v.titleAr).join(" | ")} — أشر لها باختصار.]`
+        : "";
+    const conversationText = [
+      ...history.map((h) => `${h.role === "user" ? "العميل" : "المساعد"}: ${String(h.text || "").slice(0, 400)}`),
+      `العميل: ${message}`,
+    ].join("\n");
+
     if (apiKey) {
       try {
         const ai = new GoogleGenAI({ apiKey });
         const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
-        const videoHint =
-          matchedVideos.length > 0
-            ? `\n\n[فيديوهات متاحة سيراها العميل أسفل ردك تلقائيًا: ${matchedVideos.map((v) => v.titleAr).join(" | ")} — أشر لها باختصار.]`
-            : "";
-        const conversationText = [
-          ...history.map((h) => `${h.role === "user" ? "العميل" : "المساعد"}: ${String(h.text || "").slice(0, 400)}`),
-          `العميل: ${message}`,
-        ].join("\n");
-
         const response = await ai.models.generateContent({
           model,
           contents: `${conversationText}${videoHint}`,
@@ -401,6 +402,36 @@ export async function createApp(options = {}) {
         reply = response.text?.trim() || "";
       } catch (err) {
         console.error("[chat/gemini]", err?.message || err);
+      }
+    }
+
+    if (!reply && groqKey) {
+      try {
+        const groqRes = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${groqKey}`,
+          },
+          body: JSON.stringify({
+            model: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
+            temperature: 0.35,
+            max_tokens: 450,
+            messages: [
+              { role: "system", content: PARTFLOW_SYSTEM_PROMPT },
+              ...history.map((h) => ({
+                role: h.role === "user" ? "user" : "assistant",
+                content: String(h.text || "").slice(0, 400),
+              })),
+              { role: "user", content: `${message}${videoHint}` },
+            ],
+          }),
+          signal: AbortSignal.timeout(12000),
+        });
+        const groqData = await groqRes.json().catch(() => null);
+        reply = groqData?.choices?.[0]?.message?.content?.trim() || "";
+      } catch (err) {
+        console.error("[chat/groq]", err?.message || err);
       }
     }
 
