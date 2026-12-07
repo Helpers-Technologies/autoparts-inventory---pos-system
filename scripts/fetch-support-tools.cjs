@@ -22,9 +22,22 @@ const SOURCES = [
   },
   {
     name: "rustdesk.exe",
-    url: "https://github.com/rustdesk/rustdesk/releases/latest/download/rustdesk-1.3.8-x86_64.exe",
+    githubRepo: "rustdesk/rustdesk",
+    assetPattern: /rustdesk-.*-x86_64\.exe$/i,
   },
 ];
+
+async function resolveGithubAssetUrl(repo, pattern) {
+  const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+    headers: { Accept: "application/vnd.github+json", "User-Agent": "PartFlow-Builder" },
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) throw new Error(`GitHub API HTTP ${res.status}`);
+  const data = await res.json();
+  const asset = (data.assets || []).find((a) => pattern.test(a.name));
+  if (!asset?.browser_download_url) throw new Error(`No matching asset in ${repo}`);
+  return asset.browser_download_url;
+}
 
 async function downloadFile(url, dest) {
   const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(60000) });
@@ -44,7 +57,8 @@ async function downloadFile(url, dest) {
     }
     try {
       console.log(`Downloading ${item.name}...`);
-      const bytes = await downloadFile(item.url, dest);
+      const url = item.githubRepo ? await resolveGithubAssetUrl(item.githubRepo, item.assetPattern) : item.url;
+      const bytes = await downloadFile(url, dest);
       console.log(`✓ Downloaded ${item.name} (${(bytes / 1024 / 1024).toFixed(1)} MB)`);
     } catch (err) {
       console.warn(`! Could not auto-download ${item.name}: ${err.message}`);
