@@ -158,8 +158,25 @@ export async function createApp(options = {}) {
   app.get("/api/download/latest", async (req, res) => {
     const code = String(req.query.code || "").trim().toUpperCase();
     if (code) await db.markLeadDownloaded(code);
-    const target = process.env.DOWNLOAD_EXE_URL || "https://try-partflow.dartecheg.com/downloads/PartFlow-11.0.0-Setup.exe";
-    return res.redirect(302, target);
+    const localDownloadsDir = path.resolve(__dirname, "..", "public", "downloads");
+    const localFile = path.join(localDownloadsDir, "PartFlow-11.0.0-Setup.exe");
+    if (fs.existsSync(localFile)) {
+      return res.download(localFile, "PartFlow-11.0.0-Setup.exe");
+    }
+    const target = process.env.DOWNLOAD_EXE_URL || "";
+    if (target && !target.includes("/downloads/PartFlow-11.0.0-Setup.exe")) {
+      return res.redirect(302, target);
+    }
+    if (target && fs.existsSync(localDownloadsDir)) {
+      const anyExe = fs.readdirSync(localDownloadsDir).find((f) => f.toLowerCase().endsWith(".exe"));
+      if (anyExe) return res.download(path.join(localDownloadsDir, anyExe), anyExe);
+    }
+    return res
+      .status(503)
+      .setHeader("Content-Type", "text/html; charset=utf-8")
+      .send(
+        `<!doctype html><html lang="ar" dir="rtl"><body style="font-family:sans-serif;background:#040b16;color:#fff;display:grid;place-items:center;min-height:100vh;padding:24px;text-align:center"><div><h2>ملف التثبيت قيد التحديث حاليًا</h2><p style="color:#94a3b8">كود تجربتك محفوظ (${code || "جاهز"}). تواصل معنا فورًا على واتساب لاستلام رابط التحميل المباشر:</p><p><a href="https://wa.me/${DARTECH_WHATSAPP}?text=${encodeURIComponent(`السلام عليكم — كود التجربة بتاعي ${code} ومحتاج رابط تحميل PartFlow 11.0`)}" style="display:inline-block;background:#10b981;color:#020617;padding:12px 24px;border-radius:12px;font-weight:900;text-decoration:none">استلام الرابط على واتساب (01118445625)</a></p></div></body></html>`,
+      );
   });
 
   // ── 2. Trial Activation & Anti-Reinstall Server ──────────────────────
@@ -570,7 +587,14 @@ export async function createApp(options = {}) {
     return res.json({ ok: true });
   });
 
-  // ── 6. Serve Built React Landing Page & Admin SPA ────────────────────
+  // ── 6. Serve Downloads & Built React Landing Page / Admin SPA ────────
+  const PUBLIC_DOWNLOADS_DIR = path.resolve(__dirname, "..", "public", "downloads");
+  if (fs.existsSync(PUBLIC_DOWNLOADS_DIR)) {
+    app.use("/downloads", express.static(PUBLIC_DOWNLOADS_DIR));
+  }
+  app.use("/downloads", (_req, res) => {
+    res.status(404).json({ ok: false, error: "installer_not_uploaded_yet" });
+  });
   if (fs.existsSync(DIST_DIR)) {
     app.use(express.static(DIST_DIR));
     app.get("*", (_req, res) => {

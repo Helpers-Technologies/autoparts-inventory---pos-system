@@ -62,11 +62,10 @@ export default function LeadDownloadModal({ open, onClose }) {
       if (typeof window.fbq === "function") window.fbq("track", "Lead");
       if (typeof window.ttq?.track === "function") window.ttq.track("SubmitForm");
       if (typeof window.gtag === "function") window.gtag("event", "generate_lead");
-
-      // Auto-start download on desktop
-      if (!isMobile && data.downloadUrl) {
-        window.location.href = data.downloadUrl;
-      }
+      // Keep the popup open so the user can always read & copy their Trial Code!
+      try {
+        localStorage.setItem("pf_last_trial_code", data.trialCode || "");
+      } catch {}
     } catch {
       setError("تعذّر الاتصال بالسيرفر — حاول مرة أخرى أو تواصل واتساب 01118445625.");
     } finally {
@@ -257,6 +256,9 @@ export default function LeadDownloadModal({ open, onClose }) {
               <div className="grid gap-2 sm:grid-cols-2">
                 <a
                   href={result.downloadUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  download
                   className="flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-xs font-black text-white hover:bg-blue-500"
                 >
                   <Download className="h-4 w-4" />
