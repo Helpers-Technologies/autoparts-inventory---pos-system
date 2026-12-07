@@ -8,7 +8,6 @@ const QUICK_PROMPTS = [
   "هل السيستم شغال أوفلاين من غير نت؟",
 ];
 
-/** Safely renders `**bold**` segments cleanly without showing literal `*` stars. */
 function FormattedChatText({ text }) {
   const lines = String(text || "").split("\n");
   return (
@@ -22,7 +21,7 @@ function FormattedChatText({ text }) {
             {parts.map((part, pIdx) => {
               if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
                 return (
-                  <strong key={pIdx} className="font-extrabold text-white">
+                  <strong key={pIdx} className="font-bold text-[#0a0a0d]">
                     {part.slice(2, -2)}
                   </strong>
                 );
@@ -46,8 +45,9 @@ export default function AiChatWidget({ onOpenDownload }) {
   const [messages, setMessages] = useState([
     {
       role: "bot",
-      text: "أهلًا بيك في PartFlow 11.0 من DarTech! 👋\nاسألني أي سؤال عن المميزات، الباقات والأسعار، نقل البيانات من سهل، أو شوف فيديوهات شرح لأي ميزة.",
+      text: "أهلًا بيك في PartFlow 11.0 من دار تيك! 👋\nاسألني أي سؤال عن المميزات، الباقات والأسعار، أو نقل بياناتك من برنامج قديم.",
       videos: [],
+      capturedLead: null,
       whatsappUrl: "https://wa.me/201118445625",
     },
   ]);
@@ -91,8 +91,9 @@ export default function AiChatWidget({ onOpenDownload }) {
         ...prev,
         {
           role: "bot",
-          text: "تعذّر الاتصال مؤقتًا — تقدر تكلم فريق مبيعات DarTech مباشرة على واتساب 01118445625.",
+          text: "تعذّر الاتصال مؤقتًا — تقدر تكلم فريق مبيعات دار تيك مباشرة على واتساب 01118445625.",
           videos: [],
+          capturedLead: null,
           whatsappUrl: "https://wa.me/201118445625",
         },
       ]);
@@ -107,33 +108,33 @@ export default function AiChatWidget({ onOpenDownload }) {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className="fixed bottom-5 left-5 z-50 flex items-center gap-2.5 rounded-full bg-gradient-to-l from-blue-600 to-cyan-500 px-5 py-3.5 text-sm font-black text-white shadow-[0_12px_40px_rgba(37,99,235,0.45)] transition hover:scale-105"
+          className="fixed bottom-5 left-5 z-40 flex items-center gap-2.5 rounded-full border border-white/25 bg-gradient-to-l from-[#0a4fd1] to-[#063a9e] px-5 py-3.5 text-xs font-bold text-white shadow-[0_14px_38px_rgba(6,58,158,0.34)] transition hover:-translate-y-0.5 hover:brightness-110"
         >
-          <Sparkles className="h-5 w-5 text-amber-300" />
-          <span>اسأل مساعد PartFlow الذكي</span>
+          <Sparkles className="h-4 w-4 text-blue-200" />
+          <span>اسأل مستشار PartFlow الذكي</span>
         </button>
       )}
 
       {open && (
         <div
-          className="fixed bottom-4 left-4 z-50 flex h-[540px] w-[380px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-3xl border border-white/15 bg-[#071326] text-white shadow-2xl"
+          className="dt-animate-in fixed bottom-4 left-4 z-50 flex h-[540px] w-[385px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[24px] border border-[#dce0e7] bg-white text-[#0a0a0d] shadow-[0_24px_70px_rgba(10,10,13,0.18)]"
           dir="rtl"
         >
           {/* Header */}
-          <div className="flex items-center justify-between bg-gradient-to-l from-blue-700 to-indigo-800 px-4 py-3.5">
+          <div className="flex items-center justify-between bg-gradient-to-l from-[#0a4fd1] to-[#063a9e] px-4 py-3.5 text-white">
             <div className="flex items-center gap-2.5">
-              <div className="grid h-9 w-9 place-items-center rounded-xl bg-white/15">
-                <MessageSquare className="h-5 w-5 text-cyan-300" />
+              <div className="grid h-9 w-9 place-items-center rounded-xl border border-white/20 bg-white/10">
+                <MessageSquare className="h-4 w-4 text-white" />
               </div>
               <div>
-                <div className="text-sm font-black">مساعد PartFlow الذكي (AI)</div>
-                <div className="text-[11px] text-blue-200">يجاوبك بالمصري ويعرضلك فيديوهات الشرح</div>
+                <div className="text-sm font-extrabold">مستشار PartFlow الذكي</div>
+                <div className="text-[11px] text-blue-100">DarTech · ردود فورية وفيديوهات شرح</div>
               </div>
             </div>
             <button
               type="button"
               onClick={() => setOpen(false)}
-              className="rounded-lg p-1.5 text-white/80 hover:bg-white/15"
+              className="rounded-lg p-1.5 text-white/80 transition hover:bg-white/15 hover:text-white"
               aria-label="إغلاق الشات"
             >
               <X className="h-4 w-4" />
@@ -141,33 +142,40 @@ export default function AiChatWidget({ onOpenDownload }) {
           </div>
 
           {/* Messages */}
-          <div className="flex-1 space-y-3 overflow-y-auto p-3.5 text-xs">
+          <div className="flex-1 space-y-3 overflow-y-auto bg-[#f7f8fa] p-3.5 text-xs">
             {messages.map((m, idx) => (
               <div key={idx} className={`flex flex-col ${m.role === "user" ? "items-start" : "items-end"}`}>
                 <div
                   className={`max-w-[88%] rounded-2xl px-3.5 py-2.5 leading-relaxed ${
                     m.role === "user"
-                      ? "bg-blue-600 text-white"
-                      : "border border-white/10 bg-white/[0.06] text-slate-100"
+                      ? "bg-[#0a4fd1] text-white shadow-sm"
+                      : "border border-[#dce0e7] bg-white text-[#101114] shadow-[0_2px_8px_rgba(10,10,13,0.03)]"
                   }`}
                 >
-                  <FormattedChatText text={m.text} />
+                  {m.role === "user" ? (
+                    <span className="whitespace-pre-line">{m.text}</span>
+                  ) : (
+                    <FormattedChatText text={m.text} />
+                  )}
                 </div>
 
-                {/* Instant Trial Code & Download Card when a valid 11-digit phone is captured */}
+                {/* Instant Trial Code Card when valid 11-digit phone captured */}
                 {m.role === "bot" && m.capturedLead && (
-                  <div className="mt-2 w-[88%] rounded-2xl border border-emerald-400/40 bg-emerald-950/40 p-3 text-[11px]">
-                    <div className="font-extrabold text-emerald-300">✓ تم تسجيل رقمك ({m.capturedLead.phone}) بنجاح</div>
-                    <div className="mt-1.5 flex items-center justify-between rounded-xl bg-slate-950/70 px-3 py-2">
-                      <span className="text-slate-400">كود التجربة:</span>
-                      <span className="font-mono text-sm font-black text-cyan-300" dir="ltr">
+                  <div className="mt-2 w-[88%] rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-[11px]">
+                    <div className="font-bold text-emerald-800">✓ تم تسجيل رقمك ({m.capturedLead.phone}) بنجاح</div>
+                    <div className="mt-1.5 flex items-center justify-between rounded-xl border border-emerald-200 bg-white px-3 py-2">
+                      <span className="text-[#47566c]">كود التجربة:</span>
+                      <span className="font-mono text-sm font-extrabold text-[#063a9e]" dir="ltr">
                         {m.capturedLead.trialCode}
                       </span>
                     </div>
                     <div className="mt-2 grid grid-cols-2 gap-1.5">
                       <a
                         href={m.capturedLead.downloadUrl}
-                        className="rounded-lg bg-blue-600 px-2 py-1.5 text-center font-black text-white hover:bg-blue-500"
+                        target="_blank"
+                        rel="noreferrer"
+                        download
+                        className="rounded-lg bg-[#0a4fd1] px-2 py-1.5 text-center font-bold text-white hover:bg-[#063a9e]"
                       >
                         تحميل للكمبيوتر
                       </a>
@@ -175,41 +183,37 @@ export default function AiChatWidget({ onOpenDownload }) {
                         href={m.capturedLead.directWhatsappUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="rounded-lg bg-emerald-500 px-2 py-1.5 text-center font-black text-slate-950 hover:bg-emerald-400"
+                        className="rounded-lg bg-emerald-600 px-2 py-1.5 text-center font-bold text-white hover:bg-emerald-700"
                       >
-                        استلم على واتساب الآن
+                        استلم واتساب الآن
                       </a>
                     </div>
                   </div>
                 )}
 
-                {/* Video cards attached by the AI */}
+                {/* Video cards */}
                 {m.role === "bot" && m.videos && m.videos.length > 0 && (
                   <div className="mt-2 w-[88%] space-y-1.5">
                     {m.videos.map((v) => (
                       <div
                         key={v.id}
-                        className="rounded-xl border border-cyan-400/25 bg-cyan-950/30 p-2.5 text-[11px]"
+                        className="rounded-xl border border-[#0a4fd1]/20 bg-[#edf2fa]/70 p-2.5 text-[11px]"
                       >
-                        <div className="flex items-center gap-1.5 font-extrabold text-cyan-300">
-                          <PlayCircle className="h-4 w-4 shrink-0" />
+                        <div className="flex items-center gap-1.5 font-bold text-[#063a9e]">
+                          <PlayCircle className="h-4 w-4 shrink-0 text-[#0a4fd1]" />
                           <span>{v.titleAr}</span>
                         </div>
-                        <p className="mt-1 text-slate-300">{v.descriptionAr}</p>
+                        <p className="mt-1 text-[#47566c]">{v.descriptionAr}</p>
                         {v.videoUrl ? (
                           <a
                             href={v.videoUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="mt-1.5 inline-block font-bold text-amber-300 hover:underline"
+                            className="mt-1.5 inline-block font-bold text-[#0a4fd1] hover:underline"
                           >
-                            ▶ شاهد الفيديو الآن ({v.durationSec} ثانية)
+                            ▶ شاهد الفيديو ({v.durationSec} ثانية)
                           </a>
-                        ) : (
-                          <span className="mt-1 inline-block text-[10px] text-slate-400">
-                            (سيتم إضافة رابط الفيديو من لوحة الإدارة فور رفعه)
-                          </span>
-                        )}
+                        ) : null}
                       </div>
                     ))}
                   </div>
@@ -221,10 +225,10 @@ export default function AiChatWidget({ onOpenDownload }) {
                       href={m.whatsappUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/20 px-2.5 py-1 text-[10px] font-bold text-emerald-300 hover:bg-emerald-600/30"
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-bold text-emerald-800 hover:bg-emerald-100"
                     >
                       <MessageCircle className="h-3 w-3" />
-                      كلم المبيعات واتساب
+                      واتساب المبيعات
                     </a>
                     {onOpenDownload && (
                       <button
@@ -233,7 +237,7 @@ export default function AiChatWidget({ onOpenDownload }) {
                           setOpen(false);
                           onOpenDownload();
                         }}
-                        className="rounded-lg bg-blue-600/20 px-2.5 py-1 text-[10px] font-bold text-blue-300 hover:bg-blue-600/30"
+                        className="rounded-lg border border-[#0a4fd1]/20 bg-[#edf2fa] px-2.5 py-1 text-[10px] font-bold text-[#063a9e] hover:bg-[#dce7f9]"
                       >
                         حمّل التجربة المجانية
                       </button>
@@ -245,7 +249,7 @@ export default function AiChatWidget({ onOpenDownload }) {
 
             {loading && (
               <div className="flex justify-end">
-                <div className="rounded-2xl border border-white/10 bg-white/[0.06] px-3.5 py-2 text-slate-300">
+                <div className="rounded-2xl border border-[#dce0e7] bg-white px-3.5 py-2 text-[#47566c]">
                   جاري الكتابة...
                 </div>
               </div>
@@ -253,13 +257,13 @@ export default function AiChatWidget({ onOpenDownload }) {
 
             {messages.length === 1 && (
               <div className="space-y-1.5 pt-1">
-                <div className="text-[11px] font-bold text-slate-400">أسئلة سريعة:</div>
+                <div className="text-[11px] font-semibold text-[#47566c]">أسئلة شائعة:</div>
                 {QUICK_PROMPTS.map((q) => (
                   <button
                     key={q}
                     type="button"
                     onClick={() => void sendMessage(q)}
-                    className="block w-full rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2 text-right text-[11px] font-semibold text-slate-200 transition hover:border-blue-400/50 hover:bg-blue-500/15"
+                    className="block w-full rounded-xl border border-[#dce0e7] bg-white px-3 py-2 text-right text-[11px] font-medium text-[#101114] transition hover:border-[#0a4fd1]/50 hover:bg-[#edf2fa]/60"
                   >
                     {q}
                   </button>
@@ -269,7 +273,7 @@ export default function AiChatWidget({ onOpenDownload }) {
             <div ref={endRef} />
           </div>
 
-          {/* Quick Lead Rescue Bar — appears after 2 messages so no lead escapes! */}
+          {/* Quick Lead Rescue Bar */}
           {!leadCaptured && messages.length >= 3 && (
             <form
               onSubmit={(e) => {
@@ -279,19 +283,19 @@ export default function AiChatWidget({ onOpenDownload }) {
                 setLeadPhone("");
                 void sendMessage(`ده رقم الواتساب بتاعي ${num} ابعتولي كود التجربة وكلموني`);
               }}
-              className="flex items-center gap-1.5 border-t border-emerald-500/25 bg-emerald-950/35 px-3 py-2 text-[11px]"
+              className="flex items-center gap-1.5 border-t border-emerald-200 bg-emerald-50/80 px-3 py-2 text-[11px]"
             >
               <input
                 value={leadPhone}
                 onChange={(e) => setLeadPhone(e.target.value)}
                 placeholder="سيب رقم الواتساب (010...) نكلمك بالعرض"
                 dir="ltr"
-                className="flex-1 rounded-lg border border-emerald-400/30 bg-slate-950/60 px-2.5 py-1.5 text-left text-[11px] text-white placeholder-emerald-200/60 outline-none focus:border-emerald-400"
+                className="flex-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-left text-[11px] text-[#0a0a0d] placeholder-[#8b95a8] outline-none focus:border-emerald-500"
               />
               <button
                 type="submit"
                 disabled={loading || leadPhone.trim().length < 10}
-                className="shrink-0 rounded-lg bg-emerald-500 px-2.5 py-1.5 font-black text-slate-950 transition hover:bg-emerald-400 disabled:opacity-40"
+                className="shrink-0 rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white transition hover:bg-emerald-700 disabled:opacity-40"
               >
                 كلموني
               </button>
@@ -304,18 +308,18 @@ export default function AiChatWidget({ onOpenDownload }) {
               e.preventDefault();
               void sendMessage(input);
             }}
-            className="flex items-center gap-2 border-t border-white/10 bg-[#050e1d] p-3"
+            className="flex items-center gap-2 border-t border-[#dce0e7] bg-white p-3"
           >
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="اكتب سؤالك هنا..."
-              className="flex-1 rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2 text-xs text-white placeholder-slate-400 outline-none focus:border-cyan-400"
+              className="flex-1 rounded-xl border border-[#dce0e7] bg-[#f7f8fa] px-3.5 py-2 text-xs text-[#0a0a0d] placeholder-[#8b95a8] outline-none transition focus:border-[#0a4fd1] focus:bg-white"
             />
             <button
               type="submit"
               disabled={loading || !input.trim()}
-              className="grid h-9 w-9 place-items-center rounded-xl bg-blue-600 text-white transition hover:bg-blue-500 disabled:opacity-40"
+              className="grid h-9 w-9 place-items-center rounded-xl bg-[#0a4fd1] text-white transition hover:bg-[#063a9e] disabled:opacity-40"
               aria-label="إرسال"
             >
               <Send className="h-4 w-4" />

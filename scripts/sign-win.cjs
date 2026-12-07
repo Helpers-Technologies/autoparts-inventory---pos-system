@@ -96,8 +96,14 @@ function findSigntool() {
   return signtoolCandidates().find((candidate) => existsSync(candidate)) ?? null;
 }
 
+const VENDOR_SIGNED_SUPPORT_BINARIES = new Set(["anydesk.exe", "rustdesk.exe", "teamviewerqs.exe"]);
+
 exports.default = async function sign(configuration) {
   const file = configuration.path;
+  if (VENDOR_SIGNED_SUPPORT_BINARIES.has(path.basename(file).toLowerCase())) {
+    console.log(`[sign-win] preserving original vendor signature for ${path.basename(file)}`);
+    return;
+  }
 
   // Disable the broken asar-integrity validation fuse on the main app exe only.
   // Flipping a fuse rewrites the PE, so it must happen before we sign the file.
