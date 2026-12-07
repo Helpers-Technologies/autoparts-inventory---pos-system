@@ -4,11 +4,15 @@
   "private": true,
   "description": "PartFlow 11.0 Landing Page, Trial Licensing Server, Sales CRM, and Gemini AI Chatbot — Hostinger Node.js",
   "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
-    "dev:server": "node server/index.js",
+    "dev:server": "node server.js",
     "dev:web": "vite --port 5178",
     "build": "vite build",
-    "start": "node server/index.js",
+    "start": "node server.js",
     "test": "node --test server/server.test.mjs"
   },
   "dependencies": {

@@ -583,9 +583,10 @@ export async function createApp(options = {}) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const port = Number(process.env.PORT || 3000);
+  const host = "0.0.0.0";
   createApp().then(({ app }) => {
-    app.listen(port, () => {
-      console.log(`[try-partflow-platform] listening on http://127.0.0.1:${port}`);
+    app.listen(port, host, () => {
+      console.log(`[try-partflow-platform] listening on http://${host}:${port}`);
     });
   });
 }
