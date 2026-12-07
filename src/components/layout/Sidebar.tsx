@@ -412,14 +412,23 @@ function itemMatchesPath(item: NavItem, pathname: string): boolean {
 export function Sidebar({
   collapsed,
   onClose,
+  onOpenPricing,
 }: {
   collapsed: boolean;
   onClose?: () => void;
+  onOpenPricing?: () => void;
 }) {
-  const { logout, currentUser } = useAuth();
+  const { logout, currentUser, licenseStatus } = useAuth();
   const { settings } = useSettings();
   const { isEnabled } = useFeatures();
   const { pathname } = useLocation();
+  const [simpleMode, setSimpleMode] = useState<boolean>(() =>
+    lsGet<boolean>("sidebarSimpleMode", false),
+  );
+  useEffect(() => {
+    lsSet("sidebarSimpleMode", simpleMode);
+  }, [simpleMode]);
+  const isTrial = licenseStatus?.mode === "trial";
 
   // One group open at a time. Every group used to default to open, which put
   // 35 links in a column taller than the window — the list the shop described
@@ -600,46 +609,59 @@ export function Sidebar({
         ) : (
           <>
             {topItems.map((item) => renderItem(item))}
-            {groups.map((group) => {
-              const open = openGroup === group.id;
-              const GroupIcon = group.icon;
-              const hasActive = group.items.some((item) => itemMatchesPath(item, pathname));
-              return (
-                <div key={group.id} className="mt-1">
-                  <button
-                    type="button"
-                    aria-expanded={open}
-                    onClick={() => setOpenGroup(open ? null : group.id)}
-                    className={cn(
-                      "w-full flex items-center gap-2 px-3 h-9 rounded-lg text-[11px] font-bold tracking-wide transition-colors",
-                      open || hasActive
-                        ? "text-ink bg-surface-muted/60"
-                        : "text-ink-faint hover:bg-surface-muted/40 hover:text-ink-muted",
-                    )}
-                  >
-                    <GroupIcon className="h-3.5 w-3.5 shrink-0" />
-                    <span className="flex-1 text-start">{group.label}</span>
-                    {!open && hasActive ? (
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand-500" />
-                    ) : null}
-                    <span className="text-[10px] font-semibold text-ink-faint">
-                      {group.items.length}
-                    </span>
-                    <ChevronDown
+            {simpleMode ? (
+              <div className="mt-1 space-y-0.5">
+                {groups
+                  .flatMap((g) => g.items)
+                  .filter((item) =>
+                    ["/pos", "/sales", "/products", "/inventory", "/customers", "/cashbox", "/dues", "/reports"].includes(
+                      item.to,
+                    ),
+                  )
+                  .map((item) => renderItem(item))}
+              </div>
+            ) : (
+              groups.map((group) => {
+                const open = openGroup === group.id;
+                const GroupIcon = group.icon;
+                const hasActive = group.items.some((item) => itemMatchesPath(item, pathname));
+                return (
+                  <div key={group.id} className="mt-1">
+                    <button
+                      type="button"
+                      aria-expanded={open}
+                      onClick={() => setOpenGroup(open ? null : group.id)}
                       className={cn(
-                        "w-3.5 h-3.5 shrink-0 transition-transform",
-                        !open && "-rotate-90",
+                        "w-full flex items-center gap-2 px-3 h-9 rounded-lg text-[11px] font-bold tracking-wide transition-colors",
+                        open || hasActive
+                          ? "text-ink bg-surface-muted/60"
+                          : "text-ink-faint hover:bg-surface-muted/40 hover:text-ink-muted",
                       )}
-                    />
-                  </button>
-                  {open ? (
-                    <div className="mt-0.5 space-y-0.5 border-e-2 border-line pe-1">
-                      {group.items.map((item) => renderItem(item, true))}
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
+                    >
+                      <GroupIcon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="flex-1 text-start">{group.label}</span>
+                      {!open && hasActive ? (
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand-500" />
+                      ) : null}
+                      <span className="text-[10px] font-semibold text-ink-faint">
+                        {group.items.length}
+                      </span>
+                      <ChevronDown
+                        className={cn(
+                          "w-3.5 h-3.5 shrink-0 transition-transform",
+                          !open && "-rotate-90",
+                        )}
+                      />
+                    </button>
+                    {open ? (
+                      <div className="mt-0.5 space-y-0.5 border-e-2 border-line pe-1">
+                        {group.items.map((item) => renderItem(item, true))}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })
+            )}
             {bottomItems.length > 0 ? (
               <div className="mt-2 pt-2 border-t border-line">
                 {bottomItems.map((item) => renderItem(item))}
@@ -648,7 +670,26 @@ export function Sidebar({
           </>
         )}
       </nav>
-      <div className="p-3 border-t border-line">
+      <div className="p-3 border-t border-line space-y-2">
+        {!collapsed && (
+          <button
+            type="button"
+            onClick={() => setSimpleMode((v) => !v)}
+            className="w-full rounded-lg border border-line bg-surface-muted/50 px-2.5 py-1.5 text-[11px] font-bold text-ink-muted transition hover:bg-surface-muted hover:text-ink"
+          >
+            {simpleMode ? "عرض كل القوائم (الوضع الكامل)" : "تبسيط القائمة (الوضع المريح)"}
+          </button>
+        )}
+        {isTrial && onOpenPricing && !collapsed && (
+          <button
+            type="button"
+            onClick={onOpenPricing}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-l from-blue-600 to-indigo-600 px-3 py-2 text-[11px] font-extrabold text-white shadow-sm transition hover:brightness-110"
+          >
+            <Sparkles className="h-3.5 w-3.5 text-amber-300" />
+            <span>اكتشف مميزات الباقات الأعلى</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={logout}

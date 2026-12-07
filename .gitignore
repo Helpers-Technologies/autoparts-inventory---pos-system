@@ -53,6 +53,7 @@ tasks-*.md
 
 # Deployment license public key (never commit — distribute via private channel)
 electron/license-public-key.cjs
+electron/trial-public-key.cjs
 
 # Local override of the license portal's heartbeat URL (not secret, but
 # machine-local config written by scripts/write-license-heartbeat-url.cjs —
@@ -63,6 +64,9 @@ electron/license-heartbeat-url.cjs
 .claude/
 .codex-dev/
 .codex/
+
+# Large third-party official portable support binaries (fetched before dist:win)
+build/support/*.exe
 
 # Scratch / temporary files
 test-invoice.mjs

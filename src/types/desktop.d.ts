@@ -14,6 +14,9 @@ import type {
   EInvoicingStats,
   LicenseStatus,
   LoginResult,
+  TrialCatalogTier,
+  TrialStatus,
+  TrialWorkspaceMode,
   MfaActionError,
   MfaPolicy,
   MfaPolicyMode,
@@ -358,6 +361,28 @@ declare global {
         ) => Promise<{ ok: boolean; status: LicenseStatus }>;
         onRevoked: (cb: () => void) => () => void;
         onRestored: (cb: () => void) => () => void;
+      };
+      trial?: {
+        getStatus: () => Promise<TrialStatus>;
+        activateOnline: (input: {
+          trialCode?: string;
+          name?: string;
+          phone?: string;
+          shopName?: string;
+          businessType?: string;
+          email?: string;
+        }) => Promise<{ ok: boolean; status?: LicenseStatus; error?: string; message?: string }>;
+        activateToken: (token: string) => Promise<{ ok: boolean; status?: LicenseStatus; error?: string; message?: string }>;
+        setPreviewTier: (tier: TrialCatalogTier) => Promise<{ ok: boolean; status: LicenseStatus }>;
+        switchWorkspace: (mode: TrialWorkspaceMode) => Promise<{ ok: boolean; reloadRequired?: boolean; mode?: TrialWorkspaceMode; error?: string }>;
+        resetDemoSandbox: () => Promise<{ ok: boolean; reloadRequired?: boolean; error?: string }>;
+        claimTourBonus: () => Promise<{ ok: boolean; status?: LicenseStatus; bonusAdded?: number }>;
+        onQuotaBlocked: (cb: (payload: { code: string; resource?: string; message: string }) => void) => () => void;
+      };
+      support?: {
+        listTools: () => Promise<Array<{ id: string; label: string; installed: boolean }>>;
+        launchTool: (toolId: "anydesk" | "rustdesk" | "teamviewer") => Promise<{ ok: boolean; error?: string }>;
+        openWhatsapp: (extraNote?: string) => Promise<{ ok: boolean }>;
       };
       branchLicensing: {
         getStatus: () => Promise<BranchLicenseStatus>;

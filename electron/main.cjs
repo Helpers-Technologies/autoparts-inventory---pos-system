@@ -117,6 +117,12 @@ const {
   LICENSE_LAST_SEEN_KEY,
   LICENSE_SERVER_STATUS_KEY,
 } = require("./license-core.cjs");
+const { createTrialRuntime } = require("./trial-runtime.cjs");
+const {
+  listSupportTools,
+  launchSupportTool,
+  openWhatsappSupport,
+} = require("./support-tools.cjs");
 
 const MAX_USERNAME_LENGTH = 80;
 const MAX_PASSWORD_LENGTH = 256;
@@ -894,7 +900,8 @@ function openDatabase() {
   const dbPath =
     HW_E2E && process.env.HW_E2E_DB_PATH
       ? process.env.HW_E2E_DB_PATH
-      : path.join(app.getPath("userData"), "autoparts-inventory.secure.sqlite");
+      : path.join(app.getPath("userData"), getTrialRuntime().getDatabaseFileName());
+  const isDemoSandboxDb = !HW_E2E && getTrialRuntime().getWorkspaceMode() === "demo";
   activeDbPath = dbPath;
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const existed = fs.existsSync(dbPath);
@@ -919,6 +926,23 @@ function openDatabase() {
   db.prepare(
     "CREATE TABLE IF NOT EXISTS kv_store (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)",
   ).run();
+  if (isDemoSandboxDb) {
+    const hasUsers = db.prepare("SELECT 1 FROM kv_store WHERE key = ?").get(`${STORE_PREFIX}users`);
+    if (!hasUsers) {
+      const { buildDemoSandboxEntries } = require("./demo-sandbox-seed.cjs");
+      const demoPassHash = sha256("demo1234");
+      const seedEntries = buildDemoSandboxEntries(STORE_PREFIX, demoPassHash);
+      const seedStmt = db.prepare(
+        "INSERT OR REPLACE INTO kv_store (key, value, updated_at) VALUES (?, ?, ?)",
+      );
+      const seededAt = new Date().toISOString();
+      db.transaction(() => {
+        for (const [k, v] of Object.entries(seedEntries)) {
+          seedStmt.run(k, v, seededAt);
+        }
+      })();
+    }
+  }
   db.prepare(
     `CREATE TABLE IF NOT EXISTS user_mfa (
       user_id TEXT PRIMARY KEY,
@@ -2503,9 +2527,35 @@ function evaluateLicense(serial, persistSeen) {
   });
 }
 
+let _trialRuntime = null;
+function getTrialRuntime() {
+  if (!_trialRuntime) {
+    _trialRuntime = createTrialRuntime({
+      getUserDataDir: () => app.getPath("userData"),
+      getMachineCode,
+      getMachineHash,
+      getStableCoreHash: () => stableCoreHash(getFingerprintParts(), APP_SALT),
+      isMachineHashAccepted,
+      isVirtualMachine: () => {
+        try {
+          const macs = collectMacAddresses(os.networkInterfaces());
+          return macs.length > 0 && !pickPrimaryMac(macs);
+        } catch {
+          return false;
+        }
+      },
+      getMainWindow: () => mainWindow,
+      closeActiveDatabase: () => closeDatabase(),
+      appVersion: app.getVersion(),
+    });
+  }
+  return _trialRuntime;
+}
+
 function getLicenseStatus() {
   if (HW_E2E)
     return buildLicenseStatus("active", {
+      mode: "licensed",
       license: {
         subscriptionType: "lifetime",
         subscriptionStartDate: new Date().toISOString(),
@@ -2513,7 +2563,19 @@ function getLicenseStatus() {
         features: ["*"],
       },
     });
-  return evaluateLicense(storageGet(LICENSE_TOKEN_KEY), true);
+  const paid = evaluateLicense(storageGet(LICENSE_TOKEN_KEY), true);
+  if (paid.state === "active") {
+    return { ...paid, mode: "licensed" };
+  }
+  const trialEval = getTrialRuntime().evaluateCurrentTrial(true);
+  if (trialEval.active) {
+    return buildLicenseStatus("active", {
+      mode: "trial",
+      license: trialEval.syntheticLicense,
+      trial: getTrialRuntime().toPublicTrialStatus(trialEval),
+    });
+  }
+  return paid;
 }
 
 function getStoredBranchesForLicense() {
@@ -6616,6 +6678,7 @@ function registerIpc() {
     try {
       const db = openDatabase();
       let usersWereUpdated = false;
+      let trialGate = null;
       const saved = db.transaction(() => {
         let operation, receipt, mutationUser;
         if (mutation !== undefined) {
@@ -6633,6 +6696,10 @@ function registerIpc() {
           }
         }
         const allowed = authorizedRendererRows(event, entries);
+        trialGate = getTrialRuntime().enforceBatchQuotas(allowed, readEffectiveCollection, STORE_PREFIX);
+        if (!trialGate.allowed) {
+          throw new Error(trialGate.code || "TRIAL_QUOTA_EXCEEDED");
+        }
         assertPendingAccountingIntegrity(allowed);
         const batchActor = mutationUser || getSessionUser(event);
         const prevCashEntries = readEffectiveCollection("cashEntries");
@@ -6760,6 +6827,7 @@ function registerIpc() {
         operation?.record(receipt);
         return true;
       }).immediate();
+      if (saved) trialGate?.onCommitted?.();
       if (usersWereUpdated) cleanupMfaForMissingUsers();
       return saved;
     } catch (error) {
@@ -8992,6 +9060,10 @@ function registerIpc() {
       }
       const allowed = authorizedRendererRows(event, entries);
       if (Object.keys(allowed).length !== payload.rows.length) return { ok: false, error: "not_authorized" };
+      const trialImportGate = getTrialRuntime().enforceBatchQuotas(allowed, readEffectiveCollection, STORE_PREFIX);
+      if (!trialImportGate.allowed) {
+        return { ok: false, error: trialImportGate.code || "TRIAL_QUOTA_EXCEEDED" };
+      }
       assertPendingAccountingIntegrity(allowed);
       const insert = openDatabase().prepare(
         "INSERT INTO kv_store (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
@@ -9000,6 +9072,7 @@ function registerIpc() {
         for (const row of payload.rows) insert.run(row.key, allowed[row.key], row.updated_at || new Date().toISOString());
         queryProjection.invalidateChangedEntities(openDatabase(), allowed);
       })();
+      trialImportGate.onCommitted?.();
       cleanupMfaForMissingUsers();
       return { ok: true };
     } catch {
@@ -9170,10 +9243,50 @@ function registerIpc() {
     if (status.state !== "active") {
       return { ok: false, status };
     }
+    getTrialRuntime().onPaidLicenseActivated();
     storageSet(LICENSE_TOKEN_KEY, String(serial).trim());
     storageSet(LICENSE_LAST_SEEN_KEY, new Date().toISOString());
     return { ok: true, status: getLicenseStatus() };
   });
+
+  // ── Trial Edition & Support Tools IPC ───────────────────────────────
+  ipcMain.handle("trial:get-status", () => {
+    const rt = getTrialRuntime();
+    return rt.toPublicTrialStatus(rt.evaluateCurrentTrial(false));
+  });
+  ipcMain.handle("trial:activate-online", async (_event, input) => {
+    const rt = getTrialRuntime();
+    const res = await rt.activateOnline(input || {});
+    if (!res.ok) return { ok: false, error: res.error, message: res.message };
+    return { ok: true, status: getLicenseStatus() };
+  });
+  ipcMain.handle("trial:activate-token", (_event, token) => {
+    const rt = getTrialRuntime();
+    const res = rt.activateTokenLocally(token);
+    if (!res.ok) return { ok: false, error: res.error, message: res.message };
+    return { ok: true, status: getLicenseStatus() };
+  });
+  ipcMain.handle("trial:set-preview-tier", (_event, tier) => {
+    getTrialRuntime().setPreviewTier(tier);
+    return { ok: true, status: getLicenseStatus() };
+  });
+  ipcMain.handle("trial:switch-workspace", (_event, mode) => {
+    return getTrialRuntime().switchWorkspace(mode);
+  });
+  ipcMain.handle("trial:reset-demo-sandbox", () => {
+    return getTrialRuntime().resetDemoSandbox();
+  });
+  ipcMain.handle("trial:claim-tour-bonus", () => {
+    const res = getTrialRuntime().claimTourBonus();
+    return { ok: res.ok, bonusAdded: res.bonusAdded, status: getLicenseStatus() };
+  });
+  ipcMain.handle("support:list-tools", () => listSupportTools());
+  ipcMain.handle("support:launch-tool", (_event, toolId) =>
+    launchSupportTool(toolId, (url) => shell.openExternal(url)),
+  );
+  ipcMain.handle("support:open-whatsapp", (_event, extraNote) =>
+    openWhatsappSupport((url) => shell.openExternal(url), getMachineCode(), extraNote),
+  );
 
   ipcMain.handle("branch-license:get-status", (event) => {
     if (!getSession(event)) throw new Error("not_authorized");

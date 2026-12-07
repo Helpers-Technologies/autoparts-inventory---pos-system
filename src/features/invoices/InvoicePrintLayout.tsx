@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { printColumnLabels, resolveInvoicePrintTemplate, type PrintTemplateSnapshot } from "../../lib/invoicePrintTemplate";
 import { printCurrentDocument } from "../../lib/print";
 import { useSettings } from "../../store/SettingsContext";
+import { useAuth } from "../../store/AuthContext";
 import { formatCurrency, formatDate, resolvePaymentLabel } from "../../lib/format";
 import type { CustomerAddressSnapshot, DeliveryMethod, InvoiceLine, PaymentLogEntry, ReturnLine, SalesVat, Settings } from "../../types";
 import { useFeatures } from "../../lib/useFeatures";
@@ -48,6 +49,9 @@ interface Props {
 
 export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...props }: Props) {
   const { settings: contextSettings } = useSettings();
+  const { licenseStatus } = useAuth();
+  const isTrialPrint = licenseStatus?.mode === "trial";
+  const isDemoPrint = isTrialPrint && licenseStatus?.trial?.workspaceMode === "demo";
   const settings = settingsOverride ?? contextSettings;
   const template = resolveInvoicePrintTemplate(settings, "invoice", props.printTemplate);
   const { fields, columns, widthMm, heightMm } = template;
@@ -410,6 +414,25 @@ export function InvoicePrintLayout({ settingsOverride, showToolbar = true, ...pr
             {fields.includes("footer") && settings.invoiceFooter && (
               <div style={{ textAlign: "center", fontSize: 10, color: "#64748b", whiteSpace: "pre-line", marginBottom: 5 }}>
                 {settings.invoiceFooter}
+              </div>
+            )}
+            {isTrialPrint && (
+              <div
+                style={{
+                  textAlign: "center",
+                  fontSize: 10,
+                  fontWeight: 700,
+                  color: "#b45309",
+                  backgroundColor: "#fef3c7",
+                  border: "1px dashed #f59e0b",
+                  borderRadius: 6,
+                  padding: "4px 8px",
+                  marginBottom: 5,
+                }}
+              >
+                {isDemoPrint
+                  ? "فاتورة تجريبية افتراضية (Demo Sandbox) — غير صالحة للبيع الرسمي · PartFlow 11.0 by DarTech"
+                  : "نسخة تجريبية — PartFlow 11.0 by DarTech — للتفعيل الرسمي: 01118445625"}
               </div>
             )}
             <div style={{ textAlign: "center", fontSize: 9.5, color: "#64748b", paddingTop: 5, borderTop: "1px solid #eef2f7" }}>

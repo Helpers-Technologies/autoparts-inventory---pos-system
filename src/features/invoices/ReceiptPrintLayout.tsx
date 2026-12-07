@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { printColumnLabels, resolveInvoicePrintTemplate, type PrintTemplateSnapshot } from "../../lib/invoicePrintTemplate";
 import { printCurrentDocument } from "../../lib/print";
 import { useSettings } from "../../store/SettingsContext";
+import { useAuth } from "../../store/AuthContext";
 import { formatCurrency, formatDate } from "../../lib/format";
 import type { CustomerAddressSnapshot, DeliveryMethod, InvoiceLine, SalesVat, Settings } from "../../types";
 import { EInvoiceQrBlock } from "../einvoicing/EInvoiceQrBlock";
@@ -41,6 +42,9 @@ interface Props {
 
 export function ReceiptPrintLayout({ settingsOverride, showToolbar = true, ...props }: Props) {
   const { settings: contextSettings } = useSettings();
+  const { licenseStatus } = useAuth();
+  const isTrialPrint = licenseStatus?.mode === "trial";
+  const isDemoPrint = isTrialPrint && licenseStatus?.trial?.workspaceMode === "demo";
   const settings = settingsOverride ?? contextSettings;
   const template = resolveInvoicePrintTemplate(settings, "receipt", props.printTemplate);
   const { widthMm, fields, columns } = template;
@@ -229,6 +233,13 @@ export function ReceiptPrintLayout({ settingsOverride, showToolbar = true, ...pr
         <div className="text-center space-y-1 text-[9px] text-gray-500 pt-1">
           {fields.includes("notes") && props.notes && <p className="whitespace-pre-line">{props.notes}</p>}
           {fields.includes("footer") && settings.invoiceFooter && <p className="whitespace-pre-line leading-relaxed">{settings.invoiceFooter}</p>}
+          {isTrialPrint && (
+            <p className="mt-1 border-t border-dashed border-gray-400 pt-1 text-[9px] font-bold text-gray-800">
+              {isDemoPrint
+                ? "إيصال تجريبي افتراضي — غير صالح للبيع · PartFlow by DarTech"
+                : "نسخة تجريبية — PartFlow by DarTech · للتفعيل 01118445625"}
+            </p>
+          )}
         </div>
       </div>
     </div>

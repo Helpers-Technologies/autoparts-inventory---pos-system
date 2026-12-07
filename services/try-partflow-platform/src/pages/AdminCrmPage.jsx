@@ -1,0 +1,346 @@
+import React, { useEffect, useState } from "react";
+import { Flame, MessageCircle, Plus, RefreshCw, ShieldBan, Trash2, Video, LogOut } from "lucide-react";
+
+export default function AdminCrmPage() {
+  const [authed, setAuthed] = useState(false);
+  const [username, setUsername] = useState("admin");
+  const [password, setPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [data, setData] = useState(null);
+  const [tab, setTab] = useState("leads");
+  const [newVideo, setNewVideo] = useState({ titleAr: "", descriptionAr: "", featureKey: "pos", planTier: "pro", videoUrl: "", durationSec: 75, keywords: "" });
+
+  async function loadOverview() {
+    const res = await fetch("/api/admin/overview");
+    if (res.status === 401) {
+      setAuthed(false);
+      return;
+    }
+    const json = await res.json();
+    if (json.ok) {
+      setAuthed(true);
+      setData(json);
+    }
+  }
+
+  useEffect(() => {
+    void loadOverview();
+  }, []);
+
+  async function handleLogin(e) {
+    e.preventDefault();
+    setLoginError("");
+    const res = await fetch("/api/admin/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password }),
+    });
+    if (!res.ok) {
+      setLoginError("بيانات الدخول غير صحيحة");
+      return;
+    }
+    await loadOverview();
+  }
+
+  async function handleTrialAction(trialId, action, extraSales) {
+    await fetch(`/api/admin/trials/${encodeURIComponent(trialId)}/action`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, extraSales }),
+    });
+    await loadOverview();
+  }
+
+  async function handleSaveVideo(e) {
+    e.preventDefault();
+    await fetch("/api/admin/videos", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...newVideo,
+        keywords: newVideo.keywords.split(",").map((s) => s.trim()).filter(Boolean),
+      }),
+    });
+    setNewVideo({ titleAr: "", descriptionAr: "", featureKey: "pos", planTier: "pro", videoUrl: "", durationSec: 75, keywords: "" });
+    await loadOverview();
+  }
+
+  async function handleDeleteVideo(id) {
+    await fetch(`/api/admin/videos/${encodeURIComponent(id)}`, { method: "DELETE" });
+    await loadOverview();
+  }
+
+  if (!authed) {
+    return (
+      <div className="grid min-h-screen place-items-center bg-[#040b16] p-4 text-white" dir="rtl">
+        <form onSubmit={handleLogin} className="w-full max-w-sm space-y-4 rounded-3xl border border-white/10 bg-[#081529] p-6">
+          <h1 className="text-xl font-black">لوحة مبيعات وتجارب PartFlow</h1>
+          <input
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            placeholder="اسم المستخدم"
+            className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2.5 text-sm"
+          />
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="كلمة المرور"
+            className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2.5 text-sm"
+          />
+          {loginError && <div className="text-xs font-bold text-rose-400">{loginError}</div>}
+          <button type="submit" className="w-full rounded-xl bg-blue-600 py-2.5 text-sm font-black hover:bg-blue-500">
+            دخول
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  const stats = data?.stats || {};
+
+  return (
+    <div className="min-h-screen bg-[#040b16] p-4 text-white md:p-8" dir="rtl">
+      <div className="mx-auto max-w-7xl space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-black">لوحة مبيعات وتجارب PartFlow 11.0 (DarTech CRM)</h1>
+            <p className="text-xs text-slate-400">تابع العملاء الساخنين اللي قربوا يخلصوا التجربة وكلمهم واتساب في اللحظة الصح</p>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void loadOverview()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white/10 px-3 py-2 text-xs font-bold hover:bg-white/20"
+            >
+              <RefreshCw className="h-4 w-4" />
+              تحديث
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await fetch("/api/admin/logout", { method: "POST" });
+                setAuthed(false);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600/20 px-3 py-2 text-xs font-bold text-rose-300"
+            >
+              <LogOut className="h-4 w-4" />
+              خروج
+            </button>
+          </div>
+        </div>
+
+        {/* KPI Cards */}
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
+          {[
+            ["إجمالي المسجلين", stats.totalLeads || 0, "text-white"],
+            ["حمّلوا الـ EXE", stats.downloadedLeads || 0, "text-cyan-300"],
+            ["تجارب نشطة", stats.activeTrials || 0, "text-blue-300"],
+            ["عملاء ساخنين 🔥", stats.hotTrials || 0, "text-amber-300"],
+            ["خلصوا الرصيد", stats.exhaustedTrials || 0, "text-rose-300"],
+            ["اشتركوا فعليًا ✓", stats.convertedTrials || 0, "text-emerald-400"],
+          ].map(([label, val, color]) => (
+            <div key={label} className="rounded-2xl border border-white/10 bg-[#081529] p-4">
+              <div className="text-[11px] text-slate-400">{label}</div>
+              <div className={`mt-1 text-2xl font-black ${color}`}>{val}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Tabs */}
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setTab("leads")}
+            className={`rounded-xl px-4 py-2 text-xs font-black ${tab === "leads" ? "bg-blue-600" : "bg-white/10"}`}
+          >
+            العملاء والتجارب ({data?.leads?.length || 0})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("videos")}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-black ${tab === "videos" ? "bg-blue-600" : "bg-white/10"}`}
+          >
+            <Video className="h-4 w-4" />
+            مكتبة الفيديوهات للشات بوت والموقع ({data?.videos?.length || 0})
+          </button>
+        </div>
+
+        {tab === "leads" && (
+          <div className="overflow-x-auto rounded-2xl border border-white/10 bg-[#081529]">
+            <table className="w-full min-w-[900px] text-right text-xs">
+              <thead className="bg-white/5 text-slate-300">
+                <tr>
+                  <th className="px-4 py-3">العميل / المحل</th>
+                  <th className="px-4 py-3">الموبايل والمصدر</th>
+                  <th className="px-4 py-3">كود التجربة</th>
+                  <th className="px-4 py-3">الاستهلاك / الباقة</th>
+                  <th className="px-4 py-3">الحالة</th>
+                  <th className="px-4 py-3">إجراءات</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/10">
+                {(data?.leads || []).map((lead) => {
+                  const t = lead.trial;
+                  const used = Number(t?.highWater?.salesInvoices || 0);
+                  const cap = Number(t?.quotas?.salesInvoices || 30) + Number(t?.bonusSales || 0);
+                  const isHot = t && used >= Math.ceil(cap * 0.65) && t.status !== "converted";
+                  return (
+                    <tr key={lead.id} className="hover:bg-white/[0.03]">
+                      <td className="px-4 py-3">
+                        <div className="font-extrabold">{lead.name}</div>
+                        <div className="text-slate-400">{lead.shopName} · {lead.businessType || "—"}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-mono" dir="ltr">{lead.phone}</div>
+                        <div className="text-[10px] text-cyan-300">{lead.utmSource || "direct"} · {lead.deviceType}</div>
+                      </td>
+                      <td className="px-4 py-3 font-mono text-cyan-300">{lead.trialCode}</td>
+                      <td className="px-4 py-3">
+                        {t ? (
+                          <div>
+                            <div className="flex items-center gap-1 font-bold">
+                              {isHot && <Flame className="h-3.5 w-3.5 text-amber-400" />}
+                              <span>{used} / {cap} فاتورة</span>
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              جرّب: {t.previewTier?.toUpperCase()} · أصناف: {t.highWater?.products || 0}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-slate-500">{lead.downloadedAt ? "حمّل ولم يفعّل بعد" : "سجّل فقط"}</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-bold">
+                          {t?.status || "lead"}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-1.5">
+                          <a
+                            href={`https://wa.me/2${lead.phone}?text=${encodeURIComponent(
+                              `السلام عليكم أ. ${lead.name} — معاك فريق دار تيك (PartFlow). أخبار تجربتك للسيستم في ${lead.shopName} إيه؟ لو محتاج أي مساعدة أو عرض اشتراك أنا معاك.`,
+                            )}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 font-bold text-white"
+                          >
+                            <MessageCircle className="h-3 w-3" />
+                            واتساب
+                          </a>
+                          {t && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => void handleTrialAction(t.trialId, "extend", 15)}
+                                className="rounded-lg bg-blue-600/30 px-2 py-1 font-bold text-blue-200 hover:bg-blue-600/50"
+                              >
+                                +15 فاتورة
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleTrialAction(t.trialId, t.status === "blocked" ? "unblock" : "block")}
+                                className="inline-flex items-center gap-1 rounded-lg bg-rose-600/20 px-2 py-1 font-bold text-rose-300"
+                              >
+                                <ShieldBan className="h-3 w-3" />
+                                {t.status === "blocked" ? "فك الإيقاف" : "إيقاف"}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {tab === "videos" && (
+          <div className="grid gap-6 lg:grid-cols-2">
+            <form onSubmit={handleSaveVideo} className="space-y-3 rounded-2xl border border-white/10 bg-[#081529] p-5 text-xs">
+              <h2 className="text-sm font-black">إضافة / تحديث فيديو شرح (يظهر في الموقع والشات بوت فورًا)</h2>
+              <input
+                required
+                value={newVideo.titleAr}
+                onChange={(e) => setNewVideo((v) => ({ ...v, titleAr: e.target.value }))}
+                placeholder="عنوان الفيديو بالعربي"
+                className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2"
+              />
+              <input
+                value={newVideo.descriptionAr}
+                onChange={(e) => setNewVideo((v) => ({ ...v, descriptionAr: e.target.value }))}
+                placeholder="وصف مختصر"
+                className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2"
+              />
+              <input
+                value={newVideo.videoUrl}
+                onChange={(e) => setNewVideo((v) => ({ ...v, videoUrl: e.target.value }))}
+                placeholder="رابط الفيديو (YouTube أو MP4)"
+                dir="ltr"
+                className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-left"
+              />
+              <div className="grid grid-cols-3 gap-2">
+                <select
+                  value={newVideo.planTier}
+                  onChange={(e) => setNewVideo((v) => ({ ...v, planTier: e.target.value }))}
+                  className="rounded-xl border border-white/15 bg-[#040b16] px-2 py-2"
+                >
+                  <option value="starter">Starter</option>
+                  <option value="pro">Pro</option>
+                  <option value="business">Business</option>
+                  <option value="enterprise">Enterprise</option>
+                </select>
+                <input
+                  value={newVideo.featureKey}
+                  onChange={(e) => setNewVideo((v) => ({ ...v, featureKey: e.target.value }))}
+                  placeholder="featureKey"
+                  dir="ltr"
+                  className="rounded-xl border border-white/15 bg-white/5 px-2 py-2"
+                />
+                <input
+                  type="number"
+                  value={newVideo.durationSec}
+                  onChange={(e) => setNewVideo((v) => ({ ...v, durationSec: Number(e.target.value) }))}
+                  placeholder="المدة بالثواني"
+                  className="rounded-xl border border-white/15 bg-white/5 px-2 py-2"
+                />
+              </div>
+              <input
+                value={newVideo.keywords}
+                onChange={(e) => setNewVideo((v) => ({ ...v, keywords: e.target.value }))}
+                placeholder="كلمات مفتاحية للشات بوت مفصولة بفاصلة (مثال: كاشير, باركود, فاتورة)"
+                className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2"
+              />
+              <button type="submit" className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2.5 font-black text-white">
+                <Plus className="h-4 w-4" />
+                حفظ الفيديو
+              </button>
+            </form>
+
+            <div className="space-y-2">
+              {(data?.videos || []).map((v) => (
+                <div key={v.id} className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#081529] p-4 text-xs">
+                  <div>
+                    <div className="font-extrabold">{v.titleAr}</div>
+                    <div className="text-slate-400">{v.videoUrl || "لم يُضاف رابط بعد"}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteVideo(v.id)}
+                    className="rounded-lg bg-rose-600/20 p-2 text-rose-300 hover:bg-rose-600/40"
+                    aria-label="حذف"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

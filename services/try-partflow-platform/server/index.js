@@ -1,0 +1,486 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import express from "express";
+import cors from "cors";
+import helmet from "helmet";
+import rateLimit from "express-rate-limit";
+import { z } from "zod";
+import { GoogleGenAI } from "@google/genai";
+import { createDatabase } from "./db.js";
+import {
+  DEFAULT_TRIAL_QUOTAS,
+  generateTrialCode,
+  hashPhone,
+  mergeHighWater,
+  signTrialToken,
+  verifyTrialToken,
+} from "./trial-signer.js";
+import {
+  DARTECH_WHATSAPP,
+  PARTFLOW_SYSTEM_PROMPT,
+  buildWhatsappHandoffUrl,
+  matchRelevantVideos,
+} from "./knowledge-base.js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DIST_DIR = path.resolve(__dirname, "..", "dist");
+
+function normalizeEgyptianPhone(raw) {
+  const digits = String(raw || "").replace(/[^\d+]/g, "");
+  if (/^01[0125]\d{8}$/.test(digits)) return digits;
+  if (/^\+?201[0125]\d{8}$/.test(digits)) return `0${digits.slice(-10)}`;
+  return null;
+}
+
+function createAdminCookieValue(secret) {
+  const payload = Buffer.from(
+    JSON.stringify({ sub: "admin", exp: Date.now() + 24 * 60 * 60 * 1000 }),
+  ).toString("base64url");
+  const sig = crypto.createHmac("sha256", secret).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+function verifyAdminCookie(cookieHeader, secret) {
+  if (!cookieHeader) return false;
+  const match = cookieHeader.match(/pf_admin_sess=([^;]+)/);
+  if (!match) return false;
+  const [payload, sig] = match[1].split(".");
+  if (!payload || !sig) return false;
+  const expected = crypto.createHmac("sha256", secret).update(payload).digest("base64url");
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return parsed.sub === "admin" && Number(parsed.exp) > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+export async function createApp(options = {}) {
+  const db = options.db || createDatabase();
+  await db.init();
+
+  const app = express();
+  app.set("trust proxy", 1);
+  app.use(helmet({ contentSecurityPolicy: false }));
+  app.use(cors());
+  app.use(express.json({ limit: "256kb" }));
+
+  const adminSecret = process.env.ADMIN_SESSION_SECRET || "dev-only-change-in-hostinger-env";
+  const adminUser = process.env.ADMIN_USERNAME || "admin";
+  const adminPass = process.env.ADMIN_PASSWORD || "PartFlowAdmin2026!";
+
+  const leadLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false });
+  const trialLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 40, standardHeaders: true, legacyHeaders: false });
+  const chatLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 50, standardHeaders: true, legacyHeaders: false });
+
+  app.get("/api/health", (_req, res) => {
+    res.json({ ok: true, db: db.kind, service: "try-partflow-platform" });
+  });
+
+  // ── 1. Lead Capture & Download Funnel ────────────────────────────────
+  const leadSchema = z.object({
+    name: z.string().trim().min(2).max(120),
+    phone: z.string().trim().min(10).max(24),
+    email: z.string().trim().email().optional().or(z.literal("")),
+    shopName: z.string().trim().min(2).max(160),
+    businessType: z.string().trim().max(80).optional(),
+    branchesCount: z.string().trim().max(24).optional(),
+    deviceType: z.enum(["mobile", "desktop"]).optional(),
+    utmSource: z.string().max(120).optional(),
+    utmCampaign: z.string().max(120).optional(),
+    utmContent: z.string().max(120).optional(),
+    websiteHoneypot: z.string().max(0).optional(),
+  });
+
+  app.post("/api/leads", leadLimiter, async (req, res) => {
+    const parsed = leadSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ ok: false, error: "invalid_input", message: "تأكد من كتابة الاسم ورقم الموبايل واسم المحل بشكل صحيح." });
+    }
+    const cleanPhone = normalizeEgyptianPhone(parsed.data.phone);
+    if (!cleanPhone) {
+      return res.status(400).json({ ok: false, error: "invalid_phone", message: "من فضلك أدخل رقم موبايل مصري صحيح (مثال: 010xxxxxxxx)." });
+    }
+
+    // Reuse existing trial code if the same phone already registered
+    let lead = await db.findLeadByPhone(cleanPhone);
+    if (!lead) {
+      const trialCode = generateTrialCode();
+      lead = await db.createLead({
+        ...parsed.data,
+        phone: cleanPhone,
+        email: parsed.data.email || null,
+        trialCode,
+      });
+    }
+
+    const downloadUrl = `/api/download/latest?code=${encodeURIComponent(lead.trialCode)}`;
+    const mobileWhatsappUrl = `https://wa.me/${DARTECH_WHATSAPP}?text=${encodeURIComponent(
+      `السلام عليكم — سجلت لتجربة PartFlow 11.0 من الموبايل\nالاسم: ${lead.name}\nالمحل: ${lead.shopName}\nكود التجربة: ${lead.trialCode}\nابعتلي رابط تحميل النسخة للكمبيوتر`,
+    )}`;
+
+    return res.json({
+      ok: true,
+      trialCode: lead.trialCode,
+      downloadUrl,
+      mobileWhatsappUrl,
+    });
+  });
+
+  app.get("/api/download/latest", async (req, res) => {
+    const code = String(req.query.code || "").trim().toUpperCase();
+    if (code) await db.markLeadDownloaded(code);
+    const target = process.env.DOWNLOAD_EXE_URL || "https://try-partflow.dartecheg.com/downloads/PartFlow-11.0.0-Setup.exe";
+    return res.redirect(302, target);
+  });
+
+  // ── 2. Trial Activation & Anti-Reinstall Server ──────────────────────
+  const activateSchema = z.object({
+    trialCode: z.string().trim().min(4).max(64).optional(),
+    name: z.string().trim().min(2).max(120).optional(),
+    phone: z.string().trim().min(10).max(24).optional(),
+    shopName: z.string().trim().min(2).max(160).optional(),
+    businessType: z.string().trim().max(80).optional(),
+    email: z.string().trim().optional(),
+    machineCode: z.string().min(4).max(120),
+    machineHash: z.string().length(64),
+    stableCoreHash: z.string().length(64),
+    isVirtualMachine: z.boolean().optional(),
+    appVersion: z.string().max(32).optional(),
+  });
+
+  app.post("/api/trial/activate", trialLimiter, async (req, res) => {
+    const parsed = activateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ ok: false, error: "invalid_payload", message: "بيانات تفعيل التجربة غير مكتملة." });
+    }
+    const { machineHash, stableCoreHash, isVirtualMachine } = parsed.data;
+    const ip = req.ip || "";
+
+    // Step A: Check if THIS hardware already claimed a trial (Anti-Reinstall Defense!)
+    const existing = await db.findTrialByStableCore(stableCoreHash);
+    if (existing) {
+      const cap = Number(existing.quotas?.salesInvoices || 30) + Number(existing.bonusSales || 0);
+      const used = Number(existing.highWater?.salesInvoices || 0);
+      if (existing.status === "blocked") {
+        return res.status(403).json({ ok: false, error: "trial_blocked", message: "تم إيقاف التجربة لهذا الجهاز من الإدارة. تواصل معنا على 01118445625." });
+      }
+      if (existing.status === "exhausted" || used >= cap) {
+        await db.logTrialEvent({ trialId: existing.trialId, eventType: "reinstall_blocked", payload: { used, cap }, ipAddress: ip });
+        return res.status(409).json({
+          ok: false,
+          error: "trial_already_used",
+          message: "تم استخدام التجربة المجانية بالكامل على هذا الجهاز سابقًا. تواصل معنا على واتساب 01118445625 لتفعيل نسختك الكاملة.",
+        });
+      }
+      // Honest mid-trial reinstall: re-issue signed token WITH authoritative serverHighWater!
+      const token = signTrialToken({
+        trialId: existing.trialId,
+        purpose: "partflow_trial",
+        trialCode: existing.trialCode,
+        machineHash,
+        stableCoreHash,
+        leadPhoneHash: existing.leadPhoneHash || undefined,
+        quotas: existing.quotas,
+        issuedAt: existing.issuedAt,
+        expiresAt: existing.expiresAt,
+      });
+      await db.logTrialEvent({ trialId: existing.trialId, eventType: "reinstall_resumed", payload: { used }, ipAddress: ip });
+      return res.json({
+        ok: true,
+        token,
+        status: existing.status,
+        serverHighWater: existing.highWater,
+        bonusSales: existing.bonusSales || 0,
+      });
+    }
+
+    // Step B: Resolve or create Lead
+    let lead = null;
+    if (parsed.data.trialCode) {
+      lead = await db.findLeadByTrialCode(parsed.data.trialCode.toUpperCase());
+      if (!lead) {
+        return res.status(404).json({ ok: false, error: "invalid_trial_code", message: "كود التجربة غير صحيح — تأكد منه أو سجّل بالاسم ورقم الواتساب." });
+      }
+    } else if (parsed.data.name && parsed.data.phone && parsed.data.shopName) {
+      const cleanPhone = normalizeEgyptianPhone(parsed.data.phone);
+      if (!cleanPhone) {
+        return res.status(400).json({ ok: false, error: "invalid_phone", message: "أدخل رقم موبايل مصري صحيح (010 / 011 / 012 / 015)." });
+      }
+      lead = await db.findLeadByPhone(cleanPhone);
+      if (!lead) {
+        lead = await db.createLead({
+          name: parsed.data.name,
+          phone: cleanPhone,
+          email: parsed.data.email || null,
+          shopName: parsed.data.shopName,
+          businessType: parsed.data.businessType || "قطع غيار سيارات",
+          deviceType: "desktop",
+          trialCode: generateTrialCode(),
+        });
+      }
+    } else {
+      return res.status(400).json({ ok: false, error: "registration_required", message: "أدخل كود التجربة أو اكتب الاسم ورقم الواتساب واسم المحل." });
+    }
+
+    // Step C: VM defense — one trial per phone number on Virtual Machines
+    const phoneHash = hashPhone(lead.phone);
+    if (isVirtualMachine) {
+      const existingPhoneTrial = await db.findTrialByPhoneHash(phoneHash);
+      if (existingPhoneTrial) {
+        return res.status(409).json({
+          ok: false,
+          error: "vm_phone_already_used",
+          message: "تم استخدام هذا الرقم بالفعل لتجربة سابقة. تواصل مع المبيعات على 01118445625.",
+        });
+      }
+    }
+
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
+    const trialId = `TRL-${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
+
+    const trialRecord = {
+      trialId,
+      trialCode: lead.trialCode,
+      machineHash,
+      stableCoreHash,
+      leadPhoneHash: phoneHash,
+      isVirtualMachine: Boolean(isVirtualMachine),
+      status: "active",
+      quotas: { ...DEFAULT_TRIAL_QUOTAS },
+      highWater: { salesInvoices: 0, products: 0, purchaseInvoices: 0, parties: 0, returns: 0, quotations: 0 },
+      bonusSales: 0,
+      previewTier: "pro",
+      tourCompleted: false,
+      tamperDetected: false,
+      issuedAt: now.toISOString(),
+      expiresAt: expiresAt.toISOString(),
+      lastSeenAt: now.toISOString(),
+    };
+    await db.createTrial(trialRecord);
+    await db.logTrialEvent({ trialId, eventType: "activated", payload: { appVersion: parsed.data.appVersion, isVirtualMachine }, ipAddress: ip });
+
+    const token = signTrialToken({
+      trialId,
+      purpose: "partflow_trial",
+      trialCode: lead.trialCode,
+      machineHash,
+      stableCoreHash,
+      leadPhoneHash: phoneHash,
+      quotas: trialRecord.quotas,
+      issuedAt: trialRecord.issuedAt,
+      expiresAt: trialRecord.expiresAt,
+    });
+
+    return res.json({
+      ok: true,
+      token,
+      status: "active",
+      serverHighWater: trialRecord.highWater,
+      bonusSales: 0,
+    });
+  });
+
+  // ── 3. Silent Trial Heartbeat ────────────────────────────────────────
+  app.post("/api/trial/heartbeat", trialLimiter, async (req, res) => {
+    try {
+      const { token, eventType, highWaterUsage, previewTier, tourCompleted, tamperDetected } = req.body || {};
+      const decoded = verifyTrialToken(token);
+      const record = await db.findTrialById(decoded.trialId);
+      if (!record) return res.status(404).json({ ok: false, error: "trial_not_found" });
+
+      const merged = mergeHighWater(record.highWater, highWaterUsage);
+      const effectiveCap =
+        Number(record.quotas?.salesInvoices || 30) +
+        Number(record.bonusSales || 0) +
+        (tourCompleted || record.tourCompleted ? 5 : 0);
+
+      let nextStatus = record.status;
+      if (eventType === "converted") {
+        nextStatus = "converted";
+      } else if (record.status !== "blocked" && merged.salesInvoices >= effectiveCap) {
+        nextStatus = "exhausted";
+      }
+
+      const updated = await db.updateTrial(record.trialId, {
+        highWater: merged,
+        status: nextStatus,
+        previewTier: previewTier || record.previewTier,
+        tourCompleted: Boolean(record.tourCompleted || tourCompleted),
+        tamperDetected: Boolean(record.tamperDetected || tamperDetected),
+      });
+
+      await db.logTrialEvent({
+        trialId: record.trialId,
+        eventType: String(eventType || "heartbeat").slice(0, 40),
+        payload: { highWater: merged, previewTier, tamperDetected },
+        ipAddress: req.ip || "",
+      });
+
+      return res.json({
+        ok: true,
+        status: updated.status,
+        serverHighWater: updated.highWater,
+        bonusSales: updated.bonusSales || 0,
+      });
+    } catch {
+      return res.status(401).json({ ok: false, error: "invalid_token" });
+    }
+  });
+
+  // ── 4. Public Video Library & Gemini Video-Aware AI Sales Chatbot ────
+  app.get("/api/public/videos", async (_req, res) => {
+    const videos = await db.listVideos(true);
+    res.json({ ok: true, videos });
+  });
+
+  app.post("/api/chat", chatLimiter, async (req, res) => {
+    const message = String(req.body?.message || "").trim();
+    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-6) : [];
+    const sessionId = String(req.body?.sessionId || "").slice(0, 64);
+
+    if (!message || message.length > 600) {
+      return res.status(400).json({ ok: false, message: "اكتب سؤالك عن PartFlow (بحد أقصى 600 حرف)." });
+    }
+
+    const videos = await db.listVideos(true);
+    const matchedVideos = matchRelevantVideos(message, videos);
+    const suggestedTier = matchedVideos[0]?.planTier || "pro";
+    let reply = "";
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (apiKey) {
+      try {
+        const ai = new GoogleGenAI({ apiKey });
+        const model = process.env.GEMINI_MODEL || "gemini-2.5-flash";
+        const videoHint =
+          matchedVideos.length > 0
+            ? `\n\n[فيديوهات متاحة سيراها العميل أسفل ردك تلقائيًا: ${matchedVideos.map((v) => v.titleAr).join(" | ")} — أشر لها باختصار.]`
+            : "";
+        const conversationText = [
+          ...history.map((h) => `${h.role === "user" ? "العميل" : "المساعد"}: ${String(h.text || "").slice(0, 400)}`),
+          `العميل: ${message}`,
+        ].join("\n");
+
+        const response = await ai.models.generateContent({
+          model,
+          contents: `${conversationText}${videoHint}`,
+          config: {
+            systemInstruction: PARTFLOW_SYSTEM_PROMPT,
+            temperature: 0.35,
+            maxOutputTokens: 450,
+          },
+        });
+        reply = response.text?.trim() || "";
+      } catch (err) {
+        console.error("[chat/gemini]", err?.message || err);
+      }
+    }
+
+    if (!reply) {
+      // Deterministic grounded fallback when GEMINI_API_KEY is not configured yet
+      reply =
+        "أهلًا بيك في **PartFlow 11.0 من DarTech**! النظام شغال أوفلاين بالكامل لـ Windows 10/11 ومصمم مخصوص لمحلات قطع غيار السيارات.\n" +
+        "• الباقات تبدأ من **Starter بـ 4,900 ج.م/سنة** (13.4 ج.م/يوم) أو مدى الحياة 11,900 ج.م.\n" +
+        "• باقة **Pro الأكثر طلبًا ⭐** بـ 8,900 ج.م/سنة أو مدى الحياة 21,900 ج.م (تشمل كتالوج 352 ماركة وبدائل القطع والأقساط والشيكات و3 كاشير LAN).\n" +
+        "تقدر تحمّل النسخة التجريبية المجانية دلوقتي من الصفحة وتجرب كل الباقات بنفسك، أو تكلمنا واتساب على 01118445625!";
+    }
+
+    await db.logChat({ sessionId, userMessage: message, botReply: reply, suggestedTier });
+
+    return res.json({
+      ok: true,
+      reply,
+      videos: matchedVideos,
+      suggestedTier,
+      whatsappUrl: buildWhatsappHandoffUrl(message, suggestedTier),
+    });
+  });
+
+  // ── 5. Mini Sales CRM (/api/admin/*) ─────────────────────────────────
+  function requireAdmin(req, res, next) {
+    if (!verifyAdminCookie(req.headers.cookie, adminSecret)) {
+      return res.status(401).json({ ok: false, error: "unauthorized" });
+    }
+    return next();
+  }
+
+  app.post("/api/admin/login", leadLimiter, (req, res) => {
+    const { username, password } = req.body || {};
+    if (username !== adminUser || password !== adminPass) {
+      return res.status(401).json({ ok: false, message: "بيانات الدخول غير صحيحة" });
+    }
+    const cookieVal = createAdminCookieValue(adminSecret);
+    res.setHeader(
+      "Set-Cookie",
+      `pf_admin_sess=${cookieVal}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400${process.env.NODE_ENV === "production" ? "; Secure" : ""}`,
+    );
+    return res.json({ ok: true });
+  });
+
+  app.post("/api/admin/logout", (_req, res) => {
+    res.setHeader("Set-Cookie", "pf_admin_sess=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
+    return res.json({ ok: true });
+  });
+
+  app.get("/api/admin/overview", requireAdmin, async (_req, res) => {
+    const overview = await db.getAdminOverview();
+    return res.json({ ok: true, ...overview });
+  });
+
+  app.post("/api/admin/trials/:trialId/action", requireAdmin, async (req, res) => {
+    const { trialId } = req.params;
+    const { action, extraSales } = req.body || {};
+    const record = await db.findTrialById(trialId);
+    if (!record) return res.status(404).json({ ok: false, error: "not_found" });
+
+    if (action === "block") {
+      await db.updateTrial(trialId, { status: "blocked" });
+    } else if (action === "unblock") {
+      await db.updateTrial(trialId, { status: "active" });
+    } else if (action === "extend") {
+      const add = Math.max(5, Math.min(100, Number(extraSales) || 15));
+      await db.updateTrial(trialId, { status: "active", bonusSales: Number(record.bonusSales || 0) + add });
+    } else {
+      return res.status(400).json({ ok: false, error: "unknown_action" });
+    }
+    return res.json({ ok: true, trial: await db.findTrialById(trialId) });
+  });
+
+  app.post("/api/admin/videos", requireAdmin, async (req, res) => {
+    const v = req.body || {};
+    if (!v.titleAr) return res.status(400).json({ ok: false, message: "عنوان الفيديو مطلوب" });
+    const saved = await db.upsertVideo(v);
+    return res.json({ ok: true, video: saved });
+  });
+
+  app.delete("/api/admin/videos/:id", requireAdmin, async (req, res) => {
+    await db.deleteVideo(req.params.id);
+    return res.json({ ok: true });
+  });
+
+  // ── 6. Serve Built React Landing Page & Admin SPA ────────────────────
+  if (fs.existsSync(DIST_DIR)) {
+    app.use(express.static(DIST_DIR));
+    app.get("*", (_req, res) => {
+      res.sendFile(path.join(DIST_DIR, "index.html"));
+    });
+  }
+
+  return { app, db };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const port = Number(process.env.PORT || 3000);
+  createApp().then(({ app }) => {
+    app.listen(port, () => {
+      console.log(`[try-partflow-platform] listening on http://127.0.0.1:${port}`);
+    });
+  });
+}

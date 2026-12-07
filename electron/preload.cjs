@@ -80,6 +80,25 @@ contextBridge.exposeInMainWorld("desktopAPI", {
       return () => ipcRenderer.removeListener("license:restored", handler);
     },
   },
+  trial: {
+    getStatus: () => ipcRenderer.invoke("trial:get-status"),
+    activateOnline: (input) => ipcRenderer.invoke("trial:activate-online", input),
+    activateToken: (token) => ipcRenderer.invoke("trial:activate-token", token),
+    setPreviewTier: (tier) => ipcRenderer.invoke("trial:set-preview-tier", tier),
+    switchWorkspace: (mode) => ipcRenderer.invoke("trial:switch-workspace", mode),
+    resetDemoSandbox: () => ipcRenderer.invoke("trial:reset-demo-sandbox"),
+    claimTourBonus: () => ipcRenderer.invoke("trial:claim-tour-bonus"),
+    onQuotaBlocked: (cb) => {
+      const handler = (_event, payload) => cb(payload);
+      ipcRenderer.on("trial:quota-blocked", handler);
+      return () => ipcRenderer.removeListener("trial:quota-blocked", handler);
+    },
+  },
+  support: {
+    listTools: () => ipcRenderer.invoke("support:list-tools"),
+    launchTool: (toolId) => ipcRenderer.invoke("support:launch-tool", toolId),
+    openWhatsapp: (extraNote) => ipcRenderer.invoke("support:open-whatsapp", extraNote),
+  },
   branchLicensing: {
     getStatus: () => ipcRenderer.invoke("branch-license:get-status"),
     activate: (serial) => ipcRenderer.invoke("branch-license:activate", serial),

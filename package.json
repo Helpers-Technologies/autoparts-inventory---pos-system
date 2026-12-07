@@ -46,6 +46,7 @@
       "electron/**/*",
       "!electron/run-electron.cjs",
       "!electron/license-public-key.example.cjs",
+      "!electron/trial-public-key.example.cjs",
       "node_modules/**/*",
       "package.json",
       "!**/scripts/**",
@@ -78,6 +79,14 @@
       {
         "from": "build/icon.png",
         "to": "build/icon.png"
+      },
+      {
+        "from": "build/support",
+        "to": "support",
+        "filter": [
+          "*.exe",
+          "*.ico"
+        ]
       }
     ],
     "win": {
@@ -103,7 +112,8 @@
       "createStartMenuShortcut": true,
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
-      "installerHeaderIcon": "build/icon.ico"
+      "installerHeaderIcon": "build/icon.ico",
+      "include": "build/installer.nsh"
     },
     "linux": {
       "icon": "build/icon.png",

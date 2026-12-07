@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { ArrowLeft, Copy, Globe, Wifi } from "lucide-react";
+import { ArrowLeft, Copy, Globe, Sparkles, Wifi } from "lucide-react";
 import { useAuth } from "../store/AuthContext";
 import { Button } from "../components/ui/Button";
 import { Input, Textarea } from "../components/ui/Input";
@@ -32,14 +32,47 @@ const TONES: Record<ActivationState, Tone> = {
 };
 
 export function ActivationPage() {
-  const { licenseStatus, activateLicense } = useAuth();
+  const { licenseStatus, activateLicense, refreshLicenseStatus } = useAuth();
   const toast = useToast();
+  const [mode, setMode] = useState<"trial" | "serial">("trial");
   const [serial, setSerial] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [trialCode, setTrialCode] = useState("");
+  const [trialName, setTrialName] = useState("");
+  const [trialPhone, setTrialPhone] = useState("");
+  const [trialShop, setTrialShop] = useState("");
+  const [trialSubmitting, setTrialSubmitting] = useState(false);
   const [lanOpen, setLanOpen] = useState(false);
   const [lanToken, setLanToken] = useState("");
   const [lanLabel, setLanLabel] = useState("");
   const [lanPairing, setLanPairing] = useState(false);
+
+  async function onActivateTrial(e: FormEvent) {
+    e.preventDefault();
+    const api = window.desktopAPI?.trial;
+    if (!api) return;
+    if (!trialCode.trim() && (!trialName.trim() || !trialPhone.trim() || !trialShop.trim())) {
+      toast.error("أكمل البيانات", "أدخل كود التجربة (PF-TRY-...) أو اكتب الاسم ورقم الواتساب واسم المحل.");
+      return;
+    }
+    setTrialSubmitting(true);
+    try {
+      const res = await api.activateOnline({
+        trialCode: trialCode.trim() || undefined,
+        name: trialName.trim() || undefined,
+        phone: trialPhone.trim() || undefined,
+        shopName: trialShop.trim() || undefined,
+      });
+      if (!res.ok) {
+        toast.error("تعذّر بدء التجربة", res.message || "تأكد من الاتصال بالإنترنت أو كود التجربة.");
+        return;
+      }
+      await refreshLicenseStatus();
+      toast.success("أهلًا بك في تجربة PartFlow 11.0!", "يمكنك الآن استكشاف البيانات الجاهزة أو بدء شغل محلك فورًا.");
+    } finally {
+      setTrialSubmitting(false);
+    }
+  }
 
   async function onPairLanTerminal() {
     const lan = window.desktopAPI?.lan;
@@ -144,9 +177,89 @@ export function ActivationPage() {
           <div className="hidden lg:block" aria-hidden="true" />
           <section className="apw-rise w-full">
             <form
-              onSubmit={onSubmit}
+              onSubmit={mode === "trial" ? onActivateTrial : onSubmit}
               className="rounded-[26px] border border-white/10 bg-[#07111f]/85 p-6 shadow-[0_36px_100px_rgba(0,0,0,.55)] backdrop-blur-2xl md:p-7"
             >
+              {window.desktopAPI?.trial && state === "inactive" ? (
+                <div className="mb-5 grid grid-cols-2 gap-1.5 rounded-xl bg-white/[0.06] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setMode("trial")}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-extrabold transition ${
+                      mode === "trial"
+                        ? "bg-gradient-to-l from-cyan-400 to-blue-500 text-slate-950 shadow"
+                        : "text-slate-300 hover:bg-white/[0.06]"
+                    }`}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    تجربة مجانية
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode("serial")}
+                    className={`rounded-lg py-2 text-xs font-extrabold transition ${
+                      mode === "serial"
+                        ? "bg-white text-slate-950 shadow"
+                        : "text-slate-300 hover:bg-white/[0.06]"
+                    }`}
+                  >
+                    عندي سيريال تفعيل
+                  </button>
+                </div>
+              ) : null}
+
+              {mode === "trial" && window.desktopAPI?.trial && state === "inactive" ? (
+                <>
+                  <h1 className="text-[24px] font-black leading-tight tracking-[-0.03em] text-white">
+                    جرّب PartFlow 11.0 مجانًا الآن
+                  </h1>
+                  <p className="mt-2 text-[13px] leading-6 text-slate-300">
+                    عيش تجربة كاملة لكل الباقات (ببيانات جاهزة أو بيانات محلك) — 30 فاتورة مجانية بدون مدة ضاغطة.
+                  </p>
+
+                  <div className="mt-5 space-y-3">
+                    <Input
+                      value={trialCode}
+                      onChange={(e) => setTrialCode(e.target.value)}
+                      placeholder="كود التجربة من الموقع (مثال: PF-TRY-8421) — إن وجد"
+                      dir="ltr"
+                      className="h-11 rounded-xl !border-white/10 !bg-white/[0.05] text-left font-mono !text-[13px] !text-slate-100 placeholder:!text-slate-500"
+                    />
+                    <div className="text-center text-[11px] font-semibold text-slate-400">
+                      — أو سجّل مباشرة هنا في 10 ثواني —
+                    </div>
+                    <Input
+                      value={trialName}
+                      onChange={(e) => setTrialName(e.target.value)}
+                      placeholder="الاسم (مثال: م. أحمد محمود)"
+                      className="h-11 rounded-xl !border-white/10 !bg-white/[0.05] !text-[13px] !text-slate-100 placeholder:!text-slate-500"
+                    />
+                    <Input
+                      value={trialPhone}
+                      onChange={(e) => setTrialPhone(e.target.value)}
+                      placeholder="رقم الواتساب / الموبايل (مثال: 010xxxxxxxx)"
+                      dir="ltr"
+                      className="h-11 rounded-xl !border-white/10 !bg-white/[0.05] text-left !text-[13px] !text-slate-100 placeholder:!text-slate-500"
+                    />
+                    <Input
+                      value={trialShop}
+                      onChange={(e) => setTrialShop(e.target.value)}
+                      placeholder="اسم المحل أو المركز"
+                      className="h-11 rounded-xl !border-white/10 !bg-white/[0.05] !text-[13px] !text-slate-100 placeholder:!text-slate-500"
+                    />
+                  </div>
+
+                  <Button
+                    type="submit"
+                    size="lg"
+                    disabled={trialSubmitting}
+                    className="mt-5 h-12 w-full rounded-xl bg-gradient-to-l from-emerald-400 to-cyan-400 font-black text-slate-950 shadow-[0_16px_40px_rgba(16,185,129,.25)] transition-transform hover:brightness-110 active:scale-[.99]"
+                  >
+                    {trialSubmitting ? "جاري تجهيز نسختك التجريبية…" : "ابدأ التجربة المجانية الآن"}
+                  </Button>
+                </>
+              ) : (
+                <>
               <h1 className="text-[26px] font-black leading-tight tracking-[-0.03em] text-white">
                 {statusText[state]}
               </h1>
@@ -203,6 +316,8 @@ export function ActivationPage() {
                   </>
                 )}
               </Button>
+                </>
+              )}
 
               <a
                 href={activationWhatsappUrl}

@@ -93,6 +93,37 @@ export type UserRole = "owner" | "employee";
 export type ActivationState =
   "inactive" | "active" | "expired" | "machine_mismatch" | "clock_tampered";
 
+export type TrialUsageKey =
+  | "salesInvoices"
+  | "products"
+  | "purchaseInvoices"
+  | "parties"
+  | "returns"
+  | "quotations";
+
+export type TrialUsage = Record<TrialUsageKey, number>;
+export type TrialQuotas = Record<TrialUsageKey, number>;
+export type TrialWorkspaceMode = "real" | "demo";
+export type TrialCatalogTier = "starter" | "pro" | "business" | "enterprise";
+
+export interface TrialStatus {
+  active: boolean;
+  state: "inactive" | "trial_active" | "trial_exhausted" | "expired" | "blocked" | "machine_mismatch" | "clock_tampered";
+  trialId?: string;
+  trialCode?: string;
+  readOnly: boolean;
+  tamperDetected: boolean;
+  previewTier: TrialCatalogTier;
+  workspaceMode: TrialWorkspaceMode;
+  usage: TrialUsage;
+  quotas: TrialQuotas;
+  tourBonusClaimed: boolean;
+  demoWritesUsed: number;
+  demoWritesMax: number;
+  expiresAt?: string;
+  message?: string;
+}
+
 export interface LicensePayload {
   licenseId: string;
   machineHash: string;
@@ -115,9 +146,11 @@ export interface LicensePayload {
 
 export interface LicenseStatus {
   state: ActivationState;
+  mode?: "licensed" | "trial";
   machineCode: string;
   machineHash: string;
   license?: LicensePayload;
+  trial?: TrialStatus;
   message?: string;
 }
 

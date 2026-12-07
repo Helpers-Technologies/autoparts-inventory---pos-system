@@ -23,6 +23,14 @@ import { UpdateBanner } from "../updates/UpdateBanner";
 import { useMobileStockOps } from "../../features/mobile/useMobileStockOps";
 import { useLicenseTiming } from "../../lib/useLicenseTiming";
 import { SubscriptionRenewalDialog } from "../SubscriptionRenewalDialog";
+import { TrialTopBar } from "../trial/TrialTopBar";
+import { PackagesPricingModal } from "../trial/PackagesPricingModal";
+import { GuidedTourOverlay } from "../trial/GuidedTourOverlay";
+import { TrialExhaustedModal } from "../trial/TrialExhaustedModal";
+import { SupportToolsModal } from "../trial/SupportToolsModal";
+import { useToast } from "../ui/Toast";
+import type { CatalogTier } from "../../data/catalogPackages2026";
+import type { TrialWorkspaceMode } from "../../types";
 
 const WHATS_NEW_KEY = "whatsNew_lastSeenVersion";
 
@@ -30,7 +38,61 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() =>
     lsGet("sidebarCollapsed", false),
   );
-  const { isLocked, lockSession, licenseStatus } = useAuth();
+  const { isLocked, lockSession, licenseStatus, activateLicense, refreshLicenseStatus } = useAuth();
+  const toast = useToast();
+  const isTrialMode = licenseStatus?.mode === "trial" && Boolean(licenseStatus.trial?.active);
+  const trialStatus = licenseStatus?.trial ?? null;
+  const [pricingOpen, setPricingOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [supportOpen, setSupportOpen] = useState(false);
+  const [exhaustedOpen, setExhaustedOpen] = useState(false);
+  const [quotaBlockedMessage, setQuotaBlockedMessage] = useState<string | null>(null);
+  const [demoResetRequired, setDemoResetRequired] = useState(false);
+
+  useEffect(() => {
+    const api = window.desktopAPI?.trial;
+    if (!api) return;
+    return api.onQuotaBlocked((payload) => {
+      setQuotaBlockedMessage(payload.message);
+      setDemoResetRequired(payload.code === "DEMO_SANDBOX_RESET_REQUIRED");
+      setExhaustedOpen(true);
+      void refreshLicenseStatus();
+    });
+  }, [refreshLicenseStatus]);
+
+  async function handleSelectPreviewTier(tier: CatalogTier) {
+    if (!window.desktopAPI?.trial) return;
+    await window.desktopAPI.trial.setPreviewTier(tier);
+    await refreshLicenseStatus();
+    toast.success("تم تبديل معاينة الباقة", `أنت الآن تجرب واجهة وصلاحيات باقة ${tier.toUpperCase()}.`);
+  }
+
+  async function handleSwitchWorkspace(mode: TrialWorkspaceMode) {
+    if (!window.desktopAPI?.trial) return;
+    const res = await window.desktopAPI.trial.switchWorkspace(mode);
+    if (res.ok && res.reloadRequired) {
+      window.location.reload();
+    }
+  }
+
+  async function handleResetDemoSandbox() {
+    if (!window.desktopAPI?.trial) return;
+    const res = await window.desktopAPI.trial.resetDemoSandbox();
+    if (res.ok) {
+      setExhaustedOpen(false);
+      setDemoResetRequired(false);
+      if (res.reloadRequired) window.location.reload();
+    }
+  }
+
+  async function handleClaimTourBonus() {
+    if (!window.desktopAPI?.trial) return;
+    const res = await window.desktopAPI.trial.claimTourBonus();
+    await refreshLicenseStatus();
+    if (res.bonusAdded && res.bonusAdded > 0) {
+      toast.success("مبروك! تمت إضافة +5 فواتير مجانية لرصيد تجربتك");
+    }
+  }
   // Applies stock work scanned on a phone as it arrives. Mounted here because
   // this is the one component every authenticated screen sits inside, so the
   // warehouse stays in sync no matter which page the counter is looking at.
@@ -174,15 +236,79 @@ export function AppLayout({ children }: { children: ReactNode }) {
           releases={whatsNewReleases}
           currentVersion={__APP_VERSION__}
         />
+        {isTrialMode && trialStatus ? (
+          <>
+            <PackagesPricingModal
+              open={pricingOpen}
+              onClose={() => setPricingOpen(false)}
+              currentTier={trialStatus.previewTier}
+              machineCode={licenseStatus?.machineCode}
+              onPreviewTier={(tier) => void handleSelectPreviewTier(tier)}
+              onActivateSerialClick={() => {
+                setPricingOpen(false);
+                setDemoResetRequired(false);
+                setExhaustedOpen(true);
+              }}
+            />
+            <GuidedTourOverlay
+              open={tourOpen}
+              onClose={() => setTourOpen(false)}
+              tourBonusClaimed={trialStatus.tourBonusClaimed}
+              onClaimBonus={handleClaimTourBonus}
+              onOpenPricing={() => setPricingOpen(true)}
+            />
+            <TrialExhaustedModal
+              open={exhaustedOpen}
+              onClose={() => setExhaustedOpen(false)}
+              trial={trialStatus}
+              machineCode={licenseStatus?.machineCode}
+              customMessage={quotaBlockedMessage}
+              isDemoResetRequired={demoResetRequired}
+              onResetDemoSandbox={() => void handleResetDemoSandbox()}
+              onOpenPricing={() => {
+                setExhaustedOpen(false);
+                setPricingOpen(true);
+              }}
+              onActivateSerial={async (serial) => {
+                const res = await activateLicense(serial);
+                return { ok: res.ok, message: res.status?.message };
+              }}
+            />
+          </>
+        ) : null}
+        <SupportToolsModal
+          open={supportOpen}
+          onClose={() => setSupportOpen(false)}
+          machineCode={licenseStatus?.machineCode}
+        />
         {!isPos || posSidebarOpen ? (
           <div className="no-print">
             <Sidebar
               collapsed={isPos ? false : sidebarCollapsed}
               onClose={isPos ? () => setPosSidebarOpen(false) : undefined}
+              onOpenPricing={isTrialMode ? () => setPricingOpen(true) : undefined}
             />
           </div>
         ) : null}
         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+          {isTrialMode && trialStatus ? (
+            <div className="no-print shrink-0">
+              <TrialTopBar
+                trial={trialStatus}
+                onSelectTier={(tier) => void handleSelectPreviewTier(tier)}
+                onSwitchWorkspace={(mode) => void handleSwitchWorkspace(mode)}
+                onResetDemo={() => void handleResetDemoSandbox()}
+                onOpenPricing={() => setPricingOpen(true)}
+                onOpenTour={() => setTourOpen(true)}
+                onOpenSupport={() => setSupportOpen(true)}
+                onOpenActivate={() => {
+                  setDemoResetRequired(false);
+                  setQuotaBlockedMessage(null);
+                  setExhaustedOpen(true);
+                }}
+              />
+            </div>
+          ) : null}
           <UpdateBanner />
           {!isPos ? (
             <div className="no-print">
