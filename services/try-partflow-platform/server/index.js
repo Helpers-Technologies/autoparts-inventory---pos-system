@@ -375,8 +375,33 @@ export async function createApp(options = {}) {
     const suggestedTier = matchedVideos[0]?.planTier || "pro";
     let reply = "";
 
+    // In-chat Lead Capture: automatically detect Egyptian mobile numbers dropped in chat!
+    let capturedLead = null;
+    const phoneMatch = message.match(/(?:\+?2)?(01[0125]\d{8})/);
+    if (phoneMatch) {
+      const cleanPhone = phoneMatch[1];
+      let lead = await db.findLeadByPhone(cleanPhone);
+      if (!lead) {
+        lead = await db.createLead({
+          name: "عميل من الشات الذكي",
+          phone: cleanPhone,
+          email: null,
+          shopName: "استفسار مبيعات عبر الشات",
+          businessType: "قطع غيار سيارات",
+          deviceType: "desktop",
+          utmSource: "ai-chat-closer",
+          utmCampaign: suggestedTier,
+          trialCode: generateTrialCode(),
+        });
+      }
+      capturedLead = { phone: cleanPhone, trialCode: lead.trialCode };
+    }
+
     const apiKey = process.env.GEMINI_API_KEY;
     const groqKey = process.env.GROQ_API_KEY;
+    const leadHint = capturedLead
+      ? `\n\n[معلومة داخلية: العميل كتب رقمه (${capturedLead.phone}) وتم تسجيله تلقائيًا في المبيعات وكود تجربته المجانية هو ${capturedLead.trialCode}. اشكره بحرارة في سطرين، أعطه كود التجربة ${capturedLead.trialCode}، وطمّنه إن فريق مبيعات دار تيك هيتواصل معاه على الواتساب فورًا!]`
+      : "";
     const videoHint =
       matchedVideos.length > 0
         ? `\n\n[فيديوهات متاحة سيراها العميل أسفل ردك تلقائيًا: ${matchedVideos.map((v) => v.titleAr).join(" | ")} — أشر لها باختصار.]`
@@ -392,11 +417,11 @@ export async function createApp(options = {}) {
         const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
         const response = await ai.models.generateContent({
           model,
-          contents: `${conversationText}${videoHint}`,
+          contents: `${conversationText}${videoHint}${leadHint}`,
           config: {
             systemInstruction: PARTFLOW_SYSTEM_PROMPT,
-            temperature: 0.2,
-            maxOutputTokens: 200,
+            temperature: 0.25,
+            maxOutputTokens: 210,
           },
         });
         reply = response.text?.trim() || "";
@@ -415,15 +440,15 @@ export async function createApp(options = {}) {
           },
           body: JSON.stringify({
             model: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
-            temperature: 0.2,
-            max_tokens: 200,
+            temperature: 0.25,
+            max_tokens: 210,
             messages: [
               { role: "system", content: PARTFLOW_SYSTEM_PROMPT },
               ...history.map((h) => ({
                 role: h.role === "user" ? "user" : "assistant",
                 content: String(h.text || "").slice(0, 400),
               })),
-              { role: "user", content: `${message}${videoHint}` },
+              { role: "user", content: `${message}${videoHint}${leadHint}` },
             ],
           }),
           signal: AbortSignal.timeout(10000),
@@ -454,6 +479,7 @@ export async function createApp(options = {}) {
       reply,
       videos: matchedVideos,
       suggestedTier,
+      capturedLead,
       whatsappUrl: buildWhatsappHandoffUrl(message, suggestedTier),
     });
   });

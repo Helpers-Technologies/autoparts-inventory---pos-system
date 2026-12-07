@@ -40,6 +40,8 @@ export default function AiChatWidget({ onOpenDownload }) {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [leadPhone, setLeadPhone] = useState("");
+  const [leadCaptured, setLeadCaptured] = useState(false);
   const [sessionId] = useState(() => `s-${Math.random().toString(36).slice(2, 10)}`);
   const [messages, setMessages] = useState([
     {
@@ -73,6 +75,7 @@ export default function AiChatWidget({ onOpenDownload }) {
         }),
       });
       const data = await res.json();
+      if (data.capturedLead) setLeadCaptured(true);
       setMessages((prev) => [
         ...prev,
         {
@@ -235,6 +238,35 @@ export default function AiChatWidget({ onOpenDownload }) {
             )}
             <div ref={endRef} />
           </div>
+
+          {/* Quick Lead Rescue Bar — appears after 2 messages so no lead escapes! */}
+          {!leadCaptured && messages.length >= 3 && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!leadPhone.trim()) return;
+                const num = leadPhone.trim();
+                setLeadPhone("");
+                void sendMessage(`ده رقم الواتساب بتاعي ${num} ابعتولي كود التجربة وكلموني`);
+              }}
+              className="flex items-center gap-1.5 border-t border-emerald-500/25 bg-emerald-950/35 px-3 py-2 text-[11px]"
+            >
+              <input
+                value={leadPhone}
+                onChange={(e) => setLeadPhone(e.target.value)}
+                placeholder="سيب رقم الواتساب (010...) نكلمك بالعرض"
+                dir="ltr"
+                className="flex-1 rounded-lg border border-emerald-400/30 bg-slate-950/60 px-2.5 py-1.5 text-left text-[11px] text-white placeholder-emerald-200/60 outline-none focus:border-emerald-400"
+              />
+              <button
+                type="submit"
+                disabled={loading || leadPhone.trim().length < 10}
+                className="shrink-0 rounded-lg bg-emerald-500 px-2.5 py-1.5 font-black text-slate-950 transition hover:bg-emerald-400 disabled:opacity-40"
+              >
+                كلموني
+              </button>
+            </form>
+          )}
 
           {/* Input */}
           <form
