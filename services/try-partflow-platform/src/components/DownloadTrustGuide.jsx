@@ -135,7 +135,7 @@ function Step3Visual({ isEn }) {
   );
 }
 
-export default function DownloadTrustGuide({ lang = "ar", open, onToggle }) {
+export default function DownloadTrustGuide({ lang = "ar", open, onToggle, alwaysOpenDesktop = false }) {
   const isEn = lang === "en";
   const [step, setStep] = useState(0);
 
@@ -178,42 +178,45 @@ export default function DownloadTrustGuide({ lang = "ar", open, onToggle }) {
   const active = steps[step];
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-[#0a4fd1]/20 bg-white/80 backdrop-blur">
-      {/* Toggle Header */}
+    <div className="overflow-hidden rounded-2xl border border-[#0a4fd1]/20 bg-white/85 backdrop-blur">
+      {/* Header: Always expanded static header on desktop when alwaysOpenDesktop, collapsible on mobile */}
       <button
         type="button"
         onClick={onToggle}
-        className="flex w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-start transition hover:bg-[#eef4ff]/70"
+        className={`flex w-full items-center justify-between gap-2.5 px-4 py-3 text-start transition ${
+          alwaysOpenDesktop ? "md:pointer-events-none md:cursor-default hover:bg-[#eef4ff]/70 md:hover:bg-transparent" : "hover:bg-[#eef4ff]/70"
+        }`}
       >
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="grid h-7 w-7 shrink-0 place-items-center rounded-xl bg-[#eef4ff] text-[#0a4fd1]">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#eef4ff] text-[#0a4fd1]">
             <ShieldCheck className="h-4 w-4" />
           </span>
           <div className="min-w-0">
-            <div className="text-[11.5px] font-bold text-[#041430]">
+            <div className="text-xs font-bold text-[#041430]">
               {isEn
-                ? "Browser showed a download warning? (3 quick steps)"
-                : "لو المتصفح طلعلك رسالة أمان أثناء التحميل؟ (3 خطوات)"}
+                ? "Download & Install Guide (3 quick steps)"
+                : "إرشادات التحميل والتثبيت (3 خطوات سريعة)"}
             </div>
-            <div className="truncate text-[10px] text-[#526177]">
+            <div className="truncate text-[10.5px] text-[#526177]">
               {isEn
-                ? "100% safe official installer — tap to see illustrated steps"
-                : "الملف آمن 100% — اضغط شوف التوضيح بالصور عشان تكمل التحميل"}
+                ? "100% safe official installer — follow these 3 steps if Edge/Windows prompts you"
+                : "الملف آمن 100% — لو المتصفح أو ويندوز طلع رسالة تأكيد، اتبع الـ 3 خطوات دول"}
             </div>
           </div>
         </div>
         <ChevronDown
-          className={`h-4 w-4 shrink-0 text-[#0a4fd1] transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+          className={`h-4 w-4 shrink-0 text-[#0a4fd1] transition-transform duration-200 ${
+            alwaysOpenDesktop ? "md:hidden" : ""
+          } ${open ? "rotate-180" : ""}`}
         />
       </button>
 
-      {open && (
-        <div className="border-t border-[#041430]/10 bg-[#f8fbff] p-3.5">
+      <div className={`${open ? "block" : alwaysOpenDesktop ? "hidden md:block" : "hidden"} border-t border-[#041430]/10 bg-[#f8fbff] p-4`}>
           {/* Brief Reassurance */}
-          <p className="mb-3 rounded-xl bg-[#eef4ff] px-3 py-2 text-[10.5px] leading-relaxed text-[#0f2a52]">
+          <p className="mb-3 rounded-xl bg-[#eef4ff] px-3 py-2 text-[11px] leading-relaxed text-[#0f2a52]">
             {isEn
-              ? "Why this happens: Windows & Edge show this notice for new independent desktop software until download volume builds up. PartFlow is 100% offline-safe and developed by DarTech."
-              : "ليه الرسالة دي بتظهر؟ لأن ويندوز وEdge بيطلعوها لأي برنامج جديد لسه بيتحمل خارج متجر مايكروسوفت. برنامج PartFlow آمن 100% من تطوير شركة DarTech."}
+              ? "Why this happens: Windows and Edge show this notice for independent desktop software outside the Microsoft Store. PartFlow is 100% offline-safe and built by DarTech."
+              : "ليه الرسالة دي بتظهر؟ لأن ويندوز ومتصفح Edge بيطلعوها تلقائي لأي برنامج خارج متجر مايكروسوفت. برنامج PartFlow آمن 100% ومن تطوير شركة DarTech."}
           </p>
 
           {/* Step Tabs */}
@@ -223,7 +226,7 @@ export default function DownloadTrustGuide({ lang = "ar", open, onToggle }) {
                 key={idx}
                 type="button"
                 onClick={() => setStep(idx)}
-                className={`rounded-xl px-2 py-1.5 text-[10.5px] font-semibold transition ${
+                className={`rounded-xl px-2 py-2 text-[11px] font-semibold transition ${
                   step === idx
                     ? "bg-[#0f2a52] text-white shadow-sm"
                     : "border border-[#dce3ee] bg-white text-[#526177] hover:text-[#041430]"
@@ -238,10 +241,10 @@ export default function DownloadTrustGuide({ lang = "ar", open, onToggle }) {
           {active.visual}
 
           {/* Step Caption + Prev/Next */}
-          <div className="mt-3 flex items-start justify-between gap-2">
+          <div className="mt-3.5 flex items-start justify-between gap-2.5">
             <div className="min-w-0">
               <div className="text-xs font-bold text-[#041430]">{active.title}</div>
-              <p className="mt-0.5 text-[11px] leading-relaxed text-[#526177]">{active.desc}</p>
+              <p className="mt-1 text-[11px] leading-relaxed text-[#526177]">{active.desc}</p>
             </div>
             <div className="flex shrink-0 items-center gap-1" dir="ltr">
               <button
@@ -262,8 +265,7 @@ export default function DownloadTrustGuide({ lang = "ar", open, onToggle }) {
               </button>
             </div>
           </div>
-        </div>
-      )}
+      </div>
     </div>
   );
 }

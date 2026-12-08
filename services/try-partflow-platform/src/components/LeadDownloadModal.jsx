@@ -115,7 +115,9 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="dt-animate-in dt-liquid-modal relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col overflow-hidden rounded-[26px] text-[#041430] sm:rounded-[30px]"
+        className={`dt-animate-in dt-liquid-modal relative flex max-h-[calc(100dvh-1.5rem)] w-full flex-col overflow-hidden rounded-[26px] text-[#041430] transition-[max-width] duration-300 sm:rounded-[30px] ${
+          result ? "max-w-lg md:max-w-[920px]" : "max-w-lg"
+        }`}
       >
         {/* Seamless Light Liquid Glass Header */}
         <div className="relative z-10 flex shrink-0 items-center justify-between border-b border-[#041430]/10 px-4 py-3 sm:px-5 sm:py-3.5">
@@ -295,90 +297,97 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
               </button>
             </form>
           ) : (
-            <div className="space-y-4">
-              <div className="flex items-center gap-3 rounded-2xl border border-emerald-300/60 bg-emerald-50/85 p-4 backdrop-blur">
-                <CheckCircle2 className="h-6 w-6 shrink-0 text-emerald-600" />
-                <div className="text-xs leading-relaxed text-emerald-950">
-                  {isEn ? (
-                    <>
-                      <strong>Registered successfully!</strong> Copy your personal trial code below, then click download for Windows.
-                    </>
-                  ) : (
-                    <>
-                      <strong>تم تسجيلك بنجاح!</strong> انسخ كود التجربة بتاعك ثم اضغط تحميل الملف للكمبيوتر.
-                    </>
-                  )}
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-[#0a4fd1]/20 bg-white/70 p-4 text-center backdrop-blur">
-                <div className="text-[11px] font-semibold text-[#47566c]">
-                  {isEn ? "Your Personal Trial Code" : "كود التفعيل التجريبي الخاص بك"}
-                </div>
-                <div className="mt-1 font-mono text-2xl font-extrabold tracking-wider text-[#063a9e]" dir="ltr">
-                  {result.trialCode}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void copyCode()}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#041430]/15 bg-white px-4 py-1.5 text-xs font-semibold text-[#041430] shadow-sm transition hover:border-[#0a4fd1]"
-                >
-                  <Copy className="h-3.5 w-3.5 text-[#0a4fd1]" />
-                  {copied ? (isEn ? "Copied ✓" : "تم النسخ ✓") : isEn ? "Copy Code" : "نسخ الكود"}
-                </button>
-              </div>
-
-              <div className="grid gap-2.5 sm:grid-cols-2">
-                <a
-                  href={result.downloadUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={() => setShowTrustGuide(true)}
-                  className="flex items-center justify-center gap-2 rounded-full bg-[#041430] px-4 py-3 text-xs font-semibold text-white shadow-md transition hover:bg-[#0a4fd1]"
-                >
-                  <Download className="h-4 w-4" />
-                  {isEn ? "Download for Windows (.EXE)" : "تحميل الملف للكمبيوتر (.EXE)"}
-                </a>
-                <a
-                  href={result.mobileWhatsappUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center justify-center gap-2 rounded-full bg-emerald-600 px-4 py-3 text-xs font-semibold text-white shadow-md transition hover:bg-emerald-700"
-                >
-                  <MessageCircle className="h-4 w-4" />
-                  {isEn ? "Send Link to WhatsApp" : "ابعتلي الرابط على واتساب"}
-                </a>
-              </div>
-
-              <DownloadTrustGuide
-                lang={lang}
-                open={showTrustGuide}
-                onToggle={() => setShowTrustGuide((v) => !v)}
-              />
-
-              <div className="rounded-2xl border border-[#041430]/10 bg-white/60 p-4 text-xs leading-relaxed text-[#47566c]">
-                <strong className="text-[#041430]">
-                  {isEn ? "Start in 60 seconds:" : "خطوات البدء في 60 ثانية:"}
-                </strong>
-                <ol className="mt-1.5 list-inside list-decimal space-y-1">
-                  <li>
-                    {isEn ? "Run the downloaded installer and click Next." : (
+            <div className="grid gap-4 md:grid-cols-12 md:items-start md:gap-5">
+              {/* Column 1: Trial Code + Download Buttons + Quick Steps */}
+              <div className="space-y-3.5 md:col-span-5">
+                <div className="flex items-center gap-2.5 rounded-2xl border border-emerald-300/60 bg-emerald-50/85 p-3.5 backdrop-blur">
+                  <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
+                  <div className="text-xs leading-relaxed text-emerald-950">
+                    {isEn ? (
                       <>
-                        افتح ملف التثبيت بعد التحميل واضغط التالي (<span className="font-latin font-semibold text-[#063a9e]">Next</span>).
+                        <strong>Registered successfully!</strong> Copy your personal trial code below, then click download for Windows.
+                      </>
+                    ) : (
+                      <>
+                        <strong>تم تسجيلك بنجاح!</strong> انسخ كود التجربة بتاعك ثم اضغط تحميل الملف للكمبيوتر.
                       </>
                     )}
-                  </li>
-                  <li>
-                    {isEn
-                      ? "Launch PartFlow from Desktop, choose Free Trial, and paste the code above."
-                      : "افتح PartFlow من سطح المكتب، اختار تجربة مجانية، والصق الكود أعلاه."}
-                  </li>
-                  <li>
-                    {isEn
-                      ? "Explore the ready-to-use sample store or test with your real inventory."
-                      : "استكشف البيانات الجاهزة أو جرّب ببيانات محلك الحقيقية براحتك."}
-                  </li>
-                </ol>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-[#0a4fd1]/20 bg-white/75 p-4 text-center backdrop-blur">
+                  <div className="text-[11px] font-semibold text-[#47566c]">
+                    {isEn ? "Your Personal Trial Code" : "كود التفعيل التجريبي الخاص بك"}
+                  </div>
+                  <div className="mt-1 font-mono text-2xl font-extrabold tracking-wider text-[#063a9e]" dir="ltr">
+                    {result.trialCode}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void copyCode()}
+                    className="mt-2.5 inline-flex items-center gap-1.5 rounded-full border border-[#041430]/15 bg-white px-4 py-1.5 text-xs font-semibold text-[#041430] shadow-sm transition hover:border-[#0a4fd1]"
+                  >
+                    <Copy className="h-3.5 w-3.5 text-[#0a4fd1]" />
+                    {copied ? (isEn ? "Copied ✓" : "تم النسخ ✓") : isEn ? "Copy Code" : "نسخ الكود"}
+                  </button>
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-1">
+                  <a
+                    href={result.downloadUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => setShowTrustGuide(true)}
+                    className="flex items-center justify-center gap-2 rounded-full bg-[#041430] px-4 py-3 text-xs font-semibold text-white shadow-md transition hover:bg-[#0a4fd1]"
+                  >
+                    <Download className="h-4 w-4" />
+                    {isEn ? "Download for Windows (.EXE)" : "تحميل الملف للكمبيوتر (.EXE)"}
+                  </a>
+                  <a
+                    href={result.mobileWhatsappUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-center justify-center gap-2 rounded-full bg-emerald-600 px-4 py-3 text-xs font-semibold text-white shadow-md transition hover:bg-emerald-700"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    {isEn ? "Send Link to WhatsApp" : "ابعتلي الرابط على واتساب"}
+                  </a>
+                </div>
+
+                <div className="rounded-2xl border border-[#041430]/10 bg-white/65 p-3.5 text-[11.5px] leading-relaxed text-[#47566c]">
+                  <strong className="text-[#041430]">
+                    {isEn ? "Start in 60 seconds:" : "خطوات البدء في 60 ثانية:"}
+                  </strong>
+                  <ol className="mt-1.5 list-inside list-decimal space-y-1">
+                    <li>
+                      {isEn ? "Run the downloaded installer and click Next." : (
+                        <>
+                          افتح ملف التثبيت بعد التحميل واضغط التالي (<span className="font-latin font-semibold text-[#063a9e]">Next</span>).
+                        </>
+                      )}
+                    </li>
+                    <li>
+                      {isEn
+                        ? "Launch PartFlow from Desktop, choose Free Trial, and paste the code above."
+                        : "افتح PartFlow من سطح المكتب، اختار تجربة مجانية، والصق الكود أعلاه."}
+                    </li>
+                    <li>
+                      {isEn
+                        ? "Explore the ready-to-use sample store or test with your real inventory."
+                        : "استكشف البيانات الجاهزة أو جرّب ببيانات محلك الحقيقية براحتك."}
+                    </li>
+                  </ol>
+                </div>
+              </div>
+
+              {/* Column 2 (Wide on Desktop, Always Visible): Illustrated 3-Step Trust Guide */}
+              <div className="md:col-span-7">
+                <DownloadTrustGuide
+                  lang={lang}
+                  alwaysOpenDesktop
+                  open={showTrustGuide}
+                  onToggle={() => setShowTrustGuide((v) => !v)}
+                />
               </div>
             </div>
           )}
