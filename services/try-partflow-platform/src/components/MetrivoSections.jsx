@@ -620,7 +620,7 @@ export default function MetrivoSections({
         </div>
       </section>
 
-      {/* SECTION 04 — REAL PRODUCT GALLERY (2-ROW SLIDER) + VIDEOS */}
+      {/* SECTION 04 — REAL PRODUCT GALLERY (1-ROW SLIDER) + VIDEOS */}
       <section className="dt-cv-section bg-gradient-to-b from-white via-[#f7f9fc] to-[#f7f9fc] px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[1160px]">
           <div className="flex flex-wrap items-end justify-between gap-4">
@@ -657,7 +657,7 @@ export default function MetrivoSections({
 
           <div
             ref={galleryRef}
-            className="mt-8 grid snap-x snap-mandatory grid-flow-col grid-rows-2 auto-cols-[74%] gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:mt-10 sm:auto-cols-[45%] sm:gap-4 md:auto-cols-[31.5%] lg:auto-cols-[23.8%] lg:gap-5"
+            className="mt-8 grid snap-x snap-mandatory grid-flow-col grid-rows-1 auto-cols-[78%] gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:mt-10 sm:auto-cols-[46%] sm:gap-4 md:auto-cols-[31.5%] lg:auto-cols-[23.8%] lg:gap-5"
           >
             {GALLERY_SCREENS.map((item) => {
               const title = isEn ? item.titleEn : item.titleAr;
