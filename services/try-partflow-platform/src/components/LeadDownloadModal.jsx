@@ -325,7 +325,6 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
                   href={result.downloadUrl}
                   target="_blank"
                   rel="noreferrer"
-                  download
                   className="flex items-center justify-center gap-2 rounded-full bg-[#041430] px-4 py-3 text-xs font-semibold text-white shadow-md transition hover:bg-[#0a4fd1]"
                 >
                   <Download className="h-4 w-4" />

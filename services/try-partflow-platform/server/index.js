@@ -160,24 +160,36 @@ export async function createApp(options = {}) {
   app.get("/api/download/latest", async (req, res) => {
     const code = String(req.query.code || "").trim().toUpperCase();
     if (code) await db.markLeadDownloaded(code);
-    const localDownloadsDir = path.resolve(__dirname, "..", "public", "downloads");
-    const localFile = path.join(localDownloadsDir, "PartFlow-11.0.0-Setup.exe");
-    if (fs.existsSync(localFile)) {
-      return res.download(localFile, "PartFlow-11.0.0-Setup.exe");
-    }
-    const target = process.env.DOWNLOAD_EXE_URL || "";
-    if (target && !target.includes("/downloads/PartFlow-11.0.0-Setup.exe")) {
+
+    // 1. Check external CDN / GitHub Release / direct download URL first
+    const target = String(process.env.DOWNLOAD_EXE_URL || process.env.DOWNLOAD_INSTALLER_URL || "").trim();
+    if (target && /^https?:\/\//i.test(target) && !target.includes("try-partflow.dartecheg.com/downloads/")) {
       return res.redirect(302, target);
     }
-    if (target && fs.existsSync(localDownloadsDir)) {
-      const anyExe = fs.readdirSync(localDownloadsDir).find((f) => f.toLowerCase().endsWith(".exe"));
-      if (anyExe) return res.download(path.join(localDownloadsDir, anyExe), anyExe);
+
+    // 2. Check persistent `data/downloads/` (survives Hostinger redeploys) then `public/downloads/`
+    const candidateDirs = [
+      path.resolve(__dirname, "..", "data", "downloads"),
+      path.resolve(__dirname, "..", "public", "downloads"),
+    ];
+    for (const dir of candidateDirs) {
+      if (!fs.existsSync(dir)) continue;
+      const exact = path.join(dir, "PartFlow-11.0.0-Setup.exe");
+      if (fs.existsSync(exact)) {
+        return res.download(exact, "PartFlow-Setup.exe");
+      }
+      const anyExe = fs.readdirSync(dir).find((f) => f.toLowerCase().endsWith(".exe"));
+      if (anyExe) {
+        return res.download(path.join(dir, anyExe), "PartFlow-Setup.exe");
+      }
     }
+
+    const safeCode = code.replace(/[^A-Z0-9-]/g, "");
     return res
       .status(503)
       .setHeader("Content-Type", "text/html; charset=utf-8")
       .send(
-        `<!doctype html><html lang="ar" dir="rtl"><body style="font-family:sans-serif;background:#040b16;color:#fff;display:grid;place-items:center;min-height:100vh;padding:24px;text-align:center"><div><h2>ملف التثبيت قيد التحديث حاليًا</h2><p style="color:#94a3b8">كود تجربتك محفوظ (${code || "جاهز"}). تواصل معنا فورًا على واتساب لاستلام رابط التحميل المباشر:</p><p><a href="https://wa.me/${DARTECH_WHATSAPP}?text=${encodeURIComponent(`السلام عليكم — كود التجربة بتاعي ${code} ومحتاج رابط تحميل PartFlow 11.0`)}" style="display:inline-block;background:#10b981;color:#020617;padding:12px 24px;border-radius:12px;font-weight:900;text-decoration:none">استلام الرابط على واتساب (01118445625)</a></p></div></body></html>`,
+        `<!doctype html><html lang="ar" dir="rtl"><body style="font-family:sans-serif;background:#041430;color:#fff;display:grid;place-items:center;min-height:100vh;padding:24px;text-align:center"><div style="max-width:460px"><h2>ملف التثبيت بيتحدّث دلوقتي</h2><p style="color:#b4d2ff;line-height:1.7">كود تجربتك محفوظ (${safeCode || "جاهز"}). تواصل معانا على واتساب نبعتلك رابط التحميل المباشر في ثانية:</p><p style="margin-top:20px"><a href="https://wa.me/${DARTECH_WHATSAPP}?text=${encodeURIComponent(`السلام عليكم — كود التجربة بتاعي ${safeCode} ومحتاج رابط تحميل PartFlow`)}" style="display:inline-block;background:#10b981;color:#020617;padding:12px 24px;border-radius:12px;font-weight:800;text-decoration:none">استلم الرابط على واتساب</a></p></div></body></html>`,
       );
   });
 

@@ -221,7 +221,6 @@ export default function AiChatWidget({ onOpenDownload, lang = "ar" }) {
                         href={m.capturedLead.downloadUrl}
                         target="_blank"
                         rel="noreferrer"
-                        download
                         className="rounded-lg bg-[#0a4fd1] px-2 py-1.5 text-center font-bold text-white hover:bg-[#063a9e]"
                       >
                         {isEn ? "Download PC Build" : "تحميل للكمبيوتر"}
