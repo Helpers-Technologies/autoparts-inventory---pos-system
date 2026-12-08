@@ -1,8 +1,10 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   ArrowLeft,
   ArrowRight,
+  ChevronLeft,
+  ChevronRight,
   Maximize2,
   MessageCircle,
   Printer,
@@ -207,6 +209,15 @@ export default function MetrivoSections({
   const isEn = lang === "en";
   const [boardTab, setBoardTab] = useState("pos");
   const [toggles, setToggles] = useState({ noNeg: true, encrypt: true, audit: false });
+  const galleryRef = useRef(null);
+
+  const scrollGallery = (dir) => {
+    const el = galleryRef.current;
+    if (!el) return;
+    const step = Math.max(280, Math.round(el.clientWidth * 0.78));
+    const delta = isEn ? dir * step : -dir * step;
+    el.scrollBy({ left: delta, behavior: "smooth" });
+  };
 
   const activeBoard = BOARD_TABS.find((t) => t.id === boardTab) || BOARD_TABS[0];
 
@@ -609,7 +620,7 @@ export default function MetrivoSections({
         </div>
       </section>
 
-      {/* SECTION 04 — REAL PRODUCT GALLERY + VIDEOS */}
+      {/* SECTION 04 — REAL PRODUCT GALLERY (2-ROW SLIDER) + VIDEOS */}
       <section className="dt-cv-section bg-gradient-to-b from-white via-[#f7f9fc] to-[#f7f9fc] px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[1160px]">
           <div className="flex flex-wrap items-end justify-between gap-4">
@@ -619,12 +630,35 @@ export default function MetrivoSections({
                 {isEn ? "See PartFlow in action." : "شوف PartFlow على الطبيعة."}
               </h2>
             </div>
-            <span className="text-xs text-[#94a0b4]">
-              {isEn ? "Click any screen to zoom" : "اضغط على أي صورة تكبّرها"}
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-[#94a0b4]">
+                {isEn ? "Swipe or click any screen to zoom" : "اسحب أو اضغط على أي صورة تكبّرها"}
+              </span>
+              <div className="flex items-center gap-1.5" dir="ltr">
+                <button
+                  type="button"
+                  onClick={() => scrollGallery(isEn ? -1 : 1)}
+                  aria-label={isEn ? "Previous screens" : "الشاشات التالية"}
+                  className="grid h-9 w-9 place-items-center rounded-full border border-[#dce3ee] bg-white text-[#041430] shadow-sm transition hover:border-[#0a4fd1] hover:bg-[#041430] hover:text-white"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollGallery(isEn ? 1 : -1)}
+                  aria-label={isEn ? "Next screens" : "الشاشات السابقة"}
+                  className="grid h-9 w-9 place-items-center rounded-full border border-[#dce3ee] bg-white text-[#041430] shadow-sm transition hover:border-[#0a4fd1] hover:bg-[#041430] hover:text-white"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
           </div>
 
-          <div className="mt-8 grid grid-cols-2 gap-3 sm:mt-10 sm:gap-5 lg:grid-cols-4">
+          <div
+            ref={galleryRef}
+            className="mt-8 grid snap-x snap-mandatory grid-flow-col grid-rows-2 auto-cols-[74%] gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:mt-10 sm:auto-cols-[45%] sm:gap-4 md:auto-cols-[31.5%] lg:auto-cols-[23.8%] lg:gap-5"
+          >
             {GALLERY_SCREENS.map((item) => {
               const title = isEn ? item.titleEn : item.titleAr;
               return (
@@ -632,7 +666,7 @@ export default function MetrivoSections({
                   key={item.src}
                   type="button"
                   onClick={() => onOpenLightbox({ src: item.src, title })}
-                  className={`group overflow-hidden rounded-[16px] border border-[#e3e8f0] bg-white transition duration-300 hover:-translate-y-1 hover:shadow-[0_14px_34px_rgba(4,20,48,0.08)] sm:rounded-[20px] ${
+                  className={`group snap-start overflow-hidden rounded-[16px] border border-[#e3e8f0] bg-white transition duration-300 hover:-translate-y-1 hover:shadow-[0_14px_34px_rgba(4,20,48,0.08)] sm:rounded-[20px] ${
                     isEn ? "text-left" : "text-right"
                   }`}
                 >
