@@ -466,7 +466,7 @@ export default function LandingPage() {
                   key={plan.id}
                   className={`flex flex-col rounded-[26px] p-7 transition duration-300 ${
                     isPro
-                      ? "bg-[#b4d2ff] text-[#041430] shadow-[0_28px_64px_rgba(4,20,48,0.45)] lg:-translate-y-2"
+                      ? "bg-gradient-to-b from-[#f2f7ff] via-white to-white text-[#0a1e3d] ring-2 ring-[#3b82f6]/80 shadow-[0_28px_68px_rgba(8,22,42,0.5)] lg:-translate-y-2"
                       : "bg-white text-[#041430] shadow-[0_24px_56px_rgba(0,0,0,0.3)]"
                   }`}
                 >
@@ -476,7 +476,7 @@ export default function LandingPage() {
                       {!isEn && <span className="font-sans text-xs text-[#526177]"> · {plan.nameAr}</span>}
                     </span>
                     {(isEn ? plan.badgeEn : plan.badgeAr) && (
-                      <span className="rounded-full bg-[#041430] px-2.5 py-0.5 text-[10px] font-medium text-white">
+                      <span className="rounded-full bg-[#1d5bbf] px-2.5 py-0.5 text-[10px] font-medium text-white shadow-sm">
                         {isEn ? plan.badgeEn : plan.badgeAr}
                       </span>
                     )}
@@ -501,7 +501,7 @@ export default function LandingPage() {
                     )}
                   </div>
 
-                  <p className={`mt-3 min-h-[38px] text-xs leading-relaxed ${isPro ? "text-[#0b2756]" : "text-[#64748b]"}`}>
+                  <p className="mt-3 min-h-[38px] text-xs leading-relaxed text-[#526177]">
                     {isEn ? plan.taglineEn : plan.taglineAr}
                   </p>
 
@@ -510,8 +510,8 @@ export default function LandingPage() {
                     onClick={() => setDownloadOpen(true)}
                     className={`mt-6 w-full rounded-xl py-2.5 text-xs font-medium transition ${
                       isPro
-                        ? "bg-[#041430] text-white hover:bg-[#0a4fd1]"
-                        : "border border-[#dce3ee] bg-white text-[#041430] hover:border-[#041430] hover:bg-[#041430] hover:text-white"
+                        ? "bg-[#0f2a52] text-white shadow-sm hover:bg-[#1d5bbf]"
+                        : "border border-[#dce3ee] bg-white text-[#041430] hover:border-[#0f2a52] hover:bg-[#0f2a52] hover:text-white"
                     }`}
                   >
                     {isEn ? `Try ${plan.nameEn} free` : `جرّب ${plan.nameEn} مجانًا`}
@@ -519,7 +519,7 @@ export default function LandingPage() {
 
                   <div
                     className={`my-6 border-t pt-4 text-[11px] font-medium ${
-                      isPro ? "border-[#041430]/15 text-[#063a9e]" : "border-[#e3e8f0] text-[#64748b]"
+                      isPro ? "border-[#dce7f7] text-[#1d5bbf]" : "border-[#e3e8f0] text-[#64748b]"
                     }`}
                   >
                     {isEn ? plan.metaEn : plan.metaAr}
@@ -529,9 +529,9 @@ export default function LandingPage() {
                     {highlights.map((feat) => (
                       <li key={feat} className="flex items-start gap-2">
                         <Check
-                          className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${isPro ? "text-[#041430]" : "text-[#0a4fd1]"}`}
+                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#1d5bbf]"
                         />
-                        <span className={isPro ? "text-[#041430]" : "text-[#47566c]"}>{feat}</span>
+                        <span className="text-[#3b4d68]">{feat}</span>
                       </li>
                     ))}
                   </ul>
