@@ -5,8 +5,6 @@ const BUSINESS_TYPES = [
   "قطع غيار ملاكي",
   "قطع غيار نقل وثقيل",
   "تاجر جملة / موزع",
-  "مركز خدمة وورشة",
-  "قطع غيار موتوسيكلات",
 ];
 
 function getUtmParams() {
@@ -78,39 +76,46 @@ export default function LeadDownloadModal({ open, onClose }) {
     setTimeout(() => setCopied(false), 2000);
   }
 
+  const inputClass =
+    "w-full rounded-2xl border border-[#041430]/12 bg-white/65 px-3.5 py-2.5 text-sm text-[#041430] placeholder-[#6b7b94] outline-none backdrop-blur-md transition focus:border-[#0a4fd1] focus:bg-white/95 focus:ring-4 focus:ring-[#0a4fd1]/15";
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a0a0d]/55 p-4 backdrop-blur-sm"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#041430]/35 p-4 backdrop-blur-md"
       dir="rtl"
       role="dialog"
       aria-modal="true"
     >
-      <div className="dt-animate-in w-full max-w-lg overflow-hidden rounded-[26px] border border-[#dce0e7] bg-white text-[#0a0a0d] shadow-[0_28px_80px_rgba(6,58,158,0.22)]">
-        {/* DarTech Signature Blue Header */}
-        <div className="flex items-center justify-between bg-gradient-to-l from-[#0a4fd1] to-[#063a9e] px-6 py-5 text-white">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="dt-animate-in dt-liquid-modal w-full max-w-lg overflow-hidden rounded-[30px] text-[#041430]"
+      >
+        {/* Seamless Light Liquid Glass Header */}
+        <div className="relative z-10 flex items-center justify-between border-b border-[#041430]/10 px-6 py-5">
           <div>
-            <div className="text-[11px] font-semibold tracking-wide text-blue-100">
+            <div className="font-latin text-[10px] font-semibold tracking-[0.14em] text-[#0a4fd1]">
               PARTFLOW · BY DARTECH
             </div>
-            <h3 className="mt-0.5 text-lg font-extrabold">
+            <h3 className="mt-1 text-lg font-semibold tracking-tight text-[#041430]">
               {result ? "كود التجربة ورابط التحميل جاهزين" : "حمّل النسخة التجريبية المجانية"}
             </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-white/20 bg-white/10 p-2 text-white transition hover:bg-white/20"
+            className="grid h-9 w-9 place-items-center rounded-full border border-[#041430]/12 bg-white/65 text-[#041430] backdrop-blur transition hover:bg-white"
             aria-label="إغلاق"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="p-6">
+        <div className="relative z-10 p-6">
           {!result ? (
             <form onSubmit={handleSubmit} className="space-y-4">
               {isMobile && (
-                <div className="flex items-start gap-2.5 rounded-2xl border border-[#0a4fd1]/20 bg-[#edf2fa] p-3.5 text-xs text-[#063a9e]">
+                <div className="flex items-start gap-2.5 rounded-2xl border border-[#0a4fd1]/20 bg-[#0a4fd1]/10 p-3.5 text-xs text-[#063a9e]">
                   <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-[#0a4fd1]" />
                   <span>
                     أنت فاتح من الموبايل — سجّل بياناتك وهنجهّزلك <strong>رابط التحميل + كود التجربة على الواتساب</strong> عشان تفتحه فورًا على كمبيوتر المحل.
@@ -120,7 +125,7 @@ export default function LeadDownloadModal({ open, onClose }) {
 
               <div className="grid gap-3.5 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-[#47566c]">
+                  <label className="mb-1.5 block text-xs font-semibold text-[#33435c]">
                     الاسم بالكامل <span className="text-[#0a4fd1]">*</span>
                   </label>
                   <input
@@ -128,11 +133,11 @@ export default function LeadDownloadModal({ open, onClose }) {
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="مثال: م. أحمد محمود"
-                    className="w-full rounded-xl border border-[#dce0e7] bg-[#f7f8fa] px-3.5 py-2.5 text-sm text-[#0a0a0d] placeholder-[#8b95a8] outline-none transition focus:border-[#0a4fd1] focus:bg-white focus:ring-4 focus:ring-[#0a4fd1]/10"
+                    className={inputClass}
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-[#47566c]">
+                  <label className="mb-1.5 block text-xs font-semibold text-[#33435c]">
                     رقم الواتساب / الموبايل <span className="text-[#0a4fd1]">*</span>
                   </label>
                   <input
@@ -141,14 +146,14 @@ export default function LeadDownloadModal({ open, onClose }) {
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="010xxxxxxxx"
                     dir="ltr"
-                    className="w-full rounded-xl border border-[#dce0e7] bg-[#f7f8fa] px-3.5 py-2.5 text-left text-sm text-[#0a0a0d] placeholder-[#8b95a8] outline-none transition focus:border-[#0a4fd1] focus:bg-white focus:ring-4 focus:ring-[#0a4fd1]/10"
+                    className={`${inputClass} text-left`}
                   />
                 </div>
               </div>
 
               <div className="grid gap-3.5 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-[#47566c]">
+                  <label className="mb-1.5 block text-xs font-semibold text-[#33435c]">
                     اسم المحل / الشركة <span className="text-[#0a4fd1]">*</span>
                   </label>
                   <input
@@ -156,11 +161,11 @@ export default function LeadDownloadModal({ open, onClose }) {
                     value={shopName}
                     onChange={(e) => setShopName(e.target.value)}
                     placeholder="مثال: سنتر النور لقطع الغيار"
-                    className="w-full rounded-xl border border-[#dce0e7] bg-[#f7f8fa] px-3.5 py-2.5 text-sm text-[#0a0a0d] placeholder-[#8b95a8] outline-none transition focus:border-[#0a4fd1] focus:bg-white focus:ring-4 focus:ring-[#0a4fd1]/10"
+                    className={inputClass}
                   />
                 </div>
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-[#47566c]">
+                  <label className="mb-1.5 block text-xs font-semibold text-[#33435c]">
                     البريد الإلكتروني (اختياري)
                   </label>
                   <input
@@ -169,23 +174,23 @@ export default function LeadDownloadModal({ open, onClose }) {
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="name@example.com"
                     dir="ltr"
-                    className="w-full rounded-xl border border-[#dce0e7] bg-[#f7f8fa] px-3.5 py-2.5 text-left text-sm text-[#0a0a0d] placeholder-[#8b95a8] outline-none transition focus:border-[#0a4fd1] focus:bg-white focus:ring-4 focus:ring-[#0a4fd1]/10"
+                    className={`${inputClass} text-left`}
                   />
                 </div>
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#47566c]">نوع النشاط</label>
-                <div className="flex flex-wrap gap-1.5">
+                <label className="mb-1.5 block text-xs font-semibold text-[#33435c]">نوع النشاط</label>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   {BUSINESS_TYPES.map((type) => (
                     <button
                       key={type}
                       type="button"
                       onClick={() => setBusinessType(type)}
-                      className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                      className={`rounded-2xl border px-3 py-2 text-xs font-semibold transition ${
                         businessType === type
-                          ? "border-[#0a4fd1] bg-[#0a4fd1] text-white shadow-sm"
-                          : "border-[#dce0e7] bg-[#f7f8fa] text-[#47566c] hover:border-[#0a4fd1]/40 hover:bg-white"
+                          ? "border-[#041430] bg-[#041430] text-white shadow-[0_6px_16px_rgba(4,20,48,0.18)]"
+                          : "border-[#041430]/12 bg-white/55 text-[#33435c] hover:border-[#0a4fd1]/40 hover:bg-white/90"
                       }`}
                     >
                       {type}
@@ -195,17 +200,17 @@ export default function LeadDownloadModal({ open, onClose }) {
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#47566c]">عدد الفروع</label>
+                <label className="mb-1.5 block text-xs font-semibold text-[#33435c]">عدد الفروع</label>
                 <div className="grid grid-cols-3 gap-2">
                   {["1", "2", "3+"].map((b) => (
                     <button
                       key={b}
                       type="button"
                       onClick={() => setBranchesCount(b)}
-                      className={`rounded-xl border py-2 text-xs font-bold transition ${
+                      className={`rounded-2xl border py-2 text-xs font-semibold transition ${
                         branchesCount === b
-                          ? "border-[#0a4fd1] bg-[#0a4fd1]/10 text-[#063a9e]"
-                          : "border-[#dce0e7] bg-[#f7f8fa] text-[#47566c] hover:bg-white"
+                          ? "border-[#0a4fd1] bg-[#0a4fd1]/12 text-[#063a9e] shadow-sm"
+                          : "border-[#041430]/12 bg-white/55 text-[#33435c] hover:bg-white/90"
                       }`}
                     >
                       {b === "1" ? "فرع واحد" : b === "2" ? "فرعين" : "3+ فروع"}
@@ -215,7 +220,7 @@ export default function LeadDownloadModal({ open, onClose }) {
               </div>
 
               {error && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-700">
+                <div className="rounded-2xl border border-rose-300 bg-rose-50/90 px-3.5 py-2.5 text-xs font-semibold text-rose-700">
                   {error}
                 </div>
               )}
@@ -223,7 +228,7 @@ export default function LeadDownloadModal({ open, onClose }) {
               <button
                 type="submit"
                 disabled={submitting}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-[#0a4fd1] to-[#063a9e] py-3.5 text-sm font-bold text-white shadow-[0_12px_30px_rgba(10,79,209,0.28)] transition hover:brightness-110 disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-[#041430] py-3.5 text-sm font-semibold text-white shadow-[0_14px_30px_rgba(4,20,48,0.22)] transition hover:bg-[#0a4fd1] disabled:opacity-50"
               >
                 <Download className="h-4 w-4" />
                 {submitting ? "جاري تجهيز كود التجربة..." : "احصل على كود التجربة ورابط التحميل"}
@@ -231,19 +236,19 @@ export default function LeadDownloadModal({ open, onClose }) {
 
               <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#47566c]">
                 <ShieldCheck className="h-4 w-4 text-[#0a4fd1]" />
-                <span>نسخة Windows 10/11 موقّعة رقميًا · بيانات جاهزة + 30 فاتورة مجانية</span>
+                <span>نسخة Windows 10/11 موقّعة رقميًا · تجربة مجانية بدون وقت محدد</span>
               </div>
             </form>
           ) : (
             <div className="space-y-4">
-              <div className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4">
+              <div className="flex items-center gap-3 rounded-2xl border border-emerald-300/60 bg-emerald-50/85 p-4 backdrop-blur">
                 <CheckCircle2 className="h-6 w-6 shrink-0 text-emerald-600" />
                 <div className="text-xs leading-relaxed text-emerald-950">
                   <strong>تم تسجيلك بنجاح!</strong> انسخ كود التجربة بتاعك ثم اضغط تحميل الملف للكمبيوتر.
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-[#0a4fd1]/25 bg-[#edf2fa]/70 p-4 text-center">
+              <div className="rounded-2xl border border-[#0a4fd1]/20 bg-white/70 p-4 text-center backdrop-blur">
                 <div className="text-[11px] font-semibold text-[#47566c]">كود التفعيل التجريبي الخاص بك</div>
                 <div className="mt-1 font-mono text-2xl font-extrabold tracking-wider text-[#063a9e]" dir="ltr">
                   {result.trialCode}
@@ -251,7 +256,7 @@ export default function LeadDownloadModal({ open, onClose }) {
                 <button
                   type="button"
                   onClick={() => void copyCode()}
-                  className="mt-2.5 inline-flex items-center gap-1.5 rounded-xl border border-[#dce0e7] bg-white px-4 py-1.5 text-xs font-bold text-[#0a0a0d] shadow-sm transition hover:border-[#0a4fd1]"
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#041430]/15 bg-white px-4 py-1.5 text-xs font-semibold text-[#041430] shadow-sm transition hover:border-[#0a4fd1]"
                 >
                   <Copy className="h-3.5 w-3.5 text-[#0a4fd1]" />
                   {copied ? "تم النسخ ✓" : "نسخ الكود"}
@@ -264,7 +269,7 @@ export default function LeadDownloadModal({ open, onClose }) {
                   target="_blank"
                   rel="noreferrer"
                   download
-                  className="flex items-center justify-center gap-2 rounded-xl bg-[#0a4fd1] px-4 py-3 text-xs font-bold text-white shadow-sm transition hover:bg-[#063a9e]"
+                  className="flex items-center justify-center gap-2 rounded-full bg-[#041430] px-4 py-3 text-xs font-semibold text-white shadow-md transition hover:bg-[#0a4fd1]"
                 >
                   <Download className="h-4 w-4" />
                   تحميل الملف للكمبيوتر (.EXE)
@@ -273,19 +278,21 @@ export default function LeadDownloadModal({ open, onClose }) {
                   href={result.mobileWhatsappUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex items-center justify-center gap-2 rounded-xl border border-emerald-600/20 bg-emerald-600 px-4 py-3 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700"
+                  className="flex items-center justify-center gap-2 rounded-full bg-emerald-600 px-4 py-3 text-xs font-semibold text-white shadow-md transition hover:bg-emerald-700"
                 >
                   <MessageCircle className="h-4 w-4" />
                   ابعتلي الرابط على واتساب
                 </a>
               </div>
 
-              <div className="rounded-2xl border border-[#dce0e7] bg-[#f7f8fa] p-4 text-xs leading-relaxed text-[#47566c]">
-                <strong className="text-[#0a0a0d]">خطوات البدء في 60 ثانية:</strong>
+              <div className="rounded-2xl border border-[#041430]/10 bg-white/60 p-4 text-xs leading-relaxed text-[#47566c]">
+                <strong className="text-[#041430]">خطوات البدء في 60 ثانية:</strong>
                 <ol className="mt-1.5 list-inside list-decimal space-y-1">
-                  <li>افتح ملف التثبيت بعد التحميل واضغط التالي (<span className="font-latin font-semibold text-[#063a9e]">Next</span>).</li>
+                  <li>
+                    افتح ملف التثبيت بعد التحميل واضغط التالي (<span className="font-latin font-semibold text-[#063a9e]">Next</span>).
+                  </li>
                   <li>افتح PartFlow من سطح المكتب، اختار <strong>تجربة مجانية</strong>، والصق الكود أعلاه.</li>
-                  <li>استكشف البيانات الجاهزة أو جرّب ببيانات محلك الحقيقية (30 فاتورة + 5 مكافأة).</li>
+                  <li>استكشف البيانات الجاهزة أو جرّب ببيانات محلك الحقيقية براحتك.</li>
                 </ol>
               </div>
             </div>
