@@ -110,7 +110,6 @@
 
 /* True Apple Liquid Glass (Liquid OS) Light Frosted Crystal Modal Surface */
 .dt-liquid-modal {
-  position: relative;
   background: linear-gradient(
     155deg,
     rgba(255, 255, 255, 0.8) 0%,

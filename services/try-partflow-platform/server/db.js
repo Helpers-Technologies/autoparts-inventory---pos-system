@@ -95,14 +95,18 @@ function createLocalFileDb(filePath = LOCAL_DB_PATH) {
       const record = {
         id,
         slug: video.slug || id,
+        format: video.format === "reel" ? "reel" : "youtube",
         titleAr: video.titleAr,
+        titleEn: video.titleEn || "",
         descriptionAr: video.descriptionAr || "",
         featureKey: video.featureKey || "overview",
         planTier: video.planTier || "starter",
         videoUrl: video.videoUrl || "",
+        thumbnailUrl: video.thumbnailUrl || "",
+        externalUrl: video.externalUrl || "",
         durationSec: Number(video.durationSec) || 60,
         keywords: Array.isArray(video.keywords) ? video.keywords : [],
-        sortOrder: Number(video.sortOrder) || state.videos.length + 1,
+        sortOrder: Number(video.sortOrder) || (idx >= 0 ? state.videos[idx].sortOrder : state.videos.length + 1),
         isActive: video.isActive !== false,
       };
       if (idx >= 0) state.videos[idx] = record;
@@ -220,16 +224,34 @@ function createMysqlDb() {
       await pool.query(`CREATE TABLE IF NOT EXISTS videos (
         id VARCHAR(64) PRIMARY KEY,
         slug VARCHAR(96) NOT NULL,
+        format VARCHAR(24) NOT NULL DEFAULT 'youtube',
         title_ar VARCHAR(255) NOT NULL,
+        title_en VARCHAR(255) NULL,
         description_ar TEXT NULL,
         feature_key VARCHAR(64) NULL,
         plan_tier VARCHAR(32) NULL,
         video_url VARCHAR(512) NULL,
+        thumbnail_url VARCHAR(512) NULL,
+        external_url VARCHAR(512) NULL,
         duration_sec INT DEFAULT 60,
         keywords_json JSON NULL,
         sort_order INT DEFAULT 1,
         is_active TINYINT(1) DEFAULT 1
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+
+      // Safe forward migration for existing MySQL tables
+      for (const alterSql of [
+        "ALTER TABLE videos ADD COLUMN format VARCHAR(24) NOT NULL DEFAULT 'youtube'",
+        "ALTER TABLE videos ADD COLUMN title_en VARCHAR(255) NULL",
+        "ALTER TABLE videos ADD COLUMN thumbnail_url VARCHAR(512) NULL",
+        "ALTER TABLE videos ADD COLUMN external_url VARCHAR(512) NULL",
+      ]) {
+        try {
+          await pool.query(alterSql);
+        } catch {
+          // Column already exists
+        }
+      }
 
       await pool.query(`CREATE TABLE IF NOT EXISTS chat_logs (
         id VARCHAR(64) PRIMARY KEY,
@@ -336,11 +358,15 @@ function createMysqlDb() {
       return rows.map((r) => ({
         id: r.id,
         slug: r.slug,
+        format: r.format === "reel" ? "reel" : "youtube",
         titleAr: r.title_ar,
+        titleEn: r.title_en || "",
         descriptionAr: r.description_ar || "",
         featureKey: r.feature_key || "overview",
         planTier: r.plan_tier || "starter",
         videoUrl: r.video_url || "",
+        thumbnailUrl: r.thumbnail_url || "",
+        externalUrl: r.external_url || "",
         durationSec: Number(r.duration_sec || 60),
         keywords: parseJson(r.keywords_json, []),
         sortOrder: Number(r.sort_order || 1),
@@ -349,13 +375,14 @@ function createMysqlDb() {
     },
     async upsertVideo(v) {
       const id = v.id || `vid-${crypto.randomBytes(4).toString("hex")}`;
+      const format = v.format === "reel" ? "reel" : "youtube";
       await pool.query(
-        `INSERT INTO videos (id, slug, title_ar, description_ar, feature_key, plan_tier, video_url, duration_sec, keywords_json, sort_order, is_active)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE title_ar=VALUES(title_ar), description_ar=VALUES(description_ar), feature_key=VALUES(feature_key), plan_tier=VALUES(plan_tier), video_url=VALUES(video_url), duration_sec=VALUES(duration_sec), keywords_json=VALUES(keywords_json), sort_order=VALUES(sort_order), is_active=VALUES(is_active)`,
-        [id, v.slug || id, v.titleAr, v.descriptionAr || "", v.featureKey || "overview", v.planTier || "starter", v.videoUrl || "", Number(v.durationSec || 60), JSON.stringify(v.keywords || []), Number(v.sortOrder || 1), v.isActive !== false ? 1 : 0],
+        `INSERT INTO videos (id, slug, format, title_ar, title_en, description_ar, feature_key, plan_tier, video_url, thumbnail_url, external_url, duration_sec, keywords_json, sort_order, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE format=VALUES(format), title_ar=VALUES(title_ar), title_en=VALUES(title_en), description_ar=VALUES(description_ar), feature_key=VALUES(feature_key), plan_tier=VALUES(plan_tier), video_url=VALUES(video_url), thumbnail_url=VALUES(thumbnail_url), external_url=VALUES(external_url), duration_sec=VALUES(duration_sec), keywords_json=VALUES(keywords_json), sort_order=VALUES(sort_order), is_active=VALUES(is_active)`,
+        [id, v.slug || id, format, v.titleAr, v.titleEn || "", v.descriptionAr || "", v.featureKey || "overview", v.planTier || "starter", v.videoUrl || "", v.thumbnailUrl || "", v.externalUrl || "", Number(v.durationSec || 60), JSON.stringify(v.keywords || []), Number(v.sortOrder || 1), v.isActive !== false ? 1 : 0],
       );
-      return { ...v, id };
+      return { ...v, id, format };
     },
     async deleteVideo(id) {
       await pool.query("DELETE FROM videos WHERE id = ?", [id]);

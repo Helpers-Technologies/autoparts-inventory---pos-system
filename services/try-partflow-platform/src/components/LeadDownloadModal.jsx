@@ -1,11 +1,10 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { Download, CheckCircle2, Copy, MessageCircle, Smartphone, X, ShieldCheck } from "lucide-react";
 
-const BUSINESS_TYPES = [
-  "قطع غيار ملاكي",
-  "قطع غيار نقل وثقيل",
-  "تاجر جملة / موزع",
-];
+const BUSINESS_TYPES = {
+  ar: ["قطع غيار ملاكي", "قطع غيار نقل وثقيل", "تاجر جملة / موزع"],
+  en: ["Passenger Car Parts", "Heavy & Truck Parts", "Wholesaler / Distributor"],
+};
 
 function getUtmParams() {
   const params = new URLSearchParams(window.location.search);
@@ -16,18 +15,24 @@ function getUtmParams() {
   };
 }
 
-export default function LeadDownloadModal({ open, onClose }) {
+export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
+  const isEn = lang === "en";
+  const businessList = isEn ? BUSINESS_TYPES.en : BUSINESS_TYPES.ar;
   const isMobile = useMemo(() => /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent), []);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [shopName, setShopName] = useState("");
   const [email, setEmail] = useState("");
-  const [businessType, setBusinessType] = useState(BUSINESS_TYPES[0]);
+  const [businessType, setBusinessType] = useState(businessList[0]);
   const [branchesCount, setBranchesCount] = useState("1");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setBusinessType(businessList[0]);
+  }, [lang]);
 
   if (!open) return null;
 
@@ -52,7 +57,7 @@ export default function LeadDownloadModal({ open, onClose }) {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        setError(data.message || "تأكد من البيانات وحاول مرة أخرى.");
+        setError(data.message || (isEn ? "Please check your details and try again." : "تأكد من البيانات وحاول مرة أخرى."));
         return;
       }
       setResult(data);
@@ -63,7 +68,11 @@ export default function LeadDownloadModal({ open, onClose }) {
         localStorage.setItem("pf_last_trial_code", data.trialCode || "");
       } catch {}
     } catch {
-      setError("تعذّر الاتصال بالسيرفر — حاول مرة أخرى أو تواصل واتساب 01118445625.");
+      setError(
+        isEn
+          ? "Could not reach server — please try again or WhatsApp +20 111 844 5625."
+          : "تعذّر الاتصال بالسيرفر — حاول مرة أخرى أو تواصل واتساب 01118445625.",
+      );
     } finally {
       setSubmitting(false);
     }
@@ -83,13 +92,13 @@ export default function LeadDownloadModal({ open, onClose }) {
     <div
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#041430]/35 p-4 backdrop-blur-md"
-      dir="rtl"
+      dir={isEn ? "ltr" : "rtl"}
       role="dialog"
       aria-modal="true"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="dt-animate-in dt-liquid-modal w-full max-w-lg overflow-hidden rounded-[30px] text-[#041430]"
+        className="dt-animate-in dt-liquid-modal relative w-full max-w-lg overflow-hidden rounded-[30px] text-[#041430]"
       >
         {/* Seamless Light Liquid Glass Header */}
         <div className="relative z-10 flex items-center justify-between border-b border-[#041430]/10 px-6 py-5">
@@ -98,14 +107,20 @@ export default function LeadDownloadModal({ open, onClose }) {
               PARTFLOW · BY DARTECH
             </div>
             <h3 className="mt-1 text-lg font-semibold tracking-tight text-[#041430]">
-              {result ? "كود التجربة ورابط التحميل جاهزين" : "حمّل النسخة التجريبية المجانية"}
+              {result
+                ? isEn
+                  ? "Your Trial Code & Download Are Ready"
+                  : "كود التجربة ورابط التحميل جاهزين"
+                : isEn
+                  ? "Download the Free Trial"
+                  : "نزّل النسخة التجريبية ببلاش"}
             </h3>
           </div>
           <button
             type="button"
             onClick={onClose}
             className="grid h-9 w-9 place-items-center rounded-full border border-[#041430]/12 bg-white/65 text-[#041430] backdrop-blur transition hover:bg-white"
-            aria-label="إغلاق"
+            aria-label={isEn ? "Close" : "إغلاق"}
           >
             <X className="h-4 w-4" />
           </button>
@@ -118,7 +133,15 @@ export default function LeadDownloadModal({ open, onClose }) {
                 <div className="flex items-start gap-2.5 rounded-2xl border border-[#0a4fd1]/20 bg-[#0a4fd1]/10 p-3.5 text-xs text-[#063a9e]">
                   <Smartphone className="mt-0.5 h-4 w-4 shrink-0 text-[#0a4fd1]" />
                   <span>
-                    أنت فاتح من الموبايل — سجّل بياناتك وهنجهّزلك <strong>رابط التحميل + كود التجربة على الواتساب</strong> عشان تفتحه فورًا على كمبيوتر المحل.
+                    {isEn ? (
+                      <>
+                        Browsing from mobile? Submit your details to get your <strong>download link + trial code on WhatsApp</strong> to open on your shop PC.
+                      </>
+                    ) : (
+                      <>
+                        أنت فاتح من الموبايل — سجّل بياناتك وهنجهّزلك <strong>رابط التحميل + كود التجربة على الواتساب</strong> عشان تفتحه فورًا على كمبيوتر المحل.
+                      </>
+                    )}
                   </span>
                 </div>
               )}
@@ -126,19 +149,19 @@ export default function LeadDownloadModal({ open, onClose }) {
               <div className="grid gap-3.5 sm:grid-cols-2">
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-[#33435c]">
-                    الاسم بالكامل <span className="text-[#0a4fd1]">*</span>
+                    {isEn ? "Full Name" : "اسمك"} <span className="text-[#0a4fd1]">*</span>
                   </label>
                   <input
                     required
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="مثال: م. أحمد محمود"
+                    placeholder={isEn ? "e.g. Eng. Ahmed Mahmoud" : "مثال: م. أحمد محمود"}
                     className={inputClass}
                   />
                 </div>
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-[#33435c]">
-                    رقم الواتساب / الموبايل <span className="text-[#0a4fd1]">*</span>
+                    {isEn ? "WhatsApp / Mobile" : "رقم الواتساب / الموبايل"} <span className="text-[#0a4fd1]">*</span>
                   </label>
                   <input
                     required
@@ -154,19 +177,19 @@ export default function LeadDownloadModal({ open, onClose }) {
               <div className="grid gap-3.5 sm:grid-cols-2">
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-[#33435c]">
-                    اسم المحل / الشركة <span className="text-[#0a4fd1]">*</span>
+                    {isEn ? "Shop / Company Name" : "اسم المحل"} <span className="text-[#0a4fd1]">*</span>
                   </label>
                   <input
                     required
                     value={shopName}
                     onChange={(e) => setShopName(e.target.value)}
-                    placeholder="مثال: سنتر النور لقطع الغيار"
+                    placeholder={isEn ? "e.g. Al-Nour Auto Parts" : "مثال: سنتر النور لقطع الغيار"}
                     className={inputClass}
                   />
                 </div>
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-[#33435c]">
-                    البريد الإلكتروني (اختياري)
+                    {isEn ? "Email (Optional)" : "الإيميل (اختياري)"}
                   </label>
                   <input
                     type="email"
@@ -180,9 +203,11 @@ export default function LeadDownloadModal({ open, onClose }) {
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#33435c]">نوع النشاط</label>
+                <label className="mb-1.5 block text-xs font-semibold text-[#33435c]">
+                  {isEn ? "Business Type" : "شغلك إيه؟"}
+                </label>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  {BUSINESS_TYPES.map((type) => (
+                  {businessList.map((type) => (
                     <button
                       key={type}
                       type="button"
@@ -200,7 +225,9 @@ export default function LeadDownloadModal({ open, onClose }) {
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-[#33435c]">عدد الفروع</label>
+                <label className="mb-1.5 block text-xs font-semibold text-[#33435c]">
+                  {isEn ? "Number of Branches" : "عندك كام فرع؟"}
+                </label>
                 <div className="grid grid-cols-3 gap-2">
                   {["1", "2", "3+"].map((b) => (
                     <button
@@ -213,7 +240,17 @@ export default function LeadDownloadModal({ open, onClose }) {
                           : "border-[#041430]/12 bg-white/55 text-[#33435c] hover:bg-white/90"
                       }`}
                     >
-                      {b === "1" ? "فرع واحد" : b === "2" ? "فرعين" : "3+ فروع"}
+                      {isEn
+                        ? b === "1"
+                          ? "1 Branch"
+                          : b === "2"
+                            ? "2 Branches"
+                            : "3+ Branches"
+                        : b === "1"
+                          ? "فرع واحد"
+                          : b === "2"
+                            ? "فرعين"
+                            : "3+ فروع"}
                     </button>
                   ))}
                 </div>
@@ -231,12 +268,22 @@ export default function LeadDownloadModal({ open, onClose }) {
                 className="flex w-full items-center justify-center gap-2 rounded-full bg-[#041430] py-3.5 text-sm font-semibold text-white shadow-[0_14px_30px_rgba(4,20,48,0.22)] transition hover:bg-[#0a4fd1] disabled:opacity-50"
               >
                 <Download className="h-4 w-4" />
-                {submitting ? "جاري تجهيز كود التجربة..." : "احصل على كود التجربة ورابط التحميل"}
+                {submitting
+                  ? isEn
+                    ? "Generating trial code..."
+                    : "جاري تجهيز كود التجربة..."
+                  : isEn
+                    ? "Get Trial Code & Download Link"
+                    : "ابعتلي كود التجربة ورابط التحميل"}
               </button>
 
               <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#47566c]">
                 <ShieldCheck className="h-4 w-4 text-[#0a4fd1]" />
-                <span>نسخة Windows 10/11 موقّعة رقميًا · تجربة مجانية بدون وقت محدد</span>
+                <span>
+                  {isEn
+                    ? "Digitally signed Windows 10/11 build · Unlimited-time free trial"
+                    : "برنامج رسمي لويندوز 10 و11 · جرّب ببلاش من غير وقت محدد"}
+                </span>
               </div>
             </form>
           ) : (
@@ -244,12 +291,22 @@ export default function LeadDownloadModal({ open, onClose }) {
               <div className="flex items-center gap-3 rounded-2xl border border-emerald-300/60 bg-emerald-50/85 p-4 backdrop-blur">
                 <CheckCircle2 className="h-6 w-6 shrink-0 text-emerald-600" />
                 <div className="text-xs leading-relaxed text-emerald-950">
-                  <strong>تم تسجيلك بنجاح!</strong> انسخ كود التجربة بتاعك ثم اضغط تحميل الملف للكمبيوتر.
+                  {isEn ? (
+                    <>
+                      <strong>Registered successfully!</strong> Copy your personal trial code below, then click download for Windows.
+                    </>
+                  ) : (
+                    <>
+                      <strong>تم تسجيلك بنجاح!</strong> انسخ كود التجربة بتاعك ثم اضغط تحميل الملف للكمبيوتر.
+                    </>
+                  )}
                 </div>
               </div>
 
               <div className="rounded-2xl border border-[#0a4fd1]/20 bg-white/70 p-4 text-center backdrop-blur">
-                <div className="text-[11px] font-semibold text-[#47566c]">كود التفعيل التجريبي الخاص بك</div>
+                <div className="text-[11px] font-semibold text-[#47566c]">
+                  {isEn ? "Your Personal Trial Code" : "كود التفعيل التجريبي الخاص بك"}
+                </div>
                 <div className="mt-1 font-mono text-2xl font-extrabold tracking-wider text-[#063a9e]" dir="ltr">
                   {result.trialCode}
                 </div>
@@ -259,7 +316,7 @@ export default function LeadDownloadModal({ open, onClose }) {
                   className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[#041430]/15 bg-white px-4 py-1.5 text-xs font-semibold text-[#041430] shadow-sm transition hover:border-[#0a4fd1]"
                 >
                   <Copy className="h-3.5 w-3.5 text-[#0a4fd1]" />
-                  {copied ? "تم النسخ ✓" : "نسخ الكود"}
+                  {copied ? (isEn ? "Copied ✓" : "تم النسخ ✓") : isEn ? "Copy Code" : "نسخ الكود"}
                 </button>
               </div>
 
@@ -272,7 +329,7 @@ export default function LeadDownloadModal({ open, onClose }) {
                   className="flex items-center justify-center gap-2 rounded-full bg-[#041430] px-4 py-3 text-xs font-semibold text-white shadow-md transition hover:bg-[#0a4fd1]"
                 >
                   <Download className="h-4 w-4" />
-                  تحميل الملف للكمبيوتر (.EXE)
+                  {isEn ? "Download for Windows (.EXE)" : "تحميل الملف للكمبيوتر (.EXE)"}
                 </a>
                 <a
                   href={result.mobileWhatsappUrl}
@@ -281,18 +338,32 @@ export default function LeadDownloadModal({ open, onClose }) {
                   className="flex items-center justify-center gap-2 rounded-full bg-emerald-600 px-4 py-3 text-xs font-semibold text-white shadow-md transition hover:bg-emerald-700"
                 >
                   <MessageCircle className="h-4 w-4" />
-                  ابعتلي الرابط على واتساب
+                  {isEn ? "Send Link to WhatsApp" : "ابعتلي الرابط على واتساب"}
                 </a>
               </div>
 
               <div className="rounded-2xl border border-[#041430]/10 bg-white/60 p-4 text-xs leading-relaxed text-[#47566c]">
-                <strong className="text-[#041430]">خطوات البدء في 60 ثانية:</strong>
+                <strong className="text-[#041430]">
+                  {isEn ? "Start in 60 seconds:" : "خطوات البدء في 60 ثانية:"}
+                </strong>
                 <ol className="mt-1.5 list-inside list-decimal space-y-1">
                   <li>
-                    افتح ملف التثبيت بعد التحميل واضغط التالي (<span className="font-latin font-semibold text-[#063a9e]">Next</span>).
+                    {isEn ? "Run the downloaded installer and click Next." : (
+                      <>
+                        افتح ملف التثبيت بعد التحميل واضغط التالي (<span className="font-latin font-semibold text-[#063a9e]">Next</span>).
+                      </>
+                    )}
                   </li>
-                  <li>افتح PartFlow من سطح المكتب، اختار <strong>تجربة مجانية</strong>، والصق الكود أعلاه.</li>
-                  <li>استكشف البيانات الجاهزة أو جرّب ببيانات محلك الحقيقية براحتك.</li>
+                  <li>
+                    {isEn
+                      ? "Launch PartFlow from Desktop, choose Free Trial, and paste the code above."
+                      : "افتح PartFlow من سطح المكتب، اختار تجربة مجانية، والصق الكود أعلاه."}
+                  </li>
+                  <li>
+                    {isEn
+                      ? "Explore the ready-to-use sample store or test with your real inventory."
+                      : "استكشف البيانات الجاهزة أو جرّب ببيانات محلك الحقيقية براحتك."}
+                  </li>
                 </ol>
               </div>
             </div>

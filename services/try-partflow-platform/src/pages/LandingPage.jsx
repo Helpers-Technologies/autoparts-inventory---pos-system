@@ -5,11 +5,9 @@ import {
   Check,
   ChevronDown,
   MessageCircle,
-  ArrowLeft,
-  Compass,
   X,
-  Sparkles,
   Star,
+  Globe,
 } from "lucide-react";
 import LeadDownloadModal from "../components/LeadDownloadModal.jsx";
 import AiChatWidget from "../components/AiChatWidget.jsx";
@@ -21,106 +19,180 @@ const PLANS = [
     id: "starter",
     nameEn: "Starter",
     nameAr: "الأساسية",
-    tagline: "للمحلات بكاشير واحد لتنظيم البيع والمخزون فورًا.",
+    taglineAr: "لمحل واحد وكاشير واحد عايز يظبّط البيع والمخزون والحسابات.",
+    taglineEn: "For single-counter shops organizing sales and stock immediately.",
     annual: 4900,
     lifetime: 11900,
-    meta: "فرع واحد · جهاز واحد",
-    highlights: [
-      "نقطة بيع سريعة (POS) + باركود + طباعة 80mm و A4",
-      "مبيعات ومشتريات ومرتجعات وبيع آجل",
-      "وحدات ورفوف وجرد دقيق بدون رصيد سالب",
-      "عملاء وموردون وخزينة وتقارير كاملة",
+    metaAr: "فرع واحد · جهاز واحد",
+    metaEn: "1 Branch · 1 Device",
+    highlightsAr: [
+      "كاشير سريع + باركود + طباعة فواتير 80mm و A4",
+      "بيع وشراء ومرتجعات وبيع آجل",
+      "وحدات ورفوف وجرد من غير رصيد بالسالب",
+      "حسابات عملاء وموردين وتقفيل خزينة ووردية",
+    ],
+    highlightsEn: [
+      "Fast POS + Barcode + 80mm & A4 invoice printing",
+      "Sales, purchases, returns & customer credit",
+      "Multi-units, shelf tracking & zero negative stock",
+      "Customers, suppliers, treasury & full profit reports",
     ],
   },
   {
     id: "pro",
     nameEn: "Pro",
     nameAr: "الاحترافية",
-    badge: "الأكثر طلبًا",
+    badgeAr: "الأكتر اختيارًا",
+    badgeEn: "Most Popular",
     popular: true,
-    tagline: "للمحلات المتخصصة: كتالوج السيارات والأقساط والشبكة.",
+    taglineAr: "لمحلات قطع الغيار اللي محتاجة كتالوج العربيات والبدائل والآجل والشيكات.",
+    taglineEn: "For specialized shops: car catalog, installments & LAN.",
     annual: 8900,
     lifetime: 21900,
-    meta: "فرع واحد · حتى 3 أجهزة LAN",
-    highlights: [
-      "كل Starter + كتالوج 352 ماركة و 3,058 موديل سيارة",
-      "بدائل القطع + الضمان وجراج العملاء",
-      "جدول الأقساط وحافظة الشيكات وتنبيهاتها",
-      "مرتبات الموظفين + شبكة LAN مشفّرة حتى 3 أجهزة",
+    metaAr: "فرع واحد · لحد 3 أجهزة على الشبكة",
+    metaEn: "1 Branch · Up to 3 LAN PCs",
+    highlightsAr: [
+      "كل Starter + كتالوج +352 ماركة عربية وبيتحدّث على طول",
+      "بدائل القطع + الضمان وعربيات العملاء",
+      "دفاتر الأقساط وحافظة الشيكات وتنبيهات المواعيد",
+      "مرتبات الموظفين + شبكة محل داخلية لحد 3 أجهزة",
+    ],
+    highlightsEn: [
+      "All Starter + 352+ continuously updated car brands",
+      "Part cross-references + warranty & customer garage",
+      "Installment schedules & checkbook due alerts",
+      "Staff payroll + encrypted LAN up to 3 counters",
     ],
   },
   {
     id: "business",
     nameEn: "Business",
     nameAr: "الأعمال",
-    tagline: "لتجار الجملة والأونلاين: بوسطه والتحليلات والضرائب.",
+    taglineAr: "لتجار الجملة والشحن: كشف الراكد، واتساب، بوسطه، ومصلحة الضرائب.",
+    taglineEn: "For wholesalers & online stores: Bosta, analytics & tax.",
     annual: 14900,
     lifetime: 38000,
-    meta: "حتى فرعين · LAN غير محدود",
-    highlights: [
-      "كل Pro + تنبيهات البضاعة الراكدة (+90 يوم)",
-      "تحليلات الربح + رسائل واتساب بضغطة زر",
-      "الربط المباشر مع بوسطه (Bosta) + 2FA",
-      "الفاتورة الإلكترونية (ETA مصر و ZATCA)",
+    metaAr: "لحد فرعين · شبكة محل مفتوحة",
+    metaEn: "Up to 2 Branches · Unlimited LAN",
+    highlightsAr: [
+      "كل Pro + كشف البضاعة الراكدة (+90 يوم)",
+      "تقارير المكسب + رسائل واتساب للعملاء بضغطة",
+      "ربط مباشر مع بوسطه + حماية دخول إضافية",
+      "الفاتورة الإلكترونية (مصلحة الضرائب مصر والسعودية)",
+    ],
+    highlightsEn: [
+      "All Pro + dead-stock alerts (+90 days)",
+      "Profit analytics + 1-click WhatsApp campaigns",
+      "Direct Bosta shipping sync + 2FA security",
+      "Certified E-Invoicing (Egypt ETA & KSA ZATCA)",
     ],
   },
   {
     id: "enterprise",
     nameEn: "Enterprise",
-    nameAr: "المؤسسات",
-    tagline: "لسلاسل الفروع الكبيرة مع تطبيق الموبايل والسحابة.",
+    nameAr: "الفروع الكبيرة",
+    taglineAr: "لمحلات ليها أكتر من فرع وعايزة تتابع الشغل من الموبايل والسحابة.",
+    taglineEn: "For multi-branch chains with mobile app & encrypted cloud.",
     annual: 24900,
     lifetime: null,
-    meta: "3+ فروع · LAN مفتوح",
-    highlights: [
-      "كل Business + تطبيق الموبايل للمالك والجرد",
-      "نسخة سحابية مشفّرة واستعادة فورية",
-      "تحويلات مخزون غير محدودة بين الفروع",
-      "أولوية نقل البيانات من الأنظمة القديمة (مثل سهل)",
+    metaAr: "3 فروع وأكتر · شبكة مفتوحة",
+    metaEn: "3+ Branches · Unlimited LAN",
+    highlightsAr: [
+      "كل Business + تطبيق موبايل تتابع منه محلك وتجرد بيه",
+      "نسخة احتياطية سحابية مقفولة ترجعها في أي وقت",
+      "تحويلات بضاعة مفتوحة بين كل الفروع",
+      "أولوية نقل بياناتك من السيستم القديم أو Excel",
+    ],
+    highlightsEn: [
+      "All Business + Owner & stocktake mobile app",
+      "Encrypted cloud sync & instant device recovery",
+      "Unlimited inter-branch stock transfers",
+      "Priority migration from legacy systems & Excel",
     ],
   },
 ];
 
 const FAQS = [
   {
-    q: "هل PartFlow بيحتاج إنترنت عشان يشتغل في المحل؟",
-    a: "لأ إطلاقًا! PartFlow مصمم Offline-First — الكاشير والمخزون والفواتير والطباعة وشبكة الـ LAN الداخلية شغالة 100% أوفلاين حتى لو النت فصل تمامًا.",
+    qAr: "هل PartFlow محتاج نت عشان يشتغل في المحل؟",
+    aAr: "لأ خالص. البرنامج شغّال على جهازك من غير نت — الكاشير والمخزون والفواتير والطباعة وشبكة المحل شغالين عادي حتى لو النت فاصل.",
+    qEn: "Does PartFlow require an internet connection to run my shop?",
+    aEn: "Not at all. PartFlow is built Offline-First — POS, stock, invoices, receipt printing, reports, and internal LAN run 100% offline even if the internet goes down completely.",
   },
   {
-    q: "إزاي النسخة التجريبية شغالة؟ وهل لو اشتركت بياناتي بتضيع؟",
-    a: "بتحمّل نفس البرنامج الرسمي وتجرب ببيانات محل جاهزة أو تدخل بيانات محلك الحقيقية (30 فاتورة مجانية + 5 مكافأة). وأول ما تشترك بتدخل السيريال وكل بياناتك بتكمل معاك فورًا.",
+    qAr: "التجربة المجانية شغالة إزاي؟ ولو اشتركت شغلي بيضيع؟",
+    aAr: "بتنزّل نفس البرنامج وتجرّب على بيانات محل جاهزة أو تدخل بضاعتك الحقيقية. ولما تقرر تشتغل عليه بتفعّل النسخة وكل حساباتك وشغلك بيكملوا زي ما هما من غير ما تعيد حاجة.",
+    qEn: "How does the free trial work, and do I keep my data when I upgrade?",
+    aEn: "You download the official Windows build and test with a pre-loaded sample store or your real inventory. Once you activate your license key, all your data continues seamlessly.",
   },
   {
-    q: "أنا شغال على برنامج قديم زي سهل أو Excel — هنقل الأصناف إزاي؟",
-    a: "فريقنا بيسحب الأصناف والكميات وأرصدة العملاء والموردين بأمان بدون ما يلمس برنامجك القديم وتبدأ بيع فورًا من غير توقف دقيقة واحدة.",
+    qAr: "أنا شغال على السيستم القديم أو Excel — هنقل بضاعتي إزاي؟",
+    aAr: "فريقنا بيسحب الأصناف والكميات وحسابات العملاء والموردين من السيستم القديم أو شيتات Excel من غير ما يبوظ حاجة في القديم، وتكمل بيع من غير ما توقف المحل دقيقة.",
+    qEn: "I currently use an old system or Excel — how do I migrate my inventory?",
+    aEn: "Our onboarding team safely imports your items, balances, customers, and suppliers without touching your old system, so you start selling with zero downtime.",
   },
   {
-    q: "هل فيه تجديد إجباري بعد الشراء مدى الحياة؟",
-    a: "لأ، بتدفع دفعة واحدة وتملك النسخة على جهازك للأبد. السنة الأولى دعم وتحديثات مجانًا وبعدها التجديد السنوي اختياري تمامًا.",
+    qAr: "لو اشتريت النسخة الدائمة (مدى الحياة) فيه تجديد إجباري؟",
+    aAr: "لأ، بتدفع مرة واحدة والبرنامج بتاعك على جهازك على طول ومحدش بيقفلهولك. أول سنة دعم وتحديثات معاك، وبعدها التجديد اختياري براحتك.",
+    qEn: "Are there mandatory renewal fees on Lifetime licenses?",
+    aEn: "No. You pay once and own the license forever. Year 1 updates and support are included, and optional renewal after that never locks your software.",
   },
   {
-    q: "إيه مواصفات الكمبيوتر والطابعة المطلوبة؟",
-    a: "أي كمبيوتر Windows 10 أو 11 (64-bit, 8GB RAM)، ويدعم أي قارئ باركود USB وأي طابعة حرارية 80mm أو A4.",
+    qAr: "إيه مواصفات الكمبيوتر والطابعة اللي محتاجها؟",
+    aAr: "أي كمبيوتر ويندوز 10 أو 11 (رام 8 جيجا)، وبيشتغل على أي قارئ باركود USB وأي طابعة فواتير 80mm أو ورق عادي A4.",
+    qEn: "What PC and hardware specs are required?",
+    aEn: "Any Windows 10 or 11 (64-bit, 8GB RAM) PC or laptop, plus any USB barcode scanner and standard 80mm thermal or A4 printer.",
   },
 ];
 
 const EASE = [0.22, 1, 0.36, 1];
 
 export default function LandingPage() {
+  const [lang, setLang] = useState(() => {
+    if (
+      window.location.pathname.startsWith("/en") ||
+      new URLSearchParams(window.location.search).get("lang") === "en"
+    ) {
+      return "en";
+    }
+    try {
+      return localStorage.getItem("pf_lang") === "en" ? "en" : "ar";
+    } catch {
+      return "ar";
+    }
+  });
+  const isEn = lang === "en";
+
   const [preloaderDone, setPreloaderDone] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [lightbox, setLightbox] = useState(null);
   const [billing, setBilling] = useState("lifetime");
   const [dailyInvoices, setDailyInvoices] = useState(30);
   const [stockThousands, setStockThousands] = useState(600);
-  const [quizOpen, setQuizOpen] = useState(false);
-  const [quizBranches, setQuizBranches] = useState("1");
-  const [quizCatalog, setQuizCatalog] = useState(true);
-  const [quizShipping, setQuizShipping] = useState(false);
-  const [quizMobile, setQuizMobile] = useState(false);
   const [openFaq, setOpenFaq] = useState(0);
   const [videos, setVideos] = useState([]);
   const [navOverDark, setNavOverDark] = useState(true);
+
+  useEffect(() => {
+    document.documentElement.lang = isEn ? "en" : "ar";
+    document.documentElement.dir = isEn ? "ltr" : "rtl";
+    document.title = isEn
+      ? "PartFlow | DarTech — Auto-Parts Operating System"
+      : "PartFlow | DarTech — برنامج إدارة محلات قطع غيار السيارات";
+    try {
+      localStorage.setItem("pf_lang", lang);
+    } catch {}
+  }, [lang, isEn]);
+
+  const toggleLang = () => {
+    const next = isEn ? "ar" : "en";
+    setLang(next);
+    if (window.location.pathname === "/en" && next === "ar") {
+      window.history.replaceState(null, "", "/");
+    } else if (window.location.pathname === "/" && next === "en") {
+      window.history.replaceState(null, "", "/en");
+    }
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => setPreloaderDone(true), 600);
@@ -168,15 +240,8 @@ export default function LandingPage() {
     };
   }, [dailyInvoices, stockThousands]);
 
-  const recommendedPlan = useMemo(() => {
-    if (quizBranches === "3+" || quizMobile) return PLANS[3];
-    if (quizBranches === "2" || quizShipping) return PLANS[2];
-    if (quizCatalog) return PLANS[1];
-    return PLANS[0];
-  }, [quizBranches, quizCatalog, quizShipping, quizMobile]);
-
   return (
-    <div id="top" className="min-h-screen bg-white text-[#041430]" dir="rtl">
+    <div id="top" className={`min-h-screen bg-white text-[#041430] ${isEn ? "font-latin" : ""}`} dir={isEn ? "ltr" : "rtl"}>
       {/* Metrivo Split-Line Preloader Curtain */}
       <AnimatePresence>
         {!preloaderDone && (
@@ -185,17 +250,17 @@ export default function LandingPage() {
             exit={{ opacity: 0, transition: { duration: 0.35, ease: EASE } }}
             className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#041430] px-6"
           >
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-4">
               <img
                 src="/brand/dartech-logo.svg"
                 alt="DarTech"
-                className="h-6 w-auto brightness-0 invert"
+                className="h-14 w-auto brightness-0 invert"
                 onError={(e) => {
                   e.currentTarget.style.display = "none";
                 }}
               />
-              <span className="h-4 w-px bg-white/25" />
-              <span className="font-latin text-base font-semibold tracking-tight text-white">PartFlow</span>
+              <span className="h-8 w-px bg-white/25" />
+              <span className="font-latin text-2xl font-semibold tracking-tight text-white">PartFlow</span>
             </div>
             <div className="mt-5 h-[2px] w-48 overflow-hidden rounded-full bg-white/15">
               <motion.div
@@ -213,16 +278,14 @@ export default function LandingPage() {
       <div className="fixed inset-x-0 top-4 z-40 px-4">
         <header
           className={`mx-auto flex max-w-[1140px] items-center justify-between rounded-full px-5 py-2.5 transition-all duration-300 md:px-6 ${
-            navOverDark
-              ? "dt-liquid-nav-dark text-white"
-              : "dt-liquid-nav-light text-[#041430]"
+            navOverDark ? "dt-liquid-nav-dark text-white" : "dt-liquid-nav-light text-[#041430]"
           }`}
         >
-          <a href="#top" className="flex items-center gap-2.5">
+          <a href="#top" className="flex items-center gap-3">
             <img
               src="/brand/dartech-logo.svg"
               alt="DarTech"
-              className={`h-7 w-auto object-contain transition duration-300 ${
+              className={`h-[30px] w-auto object-contain transition duration-300 ${
                 navOverDark ? "brightness-0 invert" : ""
               }`}
               onError={(e) => {
@@ -239,57 +302,76 @@ export default function LandingPage() {
             }`}
           >
             <a href="#board" className={`transition ${navOverDark ? "hover:text-white" : "hover:text-[#041430]"}`}>
-              النظام
+              {isEn ? "System" : "البرنامج"}
             </a>
             <a href="#features" className={`transition ${navOverDark ? "hover:text-white" : "hover:text-[#041430]"}`}>
-              المميزات
+              {isEn ? "Features" : "المميزات"}
             </a>
             <a href="#pricing" className={`transition ${navOverDark ? "hover:text-white" : "hover:text-[#041430]"}`}>
-              الأسعار
+              {isEn ? "Pricing" : "الأسعار"}
             </a>
             <a href="#faq" className={`transition ${navOverDark ? "hover:text-white" : "hover:text-[#041430]"}`}>
-              الأسئلة
+              {isEn ? "FAQ" : "الأسئلة"}
             </a>
           </nav>
 
-          <button
-            type="button"
-            onClick={() => setDownloadOpen(true)}
-            className={`rounded-full px-4 py-2 text-xs font-semibold transition ${
-              navOverDark
-                ? "bg-white/95 text-[#041430] shadow-[0_6px_20px_rgba(0,0,0,0.22)] hover:bg-[#b4d2ff]"
-                : "bg-[#041430] text-white shadow-[0_6px_18px_rgba(4,20,48,0.18)] hover:bg-[#0a4fd1]"
-            }`}
-          >
-            ابدأ مجانًا
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleLang}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-semibold transition ${
+                navOverDark
+                  ? "border-white/20 bg-white/10 text-blue-100 hover:bg-white/20 hover:text-white"
+                  : "border-[#041430]/15 bg-white/60 text-[#041430] hover:bg-white"
+              }`}
+              aria-label="Switch Language"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span>{isEn ? "عربي" : "EN"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setDownloadOpen(true)}
+              className={`rounded-full px-4 py-2 text-xs font-semibold transition ${
+                navOverDark
+                  ? "bg-white/95 text-[#041430] shadow-[0_6px_20px_rgba(0,0,0,0.22)] hover:bg-[#b4d2ff]"
+                  : "bg-[#041430] text-white shadow-[0_6px_18px_rgba(4,20,48,0.18)] hover:bg-[#0a4fd1]"
+              }`}
+            >
+              {isEn ? "Start Free" : "ابدأ مجانًا"}
+            </button>
+          </div>
         </header>
       </div>
 
-      {/* FULL-BLEED VELVETY MATTE DARTECH MIDNIGHT HERO (ZERO GRID LINES — EXACT METRIVO FEEL!) */}
-      <section id="hero-section" className="dt-velvet-hero relative overflow-hidden pt-32 text-center text-white md:pt-36">
-        <div className="mx-auto max-w-[820px] px-5">
-          {/* Ultra-Clean Swiss Editorial Headline (font-medium, NOT bulky bold!) */}
+      {/* FULL-BLEED VELVETY MATTE DARTECH MIDNIGHT HERO */}
+      <section
+        id="hero-section"
+        className="dt-velvet-hero relative flex min-h-screen flex-col justify-between overflow-hidden pb-12 pt-28 text-center text-white md:pb-16 md:pt-32"
+      >
+        <div className="mx-auto max-w-[1040px] px-5">
           <motion.h1
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.55, delay: 0.06, ease: EASE }}
-            className="mt-4 text-4xl font-medium leading-[1.12] tracking-[-0.03em] text-white sm:text-6xl md:text-[72px]"
+            className={`mt-4 text-4xl font-medium leading-[1.12] tracking-[-0.03em] text-white sm:text-5xl ${
+              isEn ? "md:whitespace-nowrap md:text-[64px]" : "md:text-[72px]"
+            }`}
           >
-            محلك، على المسطرة.
+            {isEn ? "Auto parts, under control." : "فلوس محلك، قدام عينك."}
           </motion.h1>
 
-          {/* Calm Short 2-Line Editorial Subtitle */}
           <motion.p
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.55, delay: 0.12, ease: EASE }}
-            className="mx-auto mt-5 max-w-2xl text-sm leading-relaxed text-slate-300/90 sm:text-base"
+            className="mx-auto mt-5 max-w-xl text-sm leading-relaxed text-slate-300/90 sm:text-base"
           >
-            أول منظومة مصممة لبيزنس قطع الغيار مش بس تنظم شغلك — بتكشفلك فلوسك المجمّدة في الراكد، تحفظلك كل جنيه في الآجل والشيكات، وتدير فروعك من غير ما الشغل يقف على حد.
+            {isEn
+              ? "One OS for your entire auto-parts business — expose dead stock, protect every credit pound, and scale offline."
+              : "برنامج ويندوز معمول مخصوص لمحلات قطع الغيار — بيطلّعلك فلوسك اللي نايمة في الراكد، يلمّلك كل جنيه في الآجل والشيكات، ويخلّي فروعك شغالة حتى لو مش واقف في المحل."}
           </motion.p>
 
-          {/* Exact Metrivo CTA Pair */}
           <motion.div
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
@@ -301,20 +383,19 @@ export default function LandingPage() {
               onClick={() => setDownloadOpen(true)}
               className="rounded-xl bg-white px-6 py-3 text-xs font-semibold text-[#041430] shadow-[0_10px_30px_rgba(0,0,0,0.22)] transition hover:bg-[#e8f1ff]"
             >
-              ابدأ التجربة المجانية
+              {isEn ? "Start Free Trial" : "ابدأ التجربة المجانية"}
             </button>
             <a
               href="#board"
               className="rounded-xl border border-white/20 bg-white/[0.06] px-6 py-3 text-xs font-medium text-white transition hover:bg-white/12"
             >
-              شوف الشاشات الحقيقية
+              {isEn ? "See Real Screens" : "شوف شاشات البرنامج"}
             </a>
           </motion.div>
 
-          {/* Metrivo-style Subtle Social Proof & Stars Strip */}
           <div className="mt-7 flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-300/80">
-            <div className="flex -space-x-2 space-x-reverse">
-              {["أ", "م", "ك", "س"].map((ch, idx) => (
+            <div className={`flex -space-x-2 ${isEn ? "" : "space-x-reverse"}`}>
+              {(isEn ? ["A", "M", "K", "S"] : ["أ", "م", "ك", "س"]).map((ch, idx) => (
                 <span
                   key={ch}
                   className="grid h-6 w-6 place-items-center rounded-full border border-[#041430] text-[10px] font-semibold text-[#041430]"
@@ -324,23 +405,28 @@ export default function LandingPage() {
                 </span>
               ))}
             </div>
-            <span>تجربة مجانية بدون وقت محدد · ببيانات محل جاهزة أو بياناتك</span>
+            <span>
+              {isEn
+                ? "Unlimited-time free trial · Ready sample store or your real data"
+                : "جرّب ببلاش من غير مدة محددة · ببيانات محل جاهزة أو بياناتك"}
+            </span>
             <span className="text-white/25">|</span>
             <span className="inline-flex items-center gap-1 text-[#9bc4ff]">
               {[0, 1, 2, 3, 4].map((s) => (
                 <Star key={s} className="h-3 w-3 fill-[#9bc4ff] text-[#9bc4ff]" />
               ))}
-              <span className="mr-1 font-latin text-slate-200">4.9</span>
+              <span className="mx-1 font-latin text-slate-200">4.9</span>
             </span>
           </div>
         </div>
 
         {/* REAL CURVED FLOWING <textPath> STREAM CENTERPIECE */}
-        <MetrivoHeroStream />
+        <MetrivoHeroStream lang={lang} />
       </section>
 
-      {/* SECTIONS 01 TO 06 — DOT-MATRIX MARQUEE + AIRY METRIVO EDITORIAL SECTIONS */}
+      {/* SECTIONS 01 TO 06 */}
       <MetrivoSections
+        lang={lang}
         onOpenDownload={() => setDownloadOpen(true)}
         onOpenLightbox={(item) => setLightbox(item)}
         dailyInvoices={dailyInvoices}
@@ -351,29 +437,29 @@ export default function LandingPage() {
         videos={videos}
       />
 
-      {/* SECTION 07 — FULL-BLEED PHOTOGRAPHIC DARK PRICING (EXACT MIRROR OF metrivo-pricing-real.png!) */}
-      <section id="pricing" className="relative scroll-mt-20 overflow-hidden bg-[#041430] px-5 pb-28 pt-32 text-white md:px-8">
-        {/* Bespoke Atmospheric DarTech Misty Midnight Backdrop Photograph */}
+      {/* SECTION 07 — FULL-BLEED PHOTOGRAPHIC DARK PRICING */}
+      <section id="pricing" className="relative scroll-mt-20 overflow-hidden bg-[#041430] px-5 pb-36 pt-36 text-white md:px-8">
         <img
           src="/brand/pricing-backdrop.jpg"
           alt=""
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-75"
         />
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#041430]/75 via-[#041430]/55 to-[#041430]/90" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#041430]/70 via-[#041430]/50 to-[#041430]/80" />
 
         <div className="relative z-10 mx-auto max-w-[1200px]">
           <div className="text-center">
-            <SectionPill num="07" label="الأسعار والباقات" dark />
+            <SectionPill num="06" label={isEn ? "Pricing & Plans" : "الأسعار والباقات"} dark />
             <h2 className="mt-5 text-3xl font-medium tracking-[-0.03em] text-white sm:text-5xl">
-              ابدأ صغير. واكبر براحتك.
+              {isEn ? "Start small. Scale when it sticks." : "خد على قد محلك، وكبّر لما تحتاج."}
             </h2>
             <p className="mx-auto mt-3 max-w-md text-sm text-slate-300/90">
-              الكاشير والمخزون والتشفير والدعم الفني في كل باقة — وجرّب مجانًا الأول.
+              {isEn
+                ? "POS, inventory, encryption, and support on every plan — try it free first."
+                : "الكاشير والمخزون وحماية حساباتك والدعم الفني في كل باقة — وجرّب ببلاش الأول."}
             </p>
 
-            {/* Exact Metrivo Pure-White Pill Toggle + Optional Smart Recommender */}
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+            <div className="mt-8 flex items-center justify-center">
               <div className="inline-flex rounded-xl bg-white p-1 shadow-lg">
                 <button
                   type="button"
@@ -382,7 +468,7 @@ export default function LandingPage() {
                     billing === "lifetime" ? "bg-[#041430] text-white" : "text-[#47566c] hover:text-[#041430]"
                   }`}
                 >
-                  مدى الحياة
+                  {isEn ? "Lifetime" : "مدى الحياة"}
                 </button>
                 <button
                   type="button"
@@ -391,113 +477,17 @@ export default function LandingPage() {
                     billing === "annual" ? "bg-[#041430] text-white" : "text-[#47566c] hover:text-[#041430]"
                   }`}
                 >
-                  سنوي
+                  {isEn ? "Annual" : "سنوي"}
                 </button>
               </div>
-
-              <button
-                type="button"
-                onClick={() => setQuizOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-4 py-2 text-xs font-medium text-[#b4d2ff] backdrop-blur transition hover:bg-white/15"
-              >
-                <Compass className="h-4 w-4" />
-                رشّحلي الباقة الأنسب
-              </button>
             </div>
-
-            {/* Optional 4-Question Interactive Package Recommender */}
-            <AnimatePresence>
-              {quizOpen && (
-                <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: "auto" }}
-                  exit={{ opacity: 0, height: 0 }}
-                  className="mx-auto mt-6 max-w-3xl overflow-hidden text-right"
-                >
-                  <div className="rounded-2xl border border-white/15 bg-[#041430]/80 p-5 backdrop-blur-xl">
-                    <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-4">
-                      <div>
-                        <label className="text-[11px] font-medium text-slate-200">عدد الفروع؟</label>
-                        <div className="mt-2 flex gap-1">
-                          {["1", "2", "3+"].map((b) => (
-                            <button
-                              key={b}
-                              type="button"
-                              onClick={() => setQuizBranches(b)}
-                              className={`flex-1 rounded-lg py-1.5 text-xs font-semibold transition ${
-                                quizBranches === b ? "bg-[#b4d2ff] text-[#041430]" : "bg-white/10 text-white"
-                              }`}
-                            >
-                              {b}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setQuizCatalog((v) => !v)}
-                        className={`rounded-xl border p-3 text-right text-xs font-medium transition ${
-                          quizCatalog
-                            ? "border-[#b4d2ff] bg-[#b4d2ff]/20 text-white"
-                            : "border-white/15 bg-white/5 text-slate-300"
-                        }`}
-                      >
-                        كتالوج وبدائل؟
-                        <div className="mt-1 text-[10px] text-[#b4d2ff]">{quizCatalog ? "نعم ✓" : "لأ"}</div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setQuizShipping((v) => !v)}
-                        className={`rounded-xl border p-3 text-right text-xs font-medium transition ${
-                          quizShipping
-                            ? "border-[#b4d2ff] bg-[#b4d2ff]/20 text-white"
-                            : "border-white/15 bg-white/5 text-slate-300"
-                        }`}
-                      >
-                        بوسطه أو ETA؟
-                        <div className="mt-1 text-[10px] text-[#b4d2ff]">{quizShipping ? "نعم ✓" : "لأ"}</div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setQuizMobile((v) => !v)}
-                        className={`rounded-xl border p-3 text-right text-xs font-medium transition ${
-                          quizMobile
-                            ? "border-[#b4d2ff] bg-[#b4d2ff]/20 text-white"
-                            : "border-white/15 bg-white/5 text-slate-300"
-                        }`}
-                      >
-                        تطبيق موبايل؟
-                        <div className="mt-1 text-[10px] text-[#b4d2ff]">{quizMobile ? "نعم ✓" : "لأ"}</div>
-                      </button>
-                    </div>
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-white/15 pt-4 text-xs">
-                      <span className="flex items-center gap-2 text-slate-100">
-                        <Sparkles className="h-4 w-4 text-[#b4d2ff]" />
-                        الأنسب لمحلك:{" "}
-                        <strong className="text-[#b4d2ff]">
-                          {recommendedPlan.nameEn} ({recommendedPlan.nameAr})
-                        </strong>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setDownloadOpen(true)}
-                        className="rounded-lg bg-white px-4 py-2 font-semibold text-[#041430] transition hover:bg-[#b4d2ff]"
-                      >
-                        جرّب {recommendedPlan.nameEn} مجانًا
-                      </button>
-                    </div>
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
           </div>
 
-          {/* 4 Airy Metrivo Pricing Cards — Price + Tagline + Button FIRST, then 4 Short Scannable Bullets */}
           <div className="mt-14 grid gap-5 md:grid-cols-2 lg:grid-cols-4">
             {PLANS.map((plan) => {
               const isPro = Boolean(plan.popular);
               const price = billing === "lifetime" ? plan.lifetime : plan.annual;
-              const isRec = quizOpen && recommendedPlan.id === plan.id;
+              const highlights = isEn ? plan.highlightsEn : plan.highlightsAr;
 
               return (
                 <div
@@ -506,20 +496,20 @@ export default function LandingPage() {
                     isPro
                       ? "bg-[#b4d2ff] text-[#041430] shadow-[0_28px_64px_rgba(4,20,48,0.45)] lg:-translate-y-2"
                       : "bg-white text-[#041430] shadow-[0_24px_56px_rgba(0,0,0,0.3)]"
-                  } ${isRec ? "ring-4 ring-emerald-400" : ""}`}
+                  }`}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-latin text-sm font-medium text-[#041430]">
-                      {plan.nameEn} <span className="font-sans text-xs text-[#526177]">· {plan.nameAr}</span>
+                      {plan.nameEn}
+                      {!isEn && <span className="font-sans text-xs text-[#526177]"> · {plan.nameAr}</span>}
                     </span>
-                    {plan.badge && (
+                    {(isEn ? plan.badgeEn : plan.badgeAr) && (
                       <span className="rounded-full bg-[#041430] px-2.5 py-0.5 text-[10px] font-medium text-white">
-                        {plan.badge}
+                        {isEn ? plan.badgeEn : plan.badgeAr}
                       </span>
                     )}
                   </div>
 
-                  {/* Huge Calm Metrivo Price Typography */}
                   <div className="mt-6">
                     {price ? (
                       <div className="flex items-baseline gap-1.5">
@@ -527,19 +517,22 @@ export default function LandingPage() {
                           {price.toLocaleString("en-US")}
                         </span>
                         <span className="text-xs text-[#526177]">
-                          ج.م / {billing === "lifetime" ? "مدى الحياة" : "سنة"}
+                          {isEn
+                            ? `EGP / ${billing === "lifetime" ? "lifetime" : "year"}`
+                            : `ج.م / ${billing === "lifetime" ? "مدى الحياة" : "سنة"}`}
                         </span>
                       </div>
                     ) : (
-                      <div className="text-3xl font-medium tracking-[-0.02em] text-[#041430]">مخصص</div>
+                      <div className="text-3xl font-medium tracking-[-0.02em] text-[#041430]">
+                        {isEn ? "Custom" : "مخصص"}
+                      </div>
                     )}
                   </div>
 
                   <p className={`mt-3 min-h-[38px] text-xs leading-relaxed ${isPro ? "text-[#0b2756]" : "text-[#64748b]"}`}>
-                    {plan.tagline}
+                    {isEn ? plan.taglineEn : plan.taglineAr}
                   </p>
 
-                  {/* CTA Button Right Under Tagline (Exact Metrivo Card Hierarchy!) */}
                   <button
                     type="button"
                     onClick={() => setDownloadOpen(true)}
@@ -549,7 +542,7 @@ export default function LandingPage() {
                         : "border border-[#dce3ee] bg-white text-[#041430] hover:border-[#041430] hover:bg-[#041430] hover:text-white"
                     }`}
                   >
-                    جرّب {plan.nameEn} مجانًا
+                    {isEn ? `Try ${plan.nameEn} free` : `جرّب ${plan.nameEn} مجانًا`}
                   </button>
 
                   <div
@@ -557,11 +550,11 @@ export default function LandingPage() {
                       isPro ? "border-[#041430]/15 text-[#063a9e]" : "border-[#e3e8f0] text-[#64748b]"
                     }`}
                   >
-                    {plan.meta}
+                    {isEn ? plan.metaEn : plan.metaAr}
                   </div>
 
                   <ul className="space-y-2.5 text-xs leading-relaxed">
-                    {plan.highlights.map((feat) => (
+                    {highlights.map((feat) => (
                       <li key={feat} className="flex items-start gap-2">
                         <Check
                           className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${isPro ? "text-[#041430]" : "text-[#0a4fd1]"}`}
@@ -581,9 +574,9 @@ export default function LandingPage() {
       <section id="faq" className="scroll-mt-20 bg-white px-5 py-28 md:px-8">
         <div className="mx-auto max-w-[880px]">
           <div className="text-center">
-            <SectionPill num="08" label="أسئلة متكررة" />
+            <SectionPill num="07" label={isEn ? "FAQ" : "أسئلة أصحاب المحلات"} />
             <h2 className="mt-4 text-3xl font-medium tracking-[-0.03em] text-[#041430] sm:text-4xl">
-              إجابات سريعة قبل ما تبدأ.
+              {isEn ? "Quick answers before you start." : "أسئلة بتيجي في بالك قبل ما تبدأ."}
             </h2>
           </div>
 
@@ -591,13 +584,15 @@ export default function LandingPage() {
             {FAQS.map((item, idx) => {
               const isOpen = openFaq === idx;
               return (
-                <div key={item.q} className="py-5">
+                <div key={item.qEn} className="py-5">
                   <button
                     type="button"
                     onClick={() => setOpenFaq(isOpen ? -1 : idx)}
-                    className="flex w-full items-center justify-between gap-4 text-right"
+                    className={`flex w-full items-center justify-between gap-4 ${isEn ? "text-left" : "text-right"}`}
                   >
-                    <span className="text-sm font-medium text-[#041430] sm:text-base">{item.q}</span>
+                    <span className="text-sm font-medium text-[#041430] sm:text-base">
+                      {isEn ? item.qEn : item.qAr}
+                    </span>
                     <ChevronDown
                       className={`h-4 w-4 shrink-0 text-[#526177] transition-transform duration-200 ${
                         isOpen ? "rotate-180 text-[#0a4fd1]" : ""
@@ -612,7 +607,7 @@ export default function LandingPage() {
                         exit={{ opacity: 0, height: 0 }}
                         className="overflow-hidden pt-3 text-xs leading-relaxed text-[#64748b] sm:text-sm"
                       >
-                        {item.a}
+                        {isEn ? item.aEn : item.aAr}
                       </motion.p>
                     )}
                   </AnimatePresence>
@@ -621,18 +616,24 @@ export default function LandingPage() {
             })}
           </div>
 
-          <MetrivoDividerFooter label="تواصل معانا مباشرة على واتساب" href="https://wa.me/201118445625" />
+          <MetrivoDividerFooter
+            lang={lang}
+            label={isEn ? "Message our team on WhatsApp" : "كلّمنا على واتساب دلوقتي"}
+            href="https://wa.me/201118445625"
+          />
         </div>
       </section>
 
       {/* CLOSING VELVETY CTA BAND */}
-      <section className="border-t border-[#e3e8f0] bg-[#f7f9fc] px-5 py-20 md:px-8">
+      <section className="bg-gradient-to-b from-white via-[#f5f7fb] to-[#0a0a0d] px-5 py-24 md:px-8">
         <div className="dt-velvet-hero mx-auto max-w-[1140px] overflow-hidden rounded-[28px] p-10 text-center text-white md:p-16">
-          <h2 className="mx-auto max-w-xl text-3xl font-medium leading-tight tracking-[-0.03em] sm:text-5xl">
-            جرّب PartFlow على جهازك النهارده.
+          <h2 className="mx-auto max-w-4xl text-3xl font-medium leading-tight tracking-[-0.03em] sm:text-5xl md:whitespace-nowrap">
+            {isEn ? "Try PartFlow in your shop today." : "جرّب PartFlow على جهازك النهارده."}
           </h2>
-          <p className="mx-auto mt-4 max-w-md text-sm text-slate-300/85">
-            استلم كود التجربة ورابط التحميل المباشر لـ Windows في 60 ثانية.
+          <p className="mx-auto mt-4 max-w-lg text-sm text-slate-300/85">
+            {isEn
+              ? "Get your personal trial code and Windows download link in 60 seconds."
+              : "خد كود التجربة ورابط التحميل لويندوز في دقيقة واحدة."}
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <button
@@ -641,7 +642,7 @@ export default function LandingPage() {
               className="inline-flex items-center gap-2 rounded-xl bg-white px-6 py-3 text-xs font-semibold text-[#041430] transition hover:bg-[#b4d2ff]"
             >
               <Download className="h-4 w-4 text-[#0a4fd1]" />
-              حمّل النسخة التجريبية
+              {isEn ? "Download Free Trial" : "حمّل النسخة التجريبية"}
             </button>
             <a
               href="https://wa.me/201118445625"
@@ -650,7 +651,7 @@ export default function LandingPage() {
               className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-6 py-3 text-xs font-medium text-white transition hover:bg-white/15"
             >
               <MessageCircle className="h-4 w-4 text-emerald-300" />
-              واتساب 01118445625
+              {isEn ? "Chat on WhatsApp" : "تواصل واتساب"}
             </a>
           </div>
         </div>
@@ -660,20 +661,22 @@ export default function LandingPage() {
       <footer className="bg-[#0a0a0d] px-5 py-14 text-slate-400 md:px-8">
         <div className="mx-auto flex max-w-[1140px] flex-col items-start justify-between gap-8 border-b border-white/10 pb-10 md:flex-row md:items-center">
           <div>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3.5">
               <img
                 src="/brand/dartech-logo.svg"
                 alt="DarTech"
-                className="h-5 w-auto brightness-0 invert"
+                className="h-11 w-auto brightness-0 invert"
                 onError={(e) => {
                   e.currentTarget.style.display = "none";
                 }}
               />
-              <span className="h-4 w-px bg-white/20" />
-              <span className="font-latin text-sm font-semibold text-white">PartFlow</span>
+              <span className="h-6 w-px bg-white/20" />
+              <span className="font-latin text-base font-semibold text-white">PartFlow</span>
             </div>
             <p className="mt-3 max-w-md text-xs leading-relaxed text-slate-400">
-              منظومة إدارة محلات ومخازن قطع غيار السيارات من DarTech (دار تيك).
+              {isEn
+                ? "Auto-parts store & multi-branch operating system crafted by DarTech."
+                : "برنامج إدارة محلات ومخازن قطع غيار السيارات من دار تيك (DarTech)."}
             </p>
           </div>
           <div className="flex flex-wrap gap-6 text-xs">
@@ -686,18 +689,19 @@ export default function LandingPage() {
             <a href="https://wa.me/201118445625" target="_blank" rel="noreferrer" className="hover:text-white" dir="ltr">
               +20 111 844 5625
             </a>
-            <a href="/admin" className="text-slate-500 hover:text-slate-300">
-              لوحة المبيعات
-            </a>
           </div>
         </div>
         <div className="mx-auto mt-6 flex max-w-[1140px] flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-          <span>© {new Date().getFullYear()} DarTech (دار تيك). جميع الحقوق محفوظة.</span>
-          <span className="font-latin">try-partflow.dartecheg.com</span>
+          <span>
+            © {new Date().getFullYear()} DarTech. {isEn ? "All rights reserved." : "جميع الحقوق محفوظة."}
+          </span>
+          <a href="https://dartecheg.com" target="_blank" rel="noreferrer" className="font-latin hover:text-slate-300">
+            dartecheg.com
+          </a>
         </div>
       </footer>
 
-      {/* Fullscreen Lightbox for Real Full-HD PartFlow 11.0 Screenshots */}
+      {/* Fullscreen Lightbox for Real Product Screenshots */}
       <AnimatePresence>
         {lightbox && (
           <motion.div
@@ -731,10 +735,10 @@ export default function LandingPage() {
       </AnimatePresence>
 
       {/* Lead-Gated Download & Instant Trial Code Modal */}
-      <LeadDownloadModal open={downloadOpen} onClose={() => setDownloadOpen(false)} />
+      <LeadDownloadModal open={downloadOpen} onClose={() => setDownloadOpen(false)} lang={lang} />
 
       {/* Video-Aware Gemini + Groq Sales Closer AI Assistant */}
-      <AiChatWidget onOpenDownload={() => setDownloadOpen(true)} />
+      <AiChatWidget onOpenDownload={() => setDownloadOpen(true)} lang={lang} />
     </div>
   );
 }

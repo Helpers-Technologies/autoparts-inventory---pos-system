@@ -384,6 +384,12 @@ export async function createApp(options = {}) {
     const message = String(req.body?.message || "").trim();
     const history = Array.isArray(req.body?.history) ? req.body.history.slice(-6) : [];
     const sessionId = String(req.body?.sessionId || "").slice(0, 64);
+    const language = req.body?.language === "en" ? "en" : "ar";
+    const isEnglishChat =
+      language === "en" || (/^[A-Za-z0-9\s.,?!'"-]+$/.test(message) && !/[\u0600-\u06FF]/.test(message));
+    const langHint = isEnglishChat
+      ? "\n\n[LANGUAGE RULE: Respond in crisp, friendly, persuasive business English using EGP currency, max 2-4 concise lines.]"
+      : "";
 
     if (!message || message.length > 600) {
       return res.status(400).json({ ok: false, message: "اكتب سؤالك عن PartFlow (بحد أقصى 600 حرف)." });
@@ -458,7 +464,7 @@ export async function createApp(options = {}) {
         const model = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
         const response = await ai.models.generateContent({
           model,
-          contents: `${conversationText}${videoHint}${leadHint}`,
+          contents: `${conversationText}${videoHint}${leadHint}${langHint}`,
           config: {
             systemInstruction: PARTFLOW_SYSTEM_PROMPT,
             temperature: 0.25,
@@ -489,7 +495,7 @@ export async function createApp(options = {}) {
                 role: h.role === "user" ? "user" : "assistant",
                 content: String(h.text || "").slice(0, 400),
               })),
-              { role: "user", content: `${message}${videoHint}${leadHint}` },
+              { role: "user", content: `${message}${videoHint}${leadHint}${langHint}` },
             ],
           }),
           signal: AbortSignal.timeout(10000),
@@ -503,8 +509,9 @@ export async function createApp(options = {}) {
 
     if (!reply) {
       // Concise grounded fallback when AI is unavailable
-      reply =
-        "أهلًا بيك في PartFlow 11.0 من دار تيك! النظام شغال أوفلاين لمحلات قطع الغيار والباقات بتبدأ من 4,900 ج.م/سنة (أو 11,900 مدى الحياة).\nتحب تحمل النسخة التجريبية المجانية ولا تسألني عن ميزة معينة؟";
+      reply = isEnglishChat
+        ? "Welcome to PartFlow by DarTech! Offline-first auto-parts OS starting at 4,900 EGP/yr (or 11,900 EGP lifetime). Would you like to download the free trial or ask about a specific feature?"
+        : "أهلًا بيك في PartFlow من دار تيك! النظام شغال أوفلاين لمحلات قطع الغيار والباقات بتبدأ من 4,900 ج.م/سنة (أو 11,900 مدى الحياة).\nتحب تحمل النسخة التجريبية المجانية ولا تسألني عن ميزة معينة؟";
     }
 
     // Normalize list markers (* item -> • item) and clean stray unmatched asterisks

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Flame, MessageCircle, Plus, RefreshCw, ShieldBan, Trash2, Video, LogOut } from "lucide-react";
+import { Flame, MessageCircle, Pencil, Plus, RefreshCw, ShieldBan, Trash2, Video, LogOut } from "lucide-react";
 
 export default function AdminCrmPage() {
   const [authed, setAuthed] = useState(false);
@@ -8,7 +8,21 @@ export default function AdminCrmPage() {
   const [loginError, setLoginError] = useState("");
   const [data, setData] = useState(null);
   const [tab, setTab] = useState("leads");
-  const [newVideo, setNewVideo] = useState({ titleAr: "", descriptionAr: "", featureKey: "pos", planTier: "pro", videoUrl: "", durationSec: 75, keywords: "" });
+  const EMPTY_VIDEO = {
+    id: "",
+    format: "youtube",
+    titleAr: "",
+    titleEn: "",
+    descriptionAr: "",
+    featureKey: "pos",
+    planTier: "pro",
+    videoUrl: "",
+    thumbnailUrl: "",
+    externalUrl: "",
+    durationSec: 75,
+    keywords: "",
+  };
+  const [newVideo, setNewVideo] = useState(EMPTY_VIDEO);
 
   async function loadOverview() {
     const res = await fetch("/api/admin/overview");
@@ -61,8 +75,26 @@ export default function AdminCrmPage() {
         keywords: newVideo.keywords.split(",").map((s) => s.trim()).filter(Boolean),
       }),
     });
-    setNewVideo({ titleAr: "", descriptionAr: "", featureKey: "pos", planTier: "pro", videoUrl: "", durationSec: 75, keywords: "" });
+    setNewVideo(EMPTY_VIDEO);
     await loadOverview();
+  }
+
+  function startEditVideo(v) {
+    setNewVideo({
+      id: v.id || "",
+      slug: v.slug || "",
+      format: v.format === "reel" ? "reel" : "youtube",
+      titleAr: v.titleAr || "",
+      titleEn: v.titleEn || "",
+      descriptionAr: v.descriptionAr || "",
+      featureKey: v.featureKey || "pos",
+      planTier: v.planTier || "pro",
+      videoUrl: v.videoUrl || "",
+      thumbnailUrl: v.thumbnailUrl || "",
+      externalUrl: v.externalUrl || "",
+      durationSec: Number(v.durationSec || 75),
+      keywords: Array.isArray(v.keywords) ? v.keywords.join(", ") : "",
+    });
   }
 
   async function handleDeleteVideo(id) {
@@ -261,13 +293,47 @@ export default function AdminCrmPage() {
         {tab === "videos" && (
           <div className="grid gap-6 lg:grid-cols-2">
             <form onSubmit={handleSaveVideo} className="space-y-3 rounded-2xl border border-white/10 bg-[#081529] p-5 text-xs">
-              <h2 className="text-sm font-black">إضافة / تحديث فيديو شرح (يظهر في الموقع والشات بوت فورًا)</h2>
+              <h2 className="text-sm font-black">إضافة / تحديث فيديو شرح أو ريلز (يظهر في الموقع والشات فورًا)</h2>
+
+              {/* Video Format Selector: YouTube Slider vs Vertical Reels */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNewVideo((v) => ({ ...v, format: "youtube" }))}
+                  className={`rounded-xl border py-2.5 font-extrabold transition ${
+                    newVideo.format !== "reel"
+                      ? "border-rose-500 bg-rose-600/20 text-white"
+                      : "border-white/10 bg-white/5 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  ▶ سلايدر يوتيوب (أفقي 16:9)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewVideo((v) => ({ ...v, format: "reel" }))}
+                  className={`rounded-xl border py-2.5 font-extrabold transition ${
+                    newVideo.format === "reel"
+                      ? "border-blue-400 bg-blue-600/25 text-white"
+                      : "border-white/10 bg-white/5 text-slate-400 hover:text-white"
+                  }`}
+                >
+                  📱 فيديو ريلز (عمودي 9:16)
+                </button>
+              </div>
+
               <input
                 required
                 value={newVideo.titleAr}
                 onChange={(e) => setNewVideo((v) => ({ ...v, titleAr: e.target.value }))}
                 placeholder="عنوان الفيديو بالعربي"
                 className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2"
+              />
+              <input
+                value={newVideo.titleEn || ""}
+                onChange={(e) => setNewVideo((v) => ({ ...v, titleEn: e.target.value }))}
+                placeholder="English Title (Optional)"
+                dir="ltr"
+                className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-left"
               />
               <input
                 value={newVideo.descriptionAr}
@@ -278,10 +344,26 @@ export default function AdminCrmPage() {
               <input
                 value={newVideo.videoUrl}
                 onChange={(e) => setNewVideo((v) => ({ ...v, videoUrl: e.target.value }))}
-                placeholder="رابط الفيديو (YouTube أو MP4)"
+                placeholder="رابط الفيديو (YouTube أو Shorts أو Instagram Reel أو MP4)"
                 dir="ltr"
                 className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-left"
               />
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  value={newVideo.thumbnailUrl || ""}
+                  onChange={(e) => setNewVideo((v) => ({ ...v, thumbnailUrl: e.target.value }))}
+                  placeholder="رابط صورة الغلاف (اختياري — يتسحب تلقائي من يوتيوب)"
+                  dir="ltr"
+                  className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-left"
+                />
+                <input
+                  value={newVideo.externalUrl || ""}
+                  onChange={(e) => setNewVideo((v) => ({ ...v, externalUrl: e.target.value }))}
+                  placeholder="رابط خارجي (إنستجرام / تيك توك / يوتيوب — اختياري)"
+                  dir="ltr"
+                  className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-left"
+                />
+              </div>
               <div className="grid grid-cols-3 gap-2">
                 <select
                   value={newVideo.planTier}
@@ -314,27 +396,57 @@ export default function AdminCrmPage() {
                 placeholder="كلمات مفتاحية للشات بوت مفصولة بفاصلة (مثال: كاشير, باركود, فاتورة)"
                 className="w-full rounded-xl border border-white/15 bg-white/5 px-3 py-2"
               />
-              <button type="submit" className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2.5 font-black text-white">
-                <Plus className="h-4 w-4" />
-                حفظ الفيديو
-              </button>
+              <div className="flex gap-2">
+                <button type="submit" className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-2.5 font-black text-white hover:bg-emerald-500">
+                  <Plus className="h-4 w-4" />
+                  {newVideo.id ? "حفظ التعديلات" : "حفظ الفيديو"}
+                </button>
+                {newVideo.id && (
+                  <button
+                    type="button"
+                    onClick={() => setNewVideo(EMPTY_VIDEO)}
+                    className="rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 font-bold text-slate-300 hover:bg-white/10"
+                  >
+                    إلغاء
+                  </button>
+                )}
+              </div>
             </form>
 
             <div className="space-y-2">
               {(data?.videos || []).map((v) => (
                 <div key={v.id} className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#081529] p-4 text-xs">
-                  <div>
-                    <div className="font-extrabold">{v.titleAr}</div>
-                    <div className="text-slate-400">{v.videoUrl || "لم يُضاف رابط بعد"}</div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-black ${
+                          v.format === "reel" ? "bg-blue-500/25 text-blue-300" : "bg-rose-500/25 text-rose-300"
+                        }`}
+                      >
+                        {v.format === "reel" ? "Reels 9:16" : "YouTube 16:9"}
+                      </span>
+                      <span className="font-extrabold">{v.titleAr}</span>
+                    </div>
+                    <div className="mt-1 truncate text-slate-400">{v.videoUrl || "لم يُضاف رابط بعد"}</div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleDeleteVideo(v.id)}
-                    className="rounded-lg bg-rose-600/20 p-2 text-rose-300 hover:bg-rose-600/40"
-                    aria-label="حذف"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => startEditVideo(v)}
+                      className="rounded-lg bg-blue-600/20 p-2 text-blue-300 hover:bg-blue-600/40"
+                      aria-label="تعديل"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDeleteVideo(v.id)}
+                      className="rounded-lg bg-rose-600/20 p-2 text-rose-300 hover:bg-rose-600/40"
+                      aria-label="حذف"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
