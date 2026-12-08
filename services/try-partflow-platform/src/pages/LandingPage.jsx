@@ -120,10 +120,32 @@ export default function LandingPage() {
   const [quizMobile, setQuizMobile] = useState(false);
   const [openFaq, setOpenFaq] = useState(0);
   const [videos, setVideos] = useState([]);
+  const [navOverDark, setNavOverDark] = useState(true);
 
   useEffect(() => {
     const timer = setTimeout(() => setPreloaderDone(true), 600);
     return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    const updateNavSurface = () => {
+      const probeY = 48;
+      const darkIds = ["hero-section", "pricing"];
+      const isDark = darkIds.some((id) => {
+        const el = document.getElementById(id);
+        if (!el) return false;
+        const rect = el.getBoundingClientRect();
+        return rect.top <= probeY && rect.bottom >= probeY;
+      });
+      setNavOverDark(isDark);
+    };
+    updateNavSurface();
+    window.addEventListener("scroll", updateNavSurface, { passive: true });
+    window.addEventListener("resize", updateNavSurface, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", updateNavSurface);
+      window.removeEventListener("resize", updateNavSurface);
+    };
   }, []);
 
   useEffect(() => {
@@ -187,33 +209,45 @@ export default function LandingPage() {
         )}
       </AnimatePresence>
 
-      {/* FLOATING PURE-WHITE METRIVO NAVBAR (fixed cleanly across dark & light sections) */}
+      {/* ADAPTIVE LIQUID GLASS (LIQUID OS) FLOATING NAVBAR */}
       <div className="fixed inset-x-0 top-4 z-40 px-4">
-        <header className="mx-auto flex max-w-[1140px] items-center justify-between rounded-2xl border border-[#e3e8f0]/90 bg-white/95 px-4 py-2.5 text-[#041430] shadow-[0_10px_32px_rgba(4,20,48,0.12)] backdrop-blur-xl md:px-5">
+        <header
+          className={`mx-auto flex max-w-[1140px] items-center justify-between rounded-full px-5 py-2.5 transition-all duration-300 md:px-6 ${
+            navOverDark
+              ? "dt-liquid-nav-dark text-white"
+              : "dt-liquid-nav-light text-[#041430]"
+          }`}
+        >
           <a href="#top" className="flex items-center gap-2.5">
             <img
               src="/brand/dartech-logo.svg"
               alt="DarTech"
-              className="h-5 w-auto object-contain"
+              className={`h-7 w-auto object-contain transition duration-300 ${
+                navOverDark ? "brightness-0 invert" : ""
+              }`}
               onError={(e) => {
                 e.currentTarget.style.display = "none";
               }}
             />
-            <span className="h-4 w-px bg-[#e3e8f0]" />
-            <span className="font-latin text-sm font-semibold tracking-tight text-[#041430]">PartFlow</span>
+            <span className={`h-4 w-px transition ${navOverDark ? "bg-white/25" : "bg-[#041430]/15"}`} />
+            <span className="font-latin text-sm font-semibold tracking-tight">PartFlow</span>
           </a>
 
-          <nav className="hidden items-center gap-7 text-xs font-medium text-[#526177] md:flex">
-            <a href="#board" className="transition hover:text-[#041430]">
+          <nav
+            className={`hidden items-center gap-7 text-xs font-medium transition md:flex ${
+              navOverDark ? "text-blue-100/85" : "text-[#3d4d66]"
+            }`}
+          >
+            <a href="#board" className={`transition ${navOverDark ? "hover:text-white" : "hover:text-[#041430]"}`}>
               النظام
             </a>
-            <a href="#features" className="transition hover:text-[#041430]">
+            <a href="#features" className={`transition ${navOverDark ? "hover:text-white" : "hover:text-[#041430]"}`}>
               المميزات
             </a>
-            <a href="#pricing" className="transition hover:text-[#041430]">
+            <a href="#pricing" className={`transition ${navOverDark ? "hover:text-white" : "hover:text-[#041430]"}`}>
               الأسعار
             </a>
-            <a href="#faq" className="transition hover:text-[#041430]">
+            <a href="#faq" className={`transition ${navOverDark ? "hover:text-white" : "hover:text-[#041430]"}`}>
               الأسئلة
             </a>
           </nav>
@@ -221,7 +255,11 @@ export default function LandingPage() {
           <button
             type="button"
             onClick={() => setDownloadOpen(true)}
-            className="rounded-xl bg-[#041430] px-4 py-2 text-xs font-medium text-white transition hover:bg-[#0a4fd1]"
+            className={`rounded-full px-4 py-2 text-xs font-semibold transition ${
+              navOverDark
+                ? "bg-white/95 text-[#041430] shadow-[0_6px_20px_rgba(0,0,0,0.22)] hover:bg-[#b4d2ff]"
+                : "bg-[#041430] text-white shadow-[0_6px_18px_rgba(4,20,48,0.18)] hover:bg-[#0a4fd1]"
+            }`}
           >
             ابدأ مجانًا
           </button>
@@ -229,7 +267,7 @@ export default function LandingPage() {
       </div>
 
       {/* FULL-BLEED VELVETY MATTE DARTECH MIDNIGHT HERO (ZERO GRID LINES — EXACT METRIVO FEEL!) */}
-      <section className="dt-velvet-hero relative overflow-hidden pt-32 text-center text-white md:pt-36">
+      <section id="hero-section" className="dt-velvet-hero relative overflow-hidden pt-32 text-center text-white md:pt-36">
         <div className="mx-auto max-w-[820px] px-5">
           {/* Ultra-Clean Swiss Editorial Headline (font-medium, NOT bulky bold!) */}
           <motion.h1
