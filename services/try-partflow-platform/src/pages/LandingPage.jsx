@@ -246,9 +246,9 @@ export default function LandingPage() {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.55, delay: 0.12, ease: EASE }}
-            className="mx-auto mt-5 max-w-lg text-sm leading-relaxed text-slate-300/85 sm:text-base"
+            className="mx-auto mt-5 max-w-2xl text-sm leading-relaxed text-slate-300/90 sm:text-base"
           >
-            نظام واحد يلمّ الكاشير والآجل وكتالوج 352 ماركة سيارة والمخزون أوفلاين بالكامل.
+            أول منظومة مصممة لبيزنس قطع الغيار مش بس تنظم شغلك — بتكشفلك فلوسك المجمّدة في الراكد، تحفظلك كل جنيه في الآجل والشيكات، وتدير فروعك من غير ما الشغل يقف على حد.
           </motion.p>
 
           {/* Exact Metrivo CTA Pair */}
