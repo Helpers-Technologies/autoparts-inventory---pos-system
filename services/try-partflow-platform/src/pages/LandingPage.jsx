@@ -320,8 +320,8 @@ export default function LandingPage() {
             className="mx-auto mt-4 max-w-xl text-[13.5px] leading-[1.75] text-slate-300/90 sm:mt-5 sm:text-base sm:leading-relaxed"
           >
             {isEn
-              ? "One OS for your entire auto-parts business — expose dead stock, protect every credit pound, and scale offline."
-              : "برنامج ويندوز معمول مخصوص لمحلات قطع الغيار — بيطلّعلك فلوسك اللي نايمة في الراكد، يلمّلك كل جنيه في الآجل والشيكات، ويخلّي فروعك شغالة حتى لو مش واقف في المحل."}
+              ? "Windows software for auto-parts shops — spot dead stock, collect every credit pound, and run branches from anywhere."
+              : "برنامج ويندوز لمحلات قطع الغيار — يكشفلك الراكد، يلمّلك الآجل والشيكات، ويدير فروعك حتى لو مش في المحل."}
           </motion.p>
 
           <motion.div
