@@ -99,7 +99,7 @@ export default function MetrivoHeroStream({ lang = "ar" }) {
     <div className="relative mx-auto mt-6 w-full max-w-[1440px] select-none overflow-hidden md:mt-2 md:pt-1">
       {/* ── MOBILE DEDICATED VERTICAL FLOW (ZERO CLIPPING ON PHONES) ──── */}
       <div className="px-4 pb-2 md:hidden" dir={isEn ? "ltr" : "rtl"}>
-        <div className="mb-2.5 flex items-center justify-center gap-2 text-[11px] font-medium text-slate-300/85">
+        <div className="mb-2.5 flex items-center justify-center gap-2 text-[11px] font-medium text-[#526580]">
           <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
           <span>{isEn ? "Before PartFlow" : "قبل PartFlow"}</span>
         </div>
@@ -108,10 +108,10 @@ export default function MetrivoHeroStream({ lang = "ar" }) {
           {mobileChaosCards.map((item) => (
             <div
               key={item.label}
-              className="rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5 text-start"
+              className="rounded-xl border border-[#d5e3f5] bg-white/80 px-3 py-2.5 text-start shadow-[0_4px_14px_rgba(15,42,82,0.05)] backdrop-blur"
             >
-              <div className="text-[10px] font-semibold text-[#9bc4ff]/80">{item.label}</div>
-              <p className="mt-1 text-[11px] leading-snug text-slate-200/85">{item.text}</p>
+              <div className="text-[10px] font-semibold text-[#1d5bbf]">{item.label}</div>
+              <p className="mt-1 text-[11px] leading-snug text-[#3b4d68]">{item.text}</p>
             </div>
           ))}
         </div>
@@ -119,14 +119,14 @@ export default function MetrivoHeroStream({ lang = "ar" }) {
         {/* Converging Vertical Connector Lines → Center Glowing Orb */}
         <div className="relative mx-auto flex flex-col items-center">
           <svg viewBox="0 0 280 56" className="h-12 w-full max-w-[280px]" aria-hidden="true">
-            <path d="M 35 0 C 35 32, 140 24, 140 56" fill="none" stroke="rgba(165,194,238,0.28)" strokeWidth="1.2" />
-            <path d="M 105 0 C 105 28, 140 26, 140 56" fill="none" stroke="rgba(165,194,238,0.28)" strokeWidth="1.2" />
-            <path d="M 175 0 C 175 28, 140 26, 140 56" fill="none" stroke="rgba(165,194,238,0.28)" strokeWidth="1.2" />
-            <path d="M 245 0 C 245 32, 140 24, 140 56" fill="none" stroke="rgba(165,194,238,0.28)" strokeWidth="1.2" />
+            <path d="M 35 0 C 35 32, 140 24, 140 56" fill="none" stroke="rgba(29,91,191,0.28)" strokeWidth="1.3" />
+            <path d="M 105 0 C 105 28, 140 26, 140 56" fill="none" stroke="rgba(29,91,191,0.28)" strokeWidth="1.3" />
+            <path d="M 175 0 C 175 28, 140 26, 140 56" fill="none" stroke="rgba(29,91,191,0.28)" strokeWidth="1.3" />
+            <path d="M 245 0 C 245 32, 140 24, 140 56" fill="none" stroke="rgba(29,91,191,0.28)" strokeWidth="1.3" />
           </svg>
 
-          <div className="relative -my-2 grid h-14 w-14 place-items-center rounded-full bg-[#9bc4ff] shadow-[0_0_34px_rgba(155,196,255,0.45)] ring-8 ring-[#9bc4ff]/15">
-            <svg viewBox="0 0 28 28" className="h-6 w-6 rotate-90" stroke="#041430" strokeWidth="2.2" strokeLinecap="round" fill="none">
+          <div className="relative -my-2 grid h-14 w-14 place-items-center rounded-full bg-[#0f2a52] shadow-[0_10px_28px_rgba(29,91,191,0.28)] ring-8 ring-[#bfdbfe]/70">
+            <svg viewBox="0 0 28 28" className="h-6 w-6 rotate-90" stroke="#ffffff" strokeWidth="2.2" strokeLinecap="round" fill="none">
               <circle cx="6" cy="7" r="2.6" />
               <circle cx="6" cy="21" r="2.6" />
               <circle cx="22" cy="14" r="2.6" />
@@ -135,15 +135,15 @@ export default function MetrivoHeroStream({ lang = "ar" }) {
             </svg>
           </div>
 
-          <div className="h-7 w-[2px] bg-gradient-to-b from-[#9bc4ff] via-[#5a9cff] to-[#0a4fd1]/50" />
+          <div className="h-7 w-[2px] bg-gradient-to-b from-[#0f2a52] via-[#2563eb] to-[#93c5fd]" />
         </div>
 
-        <div className="mb-2 flex items-center justify-center gap-2 text-[11px] font-medium text-[#9bc4ff]">
-          <span className="h-1.5 w-1.5 rounded-full bg-[#9bc4ff]" />
+        <div className="mb-2 flex items-center justify-center gap-2 text-[11px] font-semibold text-[#1d5bbf]">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#1d5bbf]" />
           <span>{isEn ? "With PartFlow" : "مع PartFlow"}</span>
         </div>
 
-        <div className="rounded-2xl border border-[#9bc4ff]/35 bg-[#0a4fd1]/25 px-3.5 py-3 text-center text-[11.5px] font-medium leading-relaxed text-[#e6f1ff] shadow-[0_8px_22px_rgba(10,79,209,0.22)]">
+        <div className="rounded-2xl border border-[#b9d4f7] bg-white/95 px-3.5 py-3 text-center text-[11.5px] font-semibold leading-relaxed text-[#0f2a52] shadow-[0_10px_26px_rgba(29,91,191,0.12)]">
           {isEn
             ? "✓ Inv #1042 Cash · Stock & Drawer Synced · Sunny Alt Shelf B-01 ✓"
             : "✓ فاتورة 1042 كاش · المخزون والدرج اتظبطوا لوحدهم · بديل صني رف B-01 ✓"}
@@ -154,14 +154,14 @@ export default function MetrivoHeroStream({ lang = "ar" }) {
       <div className="hidden md:block">
         {/* Side Status Labels */}
         <div className="mx-auto flex max-w-[1320px] items-center justify-between px-6 text-[11px] font-medium">
-          <span className="inline-flex items-center gap-2 text-slate-300/80">
+          <span className="inline-flex items-center gap-2 text-[#526580]">
             <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
             {isEn ? "Before PartFlow" : "قبل PartFlow"}
           </span>
 
-          <span className="inline-flex items-center gap-2 text-[#9bc4ff]">
+          <span className="inline-flex items-center gap-2 font-semibold text-[#1d5bbf]">
             {isEn ? "With PartFlow" : "مع PartFlow"}
-            <span className="h-1.5 w-1.5 rounded-full bg-[#9bc4ff]" />
+            <span className="h-1.5 w-1.5 rounded-full bg-[#1d5bbf]" />
           </span>
         </div>
 
@@ -176,15 +176,15 @@ export default function MetrivoHeroStream({ lang = "ar" }) {
               x2={isEn ? "100%" : "0%"}
               y2="0%"
             >
-              <stop offset="0%" stopColor="#9bc4ff" stopOpacity="1" />
-              <stop offset="65%" stopColor="#5a9cff" stopOpacity="0.72" />
-              <stop offset="100%" stopColor="#0a4fd1" stopOpacity="0.18" />
+              <stop offset="0%" stopColor="#0f2a52" stopOpacity="0.95" />
+              <stop offset="55%" stopColor="#1d5bbf" stopOpacity="0.82" />
+              <stop offset="100%" stopColor="#60a5fa" stopOpacity="0.25" />
             </linearGradient>
 
             <radialGradient id="dtHubHalo" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#9bc4ff" stopOpacity="0.42" />
-              <stop offset="55%" stopColor="#0a4fd1" stopOpacity="0.16" />
-              <stop offset="100%" stopColor="#041430" stopOpacity="0" />
+              <stop offset="0%" stopColor="#60a5fa" stopOpacity="0.32" />
+              <stop offset="55%" stopColor="#93c5fd" stopOpacity="0.14" />
+              <stop offset="100%" stopColor="#ffffff" stopOpacity="0" />
             </radialGradient>
 
             <path
@@ -200,22 +200,22 @@ export default function MetrivoHeroStream({ lang = "ar" }) {
           {/* 4 Converging Chaos Paths */}
           {chaosPaths.map((p, idx) => (
             <g key={p.id}>
-              <use href={`#${p.id}`} fill="none" stroke="rgba(165, 194, 238, 0.2)" strokeWidth="1.25" />
+              <use href={`#${p.id}`} fill="none" stroke="rgba(29, 91, 191, 0.2)" strokeWidth="1.25" />
 
               <text
                 x={isEn ? 35 : 1365}
                 y={[32, 110, 192, 264][idx]}
                 textAnchor={isEn ? "start" : "end"}
-                fill="rgba(176, 200, 236, 0.55)"
+                fill="rgba(59, 77, 104, 0.72)"
                 fontSize="11"
                 fontFamily={isEn ? "Poppins, sans-serif" : "Alexandria, sans-serif"}
-                fontWeight="500"
+                fontWeight="600"
               >
                 {p.label}
               </text>
 
               <text
-                fill="rgba(220, 234, 252, 0.68)"
+                fill="rgba(30, 52, 84, 0.76)"
                 fontSize="12"
                 fontFamily={isEn ? "Poppins, sans-serif" : "Alexandria, sans-serif"}
                 fontWeight="400"
@@ -237,14 +237,14 @@ export default function MetrivoHeroStream({ lang = "ar" }) {
 
           {/* Single Glowing Clean Output Beam */}
           <use href="#pf-clean-beam" fill="none" stroke="url(#dtCleanBeam)" strokeWidth="2.4" />
-          <use href="#pf-clean-beam" fill="none" stroke="#c6dfff" strokeWidth="6" opacity="0.12" />
+          <use href="#pf-clean-beam" fill="none" stroke="#60a5fa" strokeWidth="7" opacity="0.16" />
 
           {/* Clean Stream Flowing Text */}
           <text
-            fill="#e6f1ff"
+            fill="#0f2a52"
             fontSize="12.5"
             fontFamily={isEn ? "Poppins, sans-serif" : "Alexandria, sans-serif"}
-            fontWeight="500"
+            fontWeight="600"
             textAnchor="start"
             dy="-10"
           >
@@ -263,13 +263,13 @@ export default function MetrivoHeroStream({ lang = "ar" }) {
 
           {/* Center Glowing Hub Aura & Concentric Rings */}
           <circle cx="700" cy="182" r="76" fill="url(#dtHubHalo)" />
-          <circle cx="700" cy="182" r="46" fill="none" stroke="rgba(155,196,255,0.25)" strokeWidth="1" />
-          <circle cx="700" cy="182" r="32" fill="#9bc4ff" />
+          <circle cx="700" cy="182" r="46" fill="none" stroke="rgba(29,91,191,0.22)" strokeWidth="1.2" />
+          <circle cx="700" cy="182" r="32" fill="#0f2a52" />
 
           {/* Clean Natural Flow Node Icon Inside Center Circle */}
           <g
             transform={isEn ? "translate(686, 168)" : "translate(714, 168) scale(-1, 1)"}
-            stroke="#041430"
+            stroke="#ffffff"
             strokeWidth="2.2"
             strokeLinecap="round"
             fill="none"

@@ -16,7 +16,17 @@
   --dt-border: #e3e8f0;
 }
 
-/* Calm, Eye-Comfortable Trust Slate-Navy Hero Canvas */
+/* Light Airy DarTech Sky-White Hero Canvas (Comfortable, Open & Trustworthy) */
+.dt-light-hero {
+  background-color: #f4f8ff;
+  background-image:
+    radial-gradient(ellipse 72% 52% at 14% 16%, rgba(147, 197, 253, 0.42) 0%, rgba(244, 248, 255, 0) 64%),
+    radial-gradient(ellipse 68% 54% at 88% 22%, rgba(96, 165, 250, 0.3) 0%, rgba(244, 248, 255, 0) 64%),
+    radial-gradient(ellipse 75% 48% at 50% 82%, rgba(191, 219, 254, 0.44) 0%, rgba(255, 255, 255, 0) 70%),
+    linear-gradient(180deg, #e9f2ff 0%, #f5f9ff 50%, #ffffff 100%);
+}
+
+/* Calm, Eye-Comfortable Trust Slate-Navy Canvas (for Closing CTA) */
 .dt-velvet-hero {
   background-color: #112236;
   background-image:

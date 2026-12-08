@@ -169,7 +169,7 @@ export default function LandingPage() {
   const [billing, setBilling] = useState("lifetime");
   const [openFaq, setOpenFaq] = useState(0);
   const [videos, setVideos] = useState([]);
-  const [navOverDark, setNavOverDark] = useState(true);
+  const [navOverDark, setNavOverDark] = useState(false);
 
   useEffect(() => {
     document.documentElement.lang = isEn ? "en" : "ar";
@@ -193,12 +193,12 @@ export default function LandingPage() {
   };
 
   useEffect(() => {
-    const darkIds = ["hero-section", "pricing"];
+    const darkIds = ["pricing"];
     const elements = darkIds.map((id) => document.getElementById(id)).filter(Boolean);
     if (elements.length === 0) return undefined;
 
     if (typeof IntersectionObserver !== "undefined") {
-      const visible = new Set(["hero-section"]);
+      const visible = new Set();
       const observer = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
@@ -296,17 +296,17 @@ export default function LandingPage() {
         </header>
       </div>
 
-      {/* FULL-BLEED VELVETY MATTE DARTECH MIDNIGHT HERO */}
+      {/* FULL-BLEED LIGHT AIRY DARTECH SKY-WHITE HERO */}
       <section
         id="hero-section"
-        className="dt-velvet-hero relative flex flex-col justify-between overflow-hidden pb-12 pt-24 text-center text-white md:min-h-screen md:pb-16 md:pt-32"
+        className="dt-light-hero relative flex flex-col justify-between overflow-hidden pb-12 pt-24 text-center text-[#0a1e3d] md:min-h-screen md:pb-16 md:pt-32"
       >
         <div className="mx-auto max-w-[1040px] px-4 sm:px-5">
           <motion.h1
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.55, delay: 0.06, ease: EASE }}
-            className={`mt-2 text-[28px] font-medium leading-[1.18] tracking-[-0.025em] text-white sm:mt-4 sm:text-5xl ${
+            className={`mt-2 text-[28px] font-medium leading-[1.18] tracking-[-0.025em] text-[#0a1e3d] sm:mt-4 sm:text-5xl ${
               isEn ? "md:whitespace-nowrap md:text-[64px]" : "md:text-[72px]"
             }`}
           >
@@ -317,7 +317,7 @@ export default function LandingPage() {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.55, delay: 0.12, ease: EASE }}
-            className="mx-auto mt-4 max-w-xl text-[13.5px] leading-[1.75] text-slate-300/90 sm:mt-5 sm:text-base sm:leading-relaxed"
+            className="mx-auto mt-4 max-w-xl text-[13.5px] leading-[1.75] text-[#42546e] sm:mt-5 sm:text-base sm:leading-relaxed"
           >
             {isEn
               ? "Windows software for auto-parts shops — spot dead stock, collect every credit pound, and run branches from anywhere."
@@ -333,36 +333,36 @@ export default function LandingPage() {
             <button
               type="button"
               onClick={() => setDownloadOpen(true)}
-              className="rounded-xl bg-white px-5 py-3 text-xs font-semibold text-[#041430] shadow-[0_10px_30px_rgba(0,0,0,0.22)] transition hover:bg-[#e8f1ff] sm:px-6"
+              className="rounded-xl bg-[#0f2a52] px-5 py-3 text-xs font-semibold text-white shadow-[0_12px_28px_rgba(15,42,82,0.2)] transition hover:bg-[#1d5bbf] sm:px-6"
             >
               {isEn ? "Start Free Trial" : "ابدأ التجربة المجانية"}
             </button>
             <a
               href="#board"
-              className="rounded-xl border border-white/20 bg-white/[0.06] px-5 py-3 text-xs font-medium text-white transition hover:bg-white/12 sm:px-6"
+              className="rounded-xl border border-[#c7d8ee] bg-white/80 px-5 py-3 text-xs font-medium text-[#0f2a52] shadow-sm backdrop-blur transition hover:border-[#93b7e6] hover:bg-white sm:px-6"
             >
               {isEn ? "See Real Screens" : "شوف شاشات البرنامج"}
             </a>
           </motion.div>
 
-          <div className="mt-6 flex flex-col items-center justify-center gap-2 text-[11px] text-slate-300/80 sm:mt-7 sm:flex-row sm:flex-wrap sm:gap-3">
+          <div className="mt-6 flex flex-col items-center justify-center gap-2 text-[11px] text-[#4b5e7a] sm:mt-7 sm:flex-row sm:flex-wrap sm:gap-3">
             <div className="flex items-center gap-2">
               <div className={`flex -space-x-2 ${isEn ? "" : "space-x-reverse"}`}>
                 {(isEn ? ["A", "M", "K", "S"] : ["أ", "م", "ك", "س"]).map((ch, idx) => (
                   <span
                     key={ch}
-                    className="grid h-6 w-6 place-items-center rounded-full border border-[#041430] text-[10px] font-semibold text-[#041430]"
-                    style={{ backgroundColor: ["#9bc4ff", "#c5ddff", "#7cb2ff", "#dbeaff"][idx] }}
+                    className="grid h-6 w-6 place-items-center rounded-full border-2 border-white text-[10px] font-semibold text-[#0f2a52] shadow-sm"
+                    style={{ backgroundColor: ["#bfdbfe", "#dbeafe", "#93c5fd", "#e0edff"][idx] }}
                   >
                     {ch}
                   </span>
                 ))}
               </div>
-              <span className="inline-flex items-center gap-1 text-[#9bc4ff] sm:hidden">
+              <span className="inline-flex items-center gap-1 text-[#1d5bbf] sm:hidden">
                 {[0, 1, 2, 3, 4].map((s) => (
-                  <Star key={s} className="h-3 w-3 fill-[#9bc4ff] text-[#9bc4ff]" />
+                  <Star key={s} className="h-3 w-3 fill-[#1d5bbf] text-[#1d5bbf]" />
                 ))}
-                <span className="mx-1 font-latin text-slate-200">4.9</span>
+                <span className="mx-1 font-latin font-semibold text-[#0f2a52]">4.9</span>
               </span>
             </div>
             <span className="px-2">
@@ -370,12 +370,12 @@ export default function LandingPage() {
                 ? "Unlimited-time free trial · Ready sample store or your real data"
                 : "جرّب ببلاش من غير مدة محددة · ببيانات محل جاهزة أو بياناتك"}
             </span>
-            <span className="hidden text-white/25 sm:inline">|</span>
-            <span className="hidden items-center gap-1 text-[#9bc4ff] sm:inline-flex">
+            <span className="hidden text-[#bfd1e8] sm:inline">|</span>
+            <span className="hidden items-center gap-1 text-[#1d5bbf] sm:inline-flex">
               {[0, 1, 2, 3, 4].map((s) => (
-                <Star key={s} className="h-3 w-3 fill-[#9bc4ff] text-[#9bc4ff]" />
+                <Star key={s} className="h-3 w-3 fill-[#1d5bbf] text-[#1d5bbf]" />
               ))}
-              <span className="mx-1 font-latin text-slate-200">4.9</span>
+              <span className="mx-1 font-latin font-semibold text-[#0f2a52]">4.9</span>
             </span>
           </div>
         </div>
