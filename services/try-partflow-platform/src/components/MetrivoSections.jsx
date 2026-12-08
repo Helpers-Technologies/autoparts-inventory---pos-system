@@ -268,7 +268,7 @@ export default function MetrivoSections({
               </h2>
             </div>
             <p className="max-w-xs border-r border-[#dce3ee] pr-4 text-xs leading-relaxed text-[#64748b]">
-              لقطات حقيقية Full-HD من PartFlow 11.0.
+              لقطات حقيقية Full-HD من داخل PartFlow.
               <br />
               بدّل بين الشاشات واضغط لتكبير أي تفصيلة.
             </p>
@@ -758,7 +758,7 @@ export default function MetrivoSections({
             <div>
               <SectionPill num="06" label="لقطات حقيقية" />
               <h2 className="mt-4 text-3xl font-medium tracking-[-0.03em] text-[#041430] sm:text-4xl">
-                شوف PartFlow 11.0 على الطبيعة.
+                شوف PartFlow على الطبيعة.
               </h2>
             </div>
             <span className="text-xs text-[#94a0b4]">اضغط على أي شاشة للتكبير Full-HD</span>

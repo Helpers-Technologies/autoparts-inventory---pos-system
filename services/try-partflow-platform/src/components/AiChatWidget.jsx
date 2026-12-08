@@ -45,7 +45,7 @@ export default function AiChatWidget({ onOpenDownload }) {
   const [messages, setMessages] = useState([
     {
       role: "bot",
-      text: "أهلًا بيك في PartFlow 11.0 من دار تيك! 👋\nاسألني أي سؤال عن المميزات، الباقات والأسعار، أو نقل بياناتك من برنامج قديم.",
+      text: "أهلًا بيك في PartFlow من دار تيك! 👋\nاسألني أي سؤال عن المميزات، الباقات والأسعار، أو نقل بياناتك من برنامج قديم.",
       videos: [],
       capturedLead: null,
       whatsappUrl: "https://wa.me/201118445625",

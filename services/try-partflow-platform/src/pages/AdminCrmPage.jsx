@@ -104,7 +104,7 @@ export default function AdminCrmPage() {
       <div className="mx-auto max-w-7xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-black">لوحة مبيعات وتجارب PartFlow 11.0 (DarTech CRM)</h1>
+            <h1 className="text-2xl font-black">لوحة مبيعات وتجارب PartFlow (DarTech CRM)</h1>
             <p className="text-xs text-slate-400">تابع العملاء الساخنين اللي قربوا يخلصوا التجربة وكلمهم واتساب في اللحظة الصح</p>
           </div>
           <div className="flex gap-2">

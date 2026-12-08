@@ -231,26 +231,12 @@ export default function LandingPage() {
       {/* FULL-BLEED VELVETY MATTE DARTECH MIDNIGHT HERO (ZERO GRID LINES — EXACT METRIVO FEEL!) */}
       <section className="dt-velvet-hero relative overflow-hidden pt-32 text-center text-white md:pt-36">
         <div className="mx-auto max-w-[820px] px-5">
-          {/* Exact Metrivo Top Announcement Pill */}
-          <motion.div
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, ease: EASE }}
-            className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.07] py-1 pl-3.5 pr-1.5 text-[11px] font-medium text-blue-100"
-          >
-            <span className="rounded-full bg-[#9bc4ff] px-2 py-0.5 text-[10px] font-semibold text-[#041430]">
-              جديد
-            </span>
-            <span>الإصدار الرسمي 11.0 من DarTech متاح للتجربة الآن</span>
-            <ArrowLeft className="h-3 w-3 text-blue-200" />
-          </motion.div>
-
           {/* Ultra-Clean Swiss Editorial Headline (font-medium, NOT bulky bold!) */}
           <motion.h1
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.55, delay: 0.06, ease: EASE }}
-            className="mt-7 text-4xl font-medium leading-[1.12] tracking-[-0.03em] text-white sm:text-6xl md:text-[72px]"
+            className="mt-4 text-4xl font-medium leading-[1.12] tracking-[-0.03em] text-white sm:text-6xl md:text-[72px]"
           >
             محلك، على المسطرة.
           </motion.h1>
@@ -605,7 +591,7 @@ export default function LandingPage() {
       <section className="border-t border-[#e3e8f0] bg-[#f7f9fc] px-5 py-20 md:px-8">
         <div className="dt-velvet-hero mx-auto max-w-[1140px] overflow-hidden rounded-[28px] p-10 text-center text-white md:p-16">
           <h2 className="mx-auto max-w-xl text-3xl font-medium leading-tight tracking-[-0.03em] sm:text-5xl">
-            جرّب PartFlow 11.0 على جهازك النهارده.
+            جرّب PartFlow على جهازك النهارده.
           </h2>
           <p className="mx-auto mt-4 max-w-md text-sm text-slate-300/85">
             استلم كود التجربة ورابط التحميل المباشر لـ Windows في 60 ثانية.
@@ -646,7 +632,7 @@ export default function LandingPage() {
                 }}
               />
               <span className="h-4 w-px bg-white/20" />
-              <span className="font-latin text-sm font-semibold text-white">PartFlow 11.0</span>
+              <span className="font-latin text-sm font-semibold text-white">PartFlow</span>
             </div>
             <p className="mt-3 max-w-md text-xs leading-relaxed text-slate-400">
               منظومة إدارة محلات ومخازن قطع غيار السيارات من DarTech (دار تيك).

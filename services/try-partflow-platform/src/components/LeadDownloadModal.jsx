@@ -90,7 +90,7 @@ export default function LeadDownloadModal({ open, onClose }) {
         <div className="flex items-center justify-between bg-gradient-to-l from-[#0a4fd1] to-[#063a9e] px-6 py-5 text-white">
           <div>
             <div className="text-[11px] font-semibold tracking-wide text-blue-100">
-              PARTFLOW 11.0 · BY DARTECH
+              PARTFLOW · BY DARTECH
             </div>
             <h3 className="mt-0.5 text-lg font-extrabold">
               {result ? "كود التجربة ورابط التحميل جاهزين" : "حمّل النسخة التجريبية المجانية"}
@@ -283,7 +283,7 @@ export default function LeadDownloadModal({ open, onClose }) {
               <div className="rounded-2xl border border-[#dce0e7] bg-[#f7f8fa] p-4 text-xs leading-relaxed text-[#47566c]">
                 <strong className="text-[#0a0a0d]">خطوات البدء في 60 ثانية:</strong>
                 <ol className="mt-1.5 list-inside list-decimal space-y-1">
-                  <li>افتح ملف <span className="font-mono font-semibold text-[#063a9e]">PartFlow-11.0.0-Setup.exe</span> وثبّت البرنامج.</li>
+                  <li>افتح ملف التثبيت بعد التحميل واضغط التالي (<span className="font-latin font-semibold text-[#063a9e]">Next</span>).</li>
                   <li>افتح PartFlow من سطح المكتب، اختار <strong>تجربة مجانية</strong>، والصق الكود أعلاه.</li>
                   <li>استكشف البيانات الجاهزة أو جرّب ببيانات محلك الحقيقية (30 فاتورة + 5 مكافأة).</li>
                 </ol>
