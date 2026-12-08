@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { ArrowUpLeft, ArrowUpRight, ChevronLeft, ChevronRight, Download, Play, Youtube } from "lucide-react";
 
@@ -110,11 +111,16 @@ export default function VideoShowcaseSection({ videos = [], lang = "ar", onOpenD
 
   useEffect(() => {
     if (!activeVideo) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const onKeyDown = (e) => {
       if (e.key === "Escape") setActiveVideo(null);
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [activeVideo]);
 
   const { youtubeVideos, reelVideos } = useMemo(() => {
@@ -471,120 +477,128 @@ export default function VideoShowcaseSection({ videos = [], lang = "ar", onOpenD
       )}
 
       {/* ── PART C: IN-PAGE VIDEO PLAYER MODAL (REEL 9:16 + YOUTUBE 16:9) ─ */}
-      <AnimatePresence>
-        {activeVideo && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setActiveVideo(null)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[#041430]/75 p-4 backdrop-blur-md"
-            dir={isEn ? "ltr" : "rtl"}
-          >
-            {activeVideo._resolvedFormat === "reel" ? (
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {activeVideo && (
               <motion.div
-                initial={{ scale: 0.94, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                exit={{ scale: 0.95, opacity: 0 }}
-                onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-[400px] overflow-hidden rounded-[28px] border border-white/10 bg-[#071a38] p-4 text-white shadow-[0_32px_90px_rgba(0,0,0,0.6)]"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setActiveVideo(null)}
+                className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto overscroll-contain bg-[#0b192c]/82 p-3 backdrop-blur-md sm:p-5"
+                dir={isEn ? "ltr" : "rtl"}
+                role="dialog"
+                aria-modal="true"
               >
-                {/* Top Header with Ringed Close Pill */}
-                <div className="mb-3.5 flex items-center justify-between gap-3 px-1">
-                  <span className="truncate text-sm font-bold text-white">
-                    {isEn ? activeVideo.titleEn || activeVideo.titleAr : activeVideo.titleAr}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setActiveVideo(null)}
-                    className="shrink-0 rounded-full border border-white/40 bg-[#0d2854] px-4 py-1.5 text-xs font-semibold text-white ring-2 ring-[#2563eb]/65 ring-offset-2 ring-offset-[#071a38] transition hover:bg-[#153c7a]"
+                {activeVideo._resolvedFormat === "reel" ? (
+                  <motion.div
+                    initial={{ scale: 0.94, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0.95, opacity: 0 }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-[380px] flex-col overflow-hidden rounded-[24px] border border-white/12 bg-[#0b1d38] p-3.5 text-white shadow-[0_32px_90px_rgba(0,0,0,0.6)] sm:rounded-[28px] sm:p-4"
                   >
-                    {isEn ? "Close" : "اقفل"}
-                  </button>
-                </div>
-
-                {/* Vertical 9:16 Viewport */}
-                <div className="aspect-[9/16] max-h-[68vh] w-full overflow-hidden rounded-2xl bg-black">
-                  {renderPlayerBody(activeVideo)}
-                </div>
-
-                {/* Modal Footer */}
-                <div className="mt-3.5 flex items-center justify-between gap-3 px-1 text-[11px] text-blue-100/80">
-                  <span>{isEn ? "Short walkthrough by DarTech." : "الفيديو بالعامية المصرية."}</span>
-                  {(activeVideo.externalUrl || activeVideo.videoUrl) && (
-                    <a
-                      href={activeVideo.externalUrl || activeVideo.videoUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-medium text-white underline underline-offset-4 hover:text-[#9bc4ff]"
-                    >
-                      <span>{detectPlatformMeta(activeVideo.externalUrl || activeVideo.videoUrl, isEn).label}</span>
-                      {isEn ? <ArrowUpRight className="h-3 w-3" /> : <ArrowUpLeft className="h-3 w-3" />}
-                    </a>
-                  )}
-                </div>
-              </motion.div>
-            ) : (
-              <motion.div
-                initial={{ scale: 0.94, opacity: 0 }}
-                animate={{ scale: 1, opacity: 1 }}
-                exit={{ scale: 0.95, opacity: 0 }}
-                onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-4xl overflow-hidden rounded-[28px] border border-white/10 bg-[#071a38] p-4 text-white shadow-[0_32px_90px_rgba(0,0,0,0.6)] md:p-5"
-              >
-                <div className="mb-3.5 flex items-center justify-between gap-3 px-1">
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <Youtube className="h-5 w-5 shrink-0 text-[#FF0000]" />
-                    <span className="truncate text-sm font-bold text-white sm:text-base">
-                      {isEn ? activeVideo.titleEn || activeVideo.titleAr : activeVideo.titleAr}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveVideo(null)}
-                    className="shrink-0 rounded-full border border-white/40 bg-[#0d2854] px-4 py-1.5 text-xs font-semibold text-white ring-2 ring-[#2563eb]/65 ring-offset-2 ring-offset-[#071a38] transition hover:bg-[#153c7a]"
-                  >
-                    {isEn ? "Close" : "اقفل"}
-                  </button>
-                </div>
-
-                <div className="aspect-video w-full overflow-hidden rounded-2xl bg-black">
-                  {renderPlayerBody(activeVideo)}
-                </div>
-
-                <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-blue-100/80">
-                  <span>{activeVideo.descriptionAr || (isEn ? "Official PartFlow walkthrough" : "فيديو شرح رسمي من دار تيك")}</span>
-                  <div className="flex items-center gap-3">
-                    {(activeVideo.externalUrl || activeVideo.videoUrl) && (
-                      <a
-                        href={activeVideo.externalUrl || activeVideo.videoUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-medium text-white underline underline-offset-4 hover:text-[#9bc4ff]"
-                      >
-                        <span>{detectPlatformMeta(activeVideo.externalUrl || activeVideo.videoUrl, isEn).label}</span>
-                        {isEn ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowUpLeft className="h-3.5 w-3.5" />}
-                      </a>
-                    )}
-                    {onOpenDownload && (
+                    {/* Top Header with Ringed Close Pill */}
+                    <div className="mb-3 flex shrink-0 items-center justify-between gap-3 px-1">
+                      <span className="truncate text-xs font-bold text-white sm:text-sm">
+                        {isEn ? activeVideo.titleEn || activeVideo.titleAr : activeVideo.titleAr}
+                      </span>
                       <button
                         type="button"
-                        onClick={() => {
-                          setActiveVideo(null);
-                          onOpenDownload();
-                        }}
-                        className="rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-[#041430] transition hover:bg-[#b4d2ff]"
+                        onClick={() => setActiveVideo(null)}
+                        className="shrink-0 rounded-full border border-white/40 bg-[#122e59] px-3.5 py-1.5 text-xs font-semibold text-white ring-2 ring-[#2563eb]/60 ring-offset-2 ring-offset-[#0b1d38] transition hover:bg-[#1a417d]"
                       >
-                        {isEn ? "Try Free" : "جرّب مجانًا"}
+                        {isEn ? "Close" : "اقفل"}
                       </button>
-                    )}
-                  </div>
-                </div>
+                    </div>
+
+                    {/* Vertical 9:16 Viewport — Clamped to Mobile Screen */}
+                    <div className="mx-auto aspect-[9/16] max-h-[64dvh] w-full overflow-hidden rounded-2xl bg-black">
+                      {renderPlayerBody(activeVideo)}
+                    </div>
+
+                    {/* Modal Footer */}
+                    <div className="mt-3 flex shrink-0 items-center justify-between gap-3 px-1 text-[11px] text-blue-100/80">
+                      <span>{isEn ? "Short walkthrough by DarTech." : "الفيديو بالعامية المصرية."}</span>
+                      {(activeVideo.externalUrl || activeVideo.videoUrl) && (
+                        <a
+                          href={activeVideo.externalUrl || activeVideo.videoUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 font-medium text-white underline underline-offset-4 hover:text-[#9bc4ff]"
+                        >
+                          <span>{detectPlatformMeta(activeVideo.externalUrl || activeVideo.videoUrl, isEn).label}</span>
+                          {isEn ? <ArrowUpRight className="h-3 w-3" /> : <ArrowUpLeft className="h-3 w-3" />}
+                        </a>
+                      )}
+                    </div>
+                  </motion.div>
+                ) : (
+                  <motion.div
+                    initial={{ scale: 0.94, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0.95, opacity: 0 }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl flex-col overflow-hidden rounded-[24px] border border-white/12 bg-[#0b1d38] p-3.5 text-white shadow-[0_32px_90px_rgba(0,0,0,0.6)] sm:rounded-[28px] sm:p-5"
+                  >
+                    <div className="mb-3 flex shrink-0 items-center justify-between gap-3 px-1">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Youtube className="h-5 w-5 shrink-0 text-[#FF0000]" />
+                        <span className="truncate text-xs font-bold text-white sm:text-base">
+                          {isEn ? activeVideo.titleEn || activeVideo.titleAr : activeVideo.titleAr}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveVideo(null)}
+                        className="shrink-0 rounded-full border border-white/40 bg-[#122e59] px-3.5 py-1.5 text-xs font-semibold text-white ring-2 ring-[#2563eb]/60 ring-offset-2 ring-offset-[#0b1d38] transition hover:bg-[#1a417d]"
+                      >
+                        {isEn ? "Close" : "اقفل"}
+                      </button>
+                    </div>
+
+                    <div className="aspect-video max-h-[56dvh] w-full shrink-0 overflow-hidden rounded-2xl bg-black">
+                      {renderPlayerBody(activeVideo)}
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3 overflow-y-auto px-1 text-xs text-blue-100/80">
+                      <span className="leading-relaxed">
+                        {activeVideo.descriptionAr || (isEn ? "Official PartFlow walkthrough" : "فيديو شرح رسمي من دار تيك")}
+                      </span>
+                      <div className="flex shrink-0 items-center gap-3">
+                        {(activeVideo.externalUrl || activeVideo.videoUrl) && (
+                          <a
+                            href={activeVideo.externalUrl || activeVideo.videoUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 font-medium text-white underline underline-offset-4 hover:text-[#9bc4ff]"
+                          >
+                            <span>{detectPlatformMeta(activeVideo.externalUrl || activeVideo.videoUrl, isEn).label}</span>
+                            {isEn ? <ArrowUpRight className="h-3.5 w-3.5" /> : <ArrowUpLeft className="h-3.5 w-3.5" />}
+                          </a>
+                        )}
+                        {onOpenDownload && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveVideo(null);
+                              onOpenDownload();
+                            }}
+                            className="rounded-full bg-white px-4 py-1.5 text-xs font-semibold text-[#041430] transition hover:bg-[#b4d2ff]"
+                          >
+                            {isEn ? "Try Free" : "جرّب مجانًا"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
               </motion.div>
             )}
-          </motion.div>
+          </AnimatePresence>,
+          document.body,
         )}
-      </AnimatePresence>
     </div>
   );
 }

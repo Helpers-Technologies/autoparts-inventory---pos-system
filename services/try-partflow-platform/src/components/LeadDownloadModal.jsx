@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { Download, CheckCircle2, Copy, MessageCircle, Smartphone, X, ShieldCheck } from "lucide-react";
 
 const BUSINESS_TYPES = {
@@ -34,7 +35,21 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
     setBusinessType(businessList[0]);
   }, [lang]);
 
-  if (!open) return null;
+  useEffect(() => {
+    if (!open) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, onClose]);
+
+  if (!open || typeof document === "undefined") return null;
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -88,25 +103,25 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
   const inputClass =
     "w-full rounded-2xl border border-[#041430]/12 bg-white/65 px-3.5 py-2.5 text-sm text-[#041430] placeholder-[#6b7b94] outline-none backdrop-blur-md transition focus:border-[#0a4fd1] focus:bg-white/95 focus:ring-4 focus:ring-[#0a4fd1]/15";
 
-  return (
+  return createPortal(
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#041430]/35 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-[90] flex items-center justify-center overflow-y-auto overscroll-contain bg-[#0b192c]/55 p-3 backdrop-blur-md sm:p-4"
       dir={isEn ? "ltr" : "rtl"}
       role="dialog"
       aria-modal="true"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="dt-animate-in dt-liquid-modal relative w-full max-w-lg overflow-hidden rounded-[30px] text-[#041430]"
+        className="dt-animate-in dt-liquid-modal relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col overflow-hidden rounded-[26px] text-[#041430] sm:rounded-[30px]"
       >
         {/* Seamless Light Liquid Glass Header */}
-        <div className="relative z-10 flex items-center justify-between border-b border-[#041430]/10 px-6 py-5">
+        <div className="relative z-10 flex shrink-0 items-center justify-between border-b border-[#041430]/10 px-5 py-4 sm:px-6 sm:py-5">
           <div>
             <div className="font-latin text-[10px] font-semibold tracking-[0.14em] text-[#0a4fd1]">
               PARTFLOW · BY DARTECH
             </div>
-            <h3 className="mt-1 text-lg font-semibold tracking-tight text-[#041430]">
+            <h3 className="mt-1 text-base font-semibold tracking-tight text-[#041430] sm:text-lg">
               {result
                 ? isEn
                   ? "Your Trial Code & Download Are Ready"
@@ -119,14 +134,14 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
           <button
             type="button"
             onClick={onClose}
-            className="grid h-9 w-9 place-items-center rounded-full border border-[#041430]/12 bg-white/65 text-[#041430] backdrop-blur transition hover:bg-white"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-[#041430]/12 bg-white/65 text-[#041430] backdrop-blur transition hover:bg-white"
             aria-label={isEn ? "Close" : "إغلاق"}
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="relative z-10 p-6">
+        <div className="relative z-10 overflow-y-auto overscroll-contain p-5 sm:p-6">
           {!result ? (
             <form onSubmit={handleSubmit} className="space-y-4">
               {isMobile && (
@@ -369,6 +384,7 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

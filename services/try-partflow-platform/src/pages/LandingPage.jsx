@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Download,
@@ -223,6 +224,20 @@ export default function LandingPage() {
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!lightbox) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") setLightbox(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [lightbox]);
 
   return (
     <div id="top" className={`min-h-screen bg-white text-[#041430] ${isEn ? "font-latin" : ""}`} dir={isEn ? "ltr" : "rtl"}>
@@ -658,38 +673,51 @@ export default function LandingPage() {
         </div>
       </footer>
 
-      {/* Fullscreen Lightbox for Real Product Screenshots */}
-      <AnimatePresence>
-        {lightbox && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setLightbox(null)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[#041430]/90 p-4 backdrop-blur-md"
-          >
-            <motion.div
-              initial={{ scale: 0.94, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={{ scale: 0.95, opacity: 0 }}
-              onClick={(e) => e.stopPropagation()}
-              className="relative max-h-[92vh] w-full max-w-6xl overflow-hidden rounded-2xl border border-white/15 bg-[#0a0a0d] shadow-2xl"
-            >
-              <div className="flex items-center justify-between border-b border-white/10 px-5 py-3 text-white">
-                <span className="text-xs font-medium sm:text-sm">{lightbox.title}</span>
-                <button
-                  type="button"
-                  onClick={() => setLightbox(null)}
-                  className="grid h-8 w-8 place-items-center rounded-lg bg-white/10 text-white hover:bg-white/20"
+      {/* Fullscreen Lightbox for Real Product Screenshots (Portaled above all layers) */}
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {lightbox && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setLightbox(null)}
+                className="fixed inset-0 z-[90] flex items-center justify-center overscroll-contain bg-[#0b192c]/88 p-3 backdrop-blur-md sm:p-5"
+                dir={isEn ? "ltr" : "rtl"}
+                role="dialog"
+                aria-modal="true"
+              >
+                <motion.div
+                  initial={{ scale: 0.94, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.95, opacity: 0 }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#0a0a0d] shadow-2xl"
                 >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <img src={lightbox.src} alt={lightbox.title} decoding="async" className="max-h-[82vh] w-full bg-black object-contain" />
-            </motion.div>
-          </motion.div>
+                  <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-3 text-white sm:px-5">
+                    <span className="truncate text-xs font-medium sm:text-sm">{lightbox.title}</span>
+                    <button
+                      type="button"
+                      onClick={() => setLightbox(null)}
+                      className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/10 text-white hover:bg-white/20"
+                      aria-label={isEn ? "Close" : "إغلاق"}
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <img
+                    src={lightbox.src}
+                    alt={lightbox.title}
+                    decoding="async"
+                    className="max-h-[calc(100dvh-5.5rem)] w-full bg-black object-contain"
+                  />
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body,
         )}
-      </AnimatePresence>
 
       {/* Lead-Gated Download & Instant Trial Code Modal (lazy-loaded on click) */}
       {downloadOpen && (

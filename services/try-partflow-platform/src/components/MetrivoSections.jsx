@@ -209,17 +209,56 @@ export default function MetrivoSections({
   const isEn = lang === "en";
   const [boardTab, setBoardTab] = useState("pos");
   const [toggles, setToggles] = useState({ noNeg: true, encrypt: true, audit: false });
+  const [galleryActive, setGalleryActive] = useState(0);
   const galleryRef = useRef(null);
+  const boardTabsRef = useRef(null);
+  const touchStartRef = useRef(null);
+
+  const activeBoardIndex = Math.max(0, BOARD_TABS.findIndex((t) => t.id === boardTab));
+  const activeBoard = BOARD_TABS[activeBoardIndex] || BOARD_TABS[0];
+
+  const selectBoardByIndex = (nextIdx) => {
+    const wrapped = (nextIdx + BOARD_TABS.length) % BOARD_TABS.length;
+    setBoardTab(BOARD_TABS[wrapped].id);
+    const strip = boardTabsRef.current;
+    const btn = strip?.children?.[wrapped];
+    if (strip && btn && strip.scrollWidth > strip.clientWidth) {
+      const targetLeft = btn.offsetLeft - strip.clientWidth / 2 + btn.clientWidth / 2;
+      strip.scrollTo({ left: targetLeft, behavior: "smooth" });
+    }
+  };
+
+  const handleBoardTouchStart = (e) => {
+    if (!e.touches?.[0]) return;
+    touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  };
+
+  const handleBoardTouchEnd = (e) => {
+    if (!touchStartRef.current || !e.changedTouches?.[0]) return;
+    const dx = e.changedTouches[0].clientX - touchStartRef.current.x;
+    const dy = e.changedTouches[0].clientY - touchStartRef.current.y;
+    touchStartRef.current = null;
+    if (Math.abs(dx) < 38 || Math.abs(dx) < Math.abs(dy)) return;
+    // RTL: swipe right → next, swipe left → prev; LTR: swipe left → next
+    const forward = isEn ? dx < 0 : dx > 0;
+    selectBoardByIndex(activeBoardIndex + (forward ? 1 : -1));
+  };
 
   const scrollGallery = (dir) => {
     const el = galleryRef.current;
     if (!el) return;
-    const step = Math.max(280, Math.round(el.clientWidth * 0.78));
+    const step = Math.max(260, Math.round(el.clientWidth * 0.82));
     const delta = isEn ? dir * step : -dir * step;
     el.scrollBy({ left: delta, behavior: "smooth" });
   };
 
-  const activeBoard = BOARD_TABS.find((t) => t.id === boardTab) || BOARD_TABS[0];
+  const handleGalleryScroll = () => {
+    const el = galleryRef.current;
+    if (!el) return;
+    const maxScroll = Math.max(1, el.scrollWidth - el.clientWidth);
+    const ratio = Math.min(1, Math.max(0, Math.abs(el.scrollLeft) / maxScroll));
+    setGalleryActive(Math.round(ratio * (GALLERY_SCREENS.length - 1)));
+  };
 
   return (
     <>
@@ -364,6 +403,7 @@ export default function MetrivoSections({
 
             <div className="grid lg:grid-cols-12">
               <div
+                ref={boardTabsRef}
                 className={`flex gap-1.5 overflow-x-auto border-b border-[#e3e8f0] bg-[#fafbfd] p-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:col-span-3 lg:flex-col lg:gap-1 lg:border-b-0 ${
                   isEn ? "lg:border-r" : "lg:border-l"
                 }`}
@@ -374,7 +414,7 @@ export default function MetrivoSections({
                     <button
                       key={tab.id}
                       type="button"
-                      onClick={() => setBoardTab(tab.id)}
+                      onClick={() => selectBoardByIndex(idx)}
                       className={`flex shrink-0 items-center justify-between gap-2 rounded-xl px-3 py-2 text-[12px] font-medium transition ${
                         isEn ? "text-left" : "text-right"
                       } ${
@@ -396,14 +436,18 @@ export default function MetrivoSections({
                 })}
               </div>
 
-              <div className="relative flex items-center bg-[#f5f7fb] p-3 lg:col-span-9 md:p-5">
+              <div
+                className="relative flex flex-col justify-center bg-[#f5f7fb] p-3 lg:col-span-9 md:p-5"
+                onTouchStart={handleBoardTouchStart}
+                onTouchEnd={handleBoardTouchEnd}
+              >
                 <AnimatePresence mode="wait">
                   <motion.div
                     key={activeBoard.id}
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -6 }}
-                    transition={{ duration: 0.22 }}
+                    initial={{ opacity: 0, x: isEn ? 14 : -14 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: isEn ? -14 : 14 }}
+                    transition={{ duration: 0.2 }}
                     className="group relative overflow-hidden rounded-2xl border border-[#e3e8f0] bg-white shadow-sm"
                   >
                     <img
@@ -423,7 +467,7 @@ export default function MetrivoSections({
                       onClick={() =>
                         onOpenLightbox({ src: activeBoard.src, title: isEn ? activeBoard.labelEn : activeBoard.labelAr })
                       }
-                      className={`absolute bottom-3 inline-flex items-center gap-1.5 rounded-xl bg-[#041430]/85 px-3 py-1.5 text-[11px] font-medium text-white backdrop-blur transition hover:bg-[#0a4fd1] ${
+                      className={`absolute bottom-3 hidden items-center gap-1.5 rounded-xl bg-[#041430]/85 px-3 py-1.5 text-[11px] font-medium text-white backdrop-blur transition hover:bg-[#0a4fd1] lg:inline-flex ${
                         isEn ? "right-3" : "left-3"
                       }`}
                     >
@@ -432,6 +476,53 @@ export default function MetrivoSections({
                     </button>
                   </motion.div>
                 </AnimatePresence>
+
+                {/* Mobile Native-Style Swipe Controls & Zoom Bar (Unobstructed Screen) */}
+                <div className="mt-3 flex items-center justify-between gap-2 lg:hidden">
+                  <div className="flex items-center gap-1.5" dir="ltr">
+                    <button
+                      type="button"
+                      onClick={() => selectBoardByIndex(activeBoardIndex + (isEn ? -1 : 1))}
+                      aria-label={isEn ? "Previous screen" : "الشاشة التالية"}
+                      className="grid h-9 w-9 place-items-center rounded-full border border-[#dce3ee] bg-white text-[#041430] shadow-sm active:scale-95"
+                    >
+                      <ChevronLeft className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => selectBoardByIndex(activeBoardIndex + (isEn ? 1 : -1))}
+                      aria-label={isEn ? "Next screen" : "الشاشة السابقة"}
+                      className="grid h-9 w-9 place-items-center rounded-full border border-[#dce3ee] bg-white text-[#041430] shadow-sm active:scale-95"
+                    >
+                      <ChevronRight className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1" dir="ltr">
+                    {BOARD_TABS.map((t, i) => (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => selectBoardByIndex(i)}
+                        aria-label={isEn ? t.labelEn : t.labelAr}
+                        className={`h-1.5 rounded-full transition-all ${
+                          i === activeBoardIndex ? "w-5 bg-[#0f2a52]" : "w-1.5 bg-[#cbd5e1]"
+                        }`}
+                      />
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenLightbox({ src: activeBoard.src, title: isEn ? activeBoard.labelEn : activeBoard.labelAr })
+                    }
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#0f2a52] px-3 py-1.5 text-[11px] font-medium text-white shadow-sm active:scale-95"
+                  >
+                    <Maximize2 className="h-3 w-3" />
+                    {isEn ? "Zoom" : "كبّر"}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -657,7 +748,8 @@ export default function MetrivoSections({
 
           <div
             ref={galleryRef}
-            className="mt-8 grid snap-x snap-mandatory grid-flow-col grid-rows-1 auto-cols-[78%] gap-3 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:mt-10 sm:auto-cols-[46%] sm:gap-4 md:auto-cols-[31.5%] lg:auto-cols-[23.8%] lg:gap-5"
+            onScroll={handleGalleryScroll}
+            className="-mx-4 mt-7 grid snap-x snap-mandatory scroll-px-4 grid-flow-col grid-rows-1 auto-cols-[84%] gap-3 overflow-x-auto px-4 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:mx-0 sm:mt-10 sm:scroll-px-0 sm:auto-cols-[46%] sm:gap-4 sm:px-0 md:auto-cols-[31.5%] lg:auto-cols-[23.8%] lg:gap-5"
           >
             {GALLERY_SCREENS.map((item) => {
               const title = isEn ? item.titleEn : item.titleAr;
@@ -666,7 +758,7 @@ export default function MetrivoSections({
                   key={item.src}
                   type="button"
                   onClick={() => onOpenLightbox({ src: item.src, title })}
-                  className={`group snap-start overflow-hidden rounded-[16px] border border-[#e3e8f0] bg-white transition duration-300 hover:-translate-y-1 hover:shadow-[0_14px_34px_rgba(4,20,48,0.08)] sm:rounded-[20px] ${
+                  className={`group snap-center overflow-hidden rounded-[18px] border border-[#e3e8f0] bg-white shadow-[0_6px_20px_rgba(4,20,48,0.04)] transition duration-300 hover:-translate-y-1 hover:shadow-[0_14px_34px_rgba(4,20,48,0.08)] sm:snap-start sm:rounded-[20px] ${
                     isEn ? "text-left" : "text-right"
                   }`}
                 >
@@ -681,15 +773,27 @@ export default function MetrivoSections({
                       className="h-full w-full object-cover object-top transition duration-500 group-hover:scale-105"
                     />
                   </div>
-                  <div className="flex items-center justify-between gap-1.5 p-2.5 sm:gap-2 sm:p-3.5">
-                    <span className="truncate text-[11px] font-medium text-[#041430] sm:text-xs">{title}</span>
-                    <span className="hidden shrink-0 rounded-md bg-[#eef4ff] px-2 py-0.5 text-[10px] font-medium text-[#063a9e] sm:inline-block">
+                  <div className="flex items-center justify-between gap-2 p-3 sm:p-3.5">
+                    <span className="truncate text-xs font-medium text-[#041430]">{title}</span>
+                    <span className="shrink-0 rounded-md bg-[#eef4ff] px-2 py-0.5 text-[10px] font-medium text-[#063a9e]">
                       {item.tag}
                     </span>
                   </div>
                 </button>
               );
             })}
+          </div>
+
+          {/* Mobile Smooth Progress Dots for Gallery Slider */}
+          <div className="mt-3.5 flex items-center justify-center gap-1.5 sm:hidden" dir="ltr">
+            {GALLERY_SCREENS.map((item, i) => (
+              <span
+                key={item.src}
+                className={`h-1.5 rounded-full transition-all duration-200 ${
+                  i === galleryActive ? "w-5 bg-[#0f2a52]" : "w-1.5 bg-[#cbd5e1]"
+                }`}
+              />
+            ))}
           </div>
 
           <VideoShowcaseSection videos={videos} lang={lang} onOpenDownload={onOpenDownload} />
