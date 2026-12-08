@@ -1,113 +1,180 @@
 import React from "react";
-import { motion } from "framer-motion";
 import { Check } from "lucide-react";
 
-const CHAOS_LINES = [
-  { label: "الدفاتر", text: "فاتورة ورشة الأمل ضاعت؟ مين خد تيل الصني؟", y: 48 },
-  { label: "المخزون", text: "الرصيد طالع بالسالب تاني — السعر القديم كام؟", y: 112 },
-  { label: "الآجل", text: "كشف حساب الحرفيين متأخر 14 يوم بدون تذكير", y: 176 },
-  { label: "البدائل", text: "الأصلي خلصان — إيه البديل اللي يركب لإلنترا؟", y: 240 },
+/**
+ * Exact Metrivo Hero Curved Stream Centerpiece in DarTech Midnight Navy & Luminous Sky Blue.
+ * Uses pixel-based SVG <textPath startOffset> (guaranteed in Chromium/Safari/Firefox)
+ * so the 4 chaos streams spread wide across the right curves and the 1 laser-clean
+ * stream glows across the full left beam.
+ */
+const CHAOS_PATHS = [
+  {
+    id: "pf-chaos-1",
+    label: "الدفاتر",
+    labelX: 1365,
+    labelY: 32,
+    d: "M 700 182 C 920 182, 1100 56, 1395 50",
+    text: "فاتورة ورشة الأمل ضاعت؟ مين خد تيل الصني؟  •  فين دفتر الآجل؟",
+    startPx: 230,
+    endPx: 145,
+    dur: "14s",
+  },
+  {
+    id: "pf-chaos-2",
+    label: "المخزون",
+    labelX: 1365,
+    labelY: 110,
+    d: "M 700 182 C 930 182, 1110 130, 1395 126",
+    text: "الرصيد طالع بالسالب تاني — السعر القديم كام؟  •  المساعد خلص",
+    startPx: 255,
+    endPx: 165,
+    dur: "16s",
+  },
+  {
+    id: "pf-chaos-3",
+    label: "الآجل",
+    labelX: 1365,
+    labelY: 192,
+    d: "M 700 182 C 940 186, 1120 206, 1395 208",
+    text: "كشف حساب الحرفيين متأخر 14 يوم بدون تذكير  •  شيك المورد بكره",
+    startPx: 225,
+    endPx: 140,
+    dur: "15s",
+  },
+  {
+    id: "pf-chaos-4",
+    label: "البدائل",
+    labelX: 1365,
+    labelY: 264,
+    d: "M 700 182 C 930 198, 1115 274, 1395 280",
+    text: "الأصلي خلصان — إيه البديل اللي يركب لإلنترا؟  •  رقم OEM الكورولا",
+    startPx: 245,
+    endPx: 160,
+    dur: "17s",
+  },
 ];
 
 export default function MetrivoHeroStream() {
   return (
-    <div className="relative mx-auto mt-10 max-w-[1260px] select-none overflow-hidden pt-4">
-      {/* Top left / right labels matching Metrivo Hero (dir="ltr" aligns labels with SVG chaos-left -> clean-right) */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 px-4 text-[11px] font-semibold" dir="ltr">
-        <span className="inline-flex items-center gap-2 text-slate-300">
-          <span className="h-2 w-2 rounded-full bg-rose-400" />
+    <div className="relative mx-auto mt-8 w-full max-w-[1440px] select-none overflow-hidden pt-2">
+      {/* Side Status Labels — RTL natural: Before (Right) -> Center Hub -> After (Left) */}
+      <div className="mx-auto flex max-w-[1320px] items-center justify-between px-6 text-[11px] font-medium">
+        <span className="inline-flex items-center gap-2 text-slate-300/80">
+          <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
           قبل PartFlow
         </span>
-        <span
-          className="inline-flex items-center gap-1.5 rounded-full bg-[#7cb2ff] px-3.5 py-1 text-[11px] font-extrabold text-[#041430] shadow-[0_0_24px_rgba(124,178,255,0.45)]"
-          dir="rtl"
-        >
-          <Check className="h-3.5 w-3.5 stroke-[3]" />
-          منظّم تلقائيًا داخل PartFlow 11.0
+
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#9bc4ff] px-3.5 py-1 text-[11px] font-semibold text-[#041430] shadow-[0_0_32px_rgba(155,196,255,0.4)]">
+          <Check className="h-3.5 w-3.5 stroke-[2.5]" />
+          منظّم تلقائيًا
         </span>
-        <span className="inline-flex items-center gap-2 text-[#9cc4ff]">
+
+        <span className="inline-flex items-center gap-2 text-[#9bc4ff]">
           مع PartFlow
-          <span className="h-2 w-2 rounded-full bg-[#7cb2ff]" />
+          <span className="h-1.5 w-1.5 rounded-full bg-[#9bc4ff]" />
         </span>
       </div>
 
-      {/* SVG Chaos -> Hub -> Clean Single Line Visualization */}
-      <div className="relative h-[280px] w-full" dir="ltr">
-        <svg viewBox="0 0 1200 280" className="h-full w-full" preserveAspectRatio="xMidYMid meet">
+      {/* Curved Flowing SVG Canvas */}
+      <div className="relative h-[300px] w-full" dir="ltr">
+        <svg viewBox="0 0 1400 300" className="h-full w-full" preserveAspectRatio="xMidYMid slice">
           <defs>
-            <linearGradient id="dtCleanBeam" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#7cb2ff" stopOpacity="1" />
-              <stop offset="100%" stopColor="#0a4fd1" stopOpacity="0.25" />
+            <linearGradient id="dtCleanBeamLeft" x1="100%" y1="0%" x2="0%" y2="0%">
+              <stop offset="0%" stopColor="#9bc4ff" stopOpacity="1" />
+              <stop offset="65%" stopColor="#5a9cff" stopOpacity="0.72" />
+              <stop offset="100%" stopColor="#0a4fd1" stopOpacity="0.18" />
             </linearGradient>
-            <radialGradient id="dtHubGlow" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="#7cb2ff" stopOpacity="0.45" />
-              <stop offset="100%" stopColor="#7cb2ff" stopOpacity="0" />
+
+            <radialGradient id="dtHubHalo" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#9bc4ff" stopOpacity="0.42" />
+              <stop offset="55%" stopColor="#0a4fd1" stopOpacity="0.16" />
+              <stop offset="100%" stopColor="#041430" stopOpacity="0" />
             </radialGradient>
+
+            {/* Clean single output path (left-to-right so text stays upright) */}
+            <path id="pf-clean-beam" d="M 10 124 C 240 148, 460 182, 700 182" />
+
+            {CHAOS_PATHS.map((p) => (
+              <path key={p.id} id={p.id} d={p.d} />
+            ))}
           </defs>
 
-          {/* 4 Converging Chaos Paths */}
-          {CHAOS_LINES.map((line, i) => {
-            const pathD = `M 30 ${line.y} C 240 ${line.y}, 360 ${145 + (i - 1.5) * 14}, 600 145`;
-            return (
-              <g key={line.label}>
-                <path d={pathD} fill="none" stroke="rgba(148,176,220,0.22)" strokeWidth="1.5" />
-                <motion.circle
-                  r="3"
-                  fill="#9cc4ff"
-                  animate={{ opacity: [0.2, 0.9, 0.2] }}
-                  transition={{ duration: 2.6 + i * 0.4, repeat: Infinity }}
-                  cx={190 + i * 35}
-                  cy={line.y + (145 - line.y) * 0.28}
-                />
-                <foreignObject x="28" y={line.y - 24} width="410" height="30">
-                  <div
-                    xmlns="http://www.w3.org/1999/xhtml"
-                    dir="rtl"
-                    className="flex items-center justify-end gap-2 text-right font-sans text-[12px] text-slate-200/75"
-                  >
-                    <span className="truncate">{line.text}</span>
-                    <span className="shrink-0 rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold text-slate-300">
-                      {line.label}
-                    </span>
-                  </div>
-                </foreignObject>
-              </g>
-            );
-          })}
+          {/* 4 Converging Chaos Paths on the RIGHT with Real Curved Flowing <textPath> */}
+          {CHAOS_PATHS.map((p) => (
+            <g key={p.id}>
+              <use href={`#${p.id}`} fill="none" stroke="rgba(165, 194, 238, 0.2)" strokeWidth="1.25" />
 
-          {/* Single Laser-Clean Output Beam (Center Hub -> Right Edge) */}
-          <motion.path
-            d="M 600 145 C 780 145, 960 128, 1185 110"
-            fill="none"
-            stroke="url(#dtCleanBeam)"
-            strokeWidth="2.5"
-            initial={{ pathLength: 0.4, opacity: 0.7 }}
-            animate={{ pathLength: 1, opacity: 1 }}
-            transition={{ duration: 1.4, ease: "easeOut" }}
-          />
+              <text
+                x={p.labelX}
+                y={p.labelY}
+                textAnchor="end"
+                fill="rgba(176, 200, 236, 0.55)"
+                fontSize="11"
+                fontFamily="Alexandria, sans-serif"
+                fontWeight="500"
+              >
+                {p.label}
+              </text>
 
-          {/* Glowing Clean Stream Telemetry Pill (pure RTL foreignObject so Arabic + numbers never flip!) */}
-          <foreignObject x="655" y="96" width="525" height="36">
-            <div
-              xmlns="http://www.w3.org/1999/xhtml"
-              dir="rtl"
-              className="inline-flex items-center gap-2 rounded-full border border-[#7cb2ff]/30 bg-[#071f4a]/80 px-3.5 py-1 text-[12px] font-semibold text-[#dcebff] shadow-[0_0_20px_rgba(124,178,255,0.18)]"
-            >
-              <span className="text-[#7cb2ff]">✓</span>
-              <span>فاتورة #1042 نقدي · 490 ج.م ← تحديث المخزون والخزينة · بديل صني رف B-01</span>
-            </div>
-          </foreignObject>
+              <text
+                fill="rgba(220, 234, 252, 0.68)"
+                fontSize="12"
+                fontFamily="Alexandria, sans-serif"
+                fontWeight="400"
+                textAnchor="start"
+                dy="-7"
+              >
+                <textPath href={`#${p.id}`} startOffset={p.startPx}>
+                  {p.text}
+                  <animate
+                    attributeName="startOffset"
+                    values={`${p.startPx};${p.endPx};${p.startPx}`}
+                    dur={p.dur}
+                    repeatCount="indefinite"
+                  />
+                </textPath>
+              </text>
+            </g>
+          ))}
 
-          {/* Center Glowing Hub Aura */}
-          <circle cx="600" cy="145" r="62" fill="url(#dtHubGlow)" />
-          <circle cx="600" cy="145" r="34" fill="#7cb2ff" />
-          <circle cx="600" cy="145" r="44" fill="none" stroke="rgba(124,178,255,0.35)" strokeWidth="1" />
+          {/* Single Glowing Clean Output Beam on the LEFT */}
+          <use href="#pf-clean-beam" fill="none" stroke="url(#dtCleanBeamLeft)" strokeWidth="2.4" />
+          <use href="#pf-clean-beam" fill="none" stroke="#c6dfff" strokeWidth="6" opacity="0.12" />
+
+          {/* Clean Stream Flowing Text Curving Directly Along the Output Beam */}
+          <text
+            fill="#e6f1ff"
+            fontSize="12.5"
+            fontFamily="Alexandria, sans-serif"
+            fontWeight="500"
+            textAnchor="start"
+            dy="-10"
+          >
+            <textPath href="#pf-clean-beam" startOffset={115}>
+              ✓ فاتورة 1042 نقدي · 490 ج.م  ·  تحديث المخزون والخزينة  ·  بديل صني رف B-01 معتمد ✓
+              <animate
+                attributeName="startOffset"
+                values="155;75;155"
+                dur="15s"
+                repeatCount="indefinite"
+              />
+            </textPath>
+          </text>
+
+          {/* Center Glowing Hub Aura & Concentric Rings */}
+          <circle cx="700" cy="182" r="76" fill="url(#dtHubHalo)" />
+          <circle cx="700" cy="182" r="46" fill="none" stroke="rgba(155,196,255,0.25)" strokeWidth="1" />
+          <circle cx="700" cy="182" r="32" fill="#9bc4ff" />
+
+          {/* Clean Geometric Flow Node Icon Inside Center Circle */}
+          <g transform="translate(686, 168)" stroke="#041430" strokeWidth="2.2" strokeLinecap="round" fill="none">
+            <circle cx="6" cy="7" r="2.6" />
+            <circle cx="6" cy="21" r="2.6" />
+            <circle cx="22" cy="14" r="2.6" />
+            <path d="M 8.6 7 C 14 7, 14 14, 19.4 14" />
+            <path d="M 8.6 21 C 14 21, 14 14, 19.4 14" />
+          </g>
         </svg>
-
-        {/* Center DarTech / PartFlow Icon Overlay */}
-        <div className="pointer-events-none absolute left-1/2 top-[145px] grid h-14 w-14 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-[#7cb2ff] text-[#041430] shadow-[0_0_40px_rgba(124,178,255,0.55)]">
-          <span className="font-latin text-xl font-black">P</span>
-        </div>
       </div>
     </div>
   );
