@@ -286,7 +286,7 @@ export default function LandingPage() {
                 </span>
               ))}
             </div>
-            <span>30 فاتورة مجانية بدون كارت بنكي</span>
+            <span>تجربة مجانية بدون وقت محدد · ببيانات محل جاهزة أو بياناتك</span>
             <span className="text-white/25">|</span>
             <span className="inline-flex items-center gap-1 text-[#9bc4ff]">
               {[0, 1, 2, 3, 4].map((s) => (
