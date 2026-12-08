@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Download, CheckCircle2, Copy, MessageCircle, Smartphone, X, ShieldCheck } from "lucide-react";
+import { Download, CheckCircle2, Copy, MessageCircle, Smartphone, X } from "lucide-react";
 
 const BUSINESS_TYPES = {
   ar: ["قطع غيار ملاكي", "قطع غيار نقل وثقيل", "تاجر جملة / موزع"],
@@ -116,12 +116,12 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
         className="dt-animate-in dt-liquid-modal relative flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col overflow-hidden rounded-[26px] text-[#041430] sm:rounded-[30px]"
       >
         {/* Seamless Light Liquid Glass Header */}
-        <div className="relative z-10 flex shrink-0 items-center justify-between border-b border-[#041430]/10 px-5 py-4 sm:px-6 sm:py-5">
+        <div className="relative z-10 flex shrink-0 items-center justify-between border-b border-[#041430]/10 px-4 py-3 sm:px-5 sm:py-3.5">
           <div>
-            <div className="font-latin text-[10px] font-semibold tracking-[0.14em] text-[#0a4fd1]">
+            <div className="font-latin text-[9px] font-semibold tracking-[0.14em] text-[#0a4fd1]">
               PARTFLOW · BY DARTECH
             </div>
-            <h3 className="mt-1 text-base font-semibold tracking-tight text-[#041430] sm:text-lg">
+            <h3 className="mt-0.5 text-sm font-semibold tracking-tight text-[#041430] sm:text-[15px]">
               {result
                 ? isEn
                   ? "Your Trial Code & Download Are Ready"
@@ -134,14 +134,14 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
           <button
             type="button"
             onClick={onClose}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-[#041430]/12 bg-white/65 text-[#041430] backdrop-blur transition hover:bg-white"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-[#041430]/12 bg-white/65 text-[#041430] backdrop-blur transition hover:bg-white"
             aria-label={isEn ? "Close" : "إغلاق"}
           >
-            <X className="h-4 w-4" />
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        <div className="relative z-10 overflow-y-auto overscroll-contain p-5 sm:p-6">
+        <div className="relative z-10 overflow-y-auto overscroll-contain p-4 sm:p-5">
           {!result ? (
             <form onSubmit={handleSubmit} className="space-y-4">
               {isMobile && (
@@ -280,7 +280,7 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
               <button
                 type="submit"
                 disabled={submitting}
-                className="flex w-full items-center justify-center gap-2 rounded-full bg-[#041430] py-3.5 text-sm font-semibold text-white shadow-[0_14px_30px_rgba(4,20,48,0.22)] transition hover:bg-[#0a4fd1] disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-[#041430] py-3 text-sm font-semibold text-white shadow-[0_14px_30px_rgba(4,20,48,0.22)] transition hover:bg-[#0a4fd1] disabled:opacity-50"
               >
                 <Download className="h-4 w-4" />
                 {submitting
@@ -291,15 +291,6 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
                     ? "Get Trial Code & Download Link"
                     : "ابعتلي كود التجربة ورابط التحميل"}
               </button>
-
-              <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#47566c]">
-                <ShieldCheck className="h-4 w-4 text-[#0a4fd1]" />
-                <span>
-                  {isEn
-                    ? "Digitally signed Windows 10/11 build · Unlimited-time free trial"
-                    : "برنامج رسمي لويندوز 10 و11 · جرّب ببلاش من غير وقت محدد"}
-                </span>
-              </div>
             </form>
           ) : (
             <div className="space-y-4">
