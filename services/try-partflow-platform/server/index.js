@@ -24,6 +24,7 @@ import {
   matchRelevantVideos,
 } from "./knowledge-base.js";
 import { notifyNewLead } from "./notifier.js";
+import { cdnCompressionMiddleware, setHostingerCdnHeaders } from "./cdn-middleware.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.resolve(__dirname, "..", "dist");
@@ -83,8 +84,9 @@ export async function createApp(options = {}) {
 
   const app = express();
   app.set("trust proxy", 1);
-  app.use(helmet({ contentSecurityPolicy: false }));
+  app.use(helmet({ contentSecurityPolicy: false, crossOriginResourcePolicy: { policy: "cross-origin" } }));
   app.use(cors());
+  app.use(cdnCompressionMiddleware);
   app.use(express.json({ limit: "256kb" }));
 
   const adminSecret = process.env.ADMIN_SESSION_SECRET || "dev-only-change-in-hostinger-env";
@@ -377,6 +379,7 @@ export async function createApp(options = {}) {
   // ── 4. Public Video Library & Gemini Video-Aware AI Sales Chatbot ────
   app.get("/api/public/videos", async (_req, res) => {
     const videos = await db.listVideos(true);
+    res.setHeader("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
     res.json({ ok: true, videos });
   });
 
@@ -594,7 +597,62 @@ export async function createApp(options = {}) {
     return res.json({ ok: true });
   });
 
-  // ── 6. Serve Downloads & Built React Landing Page / Admin SPA ────────
+  // ── 5b. CDN-Optimized Media Upload Endpoint (Images WebP + MP4/WebM) ──
+  const UPLOADS_DIR = path.resolve(__dirname, "..", "data", "uploads");
+  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+
+  const ALLOWED_UPLOAD_MIME = {
+    "image/webp": "webp",
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "video/mp4": "mp4",
+    "video/webm": "webm",
+  };
+
+  app.post(
+    "/api/admin/upload-media",
+    requireAdmin,
+    express.raw({ type: Object.keys(ALLOWED_UPLOAD_MIME), limit: "25mb" }),
+    (req, res) => {
+      const mime = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
+      const ext = ALLOWED_UPLOAD_MIME[mime];
+      if (!ext) {
+        return res.status(400).json({ ok: false, message: "صيغة الملف غير مدعومة (WebP / JPG / PNG / MP4 / WebM فقط)" });
+      }
+      const buf = req.body;
+      if (!Buffer.isBuffer(buf) || buf.length === 0) {
+        return res.status(400).json({ ok: false, message: "الملف فارغ" });
+      }
+      const kind = mime.startsWith("video/") ? "vid" : "img";
+      const hash = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 14);
+      const filename = `${kind}-${hash}.${ext}`;
+      fs.writeFileSync(path.join(UPLOADS_DIR, filename), buf);
+
+      const cdnBase = String(process.env.CDN_BASE_URL || "").replace(/\/+$/, "");
+      const url = cdnBase ? `${cdnBase}/uploads/${filename}` : `/uploads/${filename}`;
+      return res.json({
+        ok: true,
+        url,
+        filename,
+        mime,
+        sizeBytes: buf.length,
+      });
+    },
+  );
+
+  // ── 6. Serve CDN-Cached Uploads, Downloads & Built React SPA ─────────
+  app.use(
+    "/uploads",
+    express.static(UPLOADS_DIR, {
+      etag: true,
+      lastModified: true,
+      maxAge: "365d",
+      immutable: true,
+      acceptRanges: true,
+      setHeaders: setHostingerCdnHeaders,
+    }),
+  );
+
   const PUBLIC_DOWNLOADS_DIR = path.resolve(__dirname, "..", "public", "downloads");
   if (fs.existsSync(PUBLIC_DOWNLOADS_DIR)) {
     app.use("/downloads", express.static(PUBLIC_DOWNLOADS_DIR));
@@ -603,9 +661,50 @@ export async function createApp(options = {}) {
     res.status(404).json({ ok: false, error: "installer_not_uploaded_yet" });
   });
   if (fs.existsSync(DIST_DIR)) {
-    app.use(express.static(DIST_DIR));
-    app.get("*", (_req, res) => {
-      res.sendFile(path.join(DIST_DIR, "index.html"));
+    app.use(
+      express.static(DIST_DIR, {
+        etag: true,
+        lastModified: true,
+        setHeaders: setHostingerCdnHeaders,
+      }),
+    );
+    app.get("*", (req, res) => {
+      res.setHeader("Cache-Control", "no-cache, must-revalidate");
+      const indexPath = path.join(DIST_DIR, "index.html");
+      if (req.path === "/en" || req.path.startsWith("/en/")) {
+        try {
+          const baseOrigin = String(process.env.PUBLIC_SITE_URL || "https://try-partflow.dartecheg.com").replace(/\/+$/, "");
+          const html = fs
+            .readFileSync(indexPath, "utf8")
+            .replace(/<html lang="ar" dir="rtl"/, '<html lang="en" dir="ltr"')
+            .replace(/<title>[^<]*<\/title>/, "<title>PartFlow by DarTech | Auto Parts, Under Control.</title>")
+            .replace(
+              /content="https:\/\/try-partflow\.dartecheg\.com\/brand\/og-preview\.jpg"/g,
+              `content="${baseOrigin}/brand/og-preview-en.jpg"`,
+            )
+            .replace(
+              /property="og:url" content="[^"]*"/,
+              `property="og:url" content="${baseOrigin}/en"`,
+            )
+            .replace(
+              /property="og:locale" content="ar_EG"/,
+              'property="og:locale" content="en_US"',
+            )
+            .replace(
+              /(property="og:title"|name="twitter:title") content="[^"]*"/g,
+              '$1 content="PartFlow by DarTech | Auto Parts, Under Control."',
+            )
+            .replace(
+              /(property="og:description"|name="twitter:description") content="[^"]*"/g,
+              '$1 content="Offline Windows operating system for auto-parts shops — fast barcode POS, 352+ car brands catalog, credit & checkbook tracking, and dead-stock alerts. Try free."',
+            );
+          res.type("html").send(html);
+          return;
+        } catch {
+          // Fall back to standard index.html
+        }
+      }
+      res.sendFile(indexPath);
     });
   }
 

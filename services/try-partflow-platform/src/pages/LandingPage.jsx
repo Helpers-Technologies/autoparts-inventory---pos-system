@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Download,
@@ -9,10 +9,11 @@ import {
   Star,
   Globe,
 } from "lucide-react";
-import LeadDownloadModal from "../components/LeadDownloadModal.jsx";
 import AiChatWidget from "../components/AiChatWidget.jsx";
 import MetrivoHeroStream from "../components/MetrivoHeroStream.jsx";
 import MetrivoSections, { SectionPill, MetrivoDividerFooter } from "../components/MetrivoSections.jsx";
+
+const LeadDownloadModal = lazy(() => import("../components/LeadDownloadModal.jsx"));
 
 const PLANS = [
   {
@@ -163,7 +164,6 @@ export default function LandingPage() {
   });
   const isEn = lang === "en";
 
-  const [preloaderDone, setPreloaderDone] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [lightbox, setLightbox] = useState(null);
   const [billing, setBilling] = useState("lifetime");
@@ -195,29 +195,26 @@ export default function LandingPage() {
   };
 
   useEffect(() => {
-    const timer = setTimeout(() => setPreloaderDone(true), 600);
-    return () => clearTimeout(timer);
-  }, []);
+    const darkIds = ["hero-section", "pricing"];
+    const elements = darkIds.map((id) => document.getElementById(id)).filter(Boolean);
+    if (elements.length === 0) return undefined;
 
-  useEffect(() => {
-    const updateNavSurface = () => {
-      const probeY = 48;
-      const darkIds = ["hero-section", "pricing"];
-      const isDark = darkIds.some((id) => {
-        const el = document.getElementById(id);
-        if (!el) return false;
-        const rect = el.getBoundingClientRect();
-        return rect.top <= probeY && rect.bottom >= probeY;
-      });
-      setNavOverDark(isDark);
-    };
-    updateNavSurface();
-    window.addEventListener("scroll", updateNavSurface, { passive: true });
-    window.addEventListener("resize", updateNavSurface, { passive: true });
-    return () => {
-      window.removeEventListener("scroll", updateNavSurface);
-      window.removeEventListener("resize", updateNavSurface);
-    };
+    if (typeof IntersectionObserver !== "undefined") {
+      const visible = new Set(["hero-section"]);
+      const observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) visible.add(entry.target.id);
+            else visible.delete(entry.target.id);
+          }
+          setNavOverDark(visible.size > 0);
+        },
+        { rootMargin: "-48px 0px -88% 0px", threshold: 0 },
+      );
+      elements.forEach((el) => observer.observe(el));
+      return () => observer.disconnect();
+    }
+    return undefined;
   }, []);
 
   useEffect(() => {
@@ -242,38 +239,6 @@ export default function LandingPage() {
 
   return (
     <div id="top" className={`min-h-screen bg-white text-[#041430] ${isEn ? "font-latin" : ""}`} dir={isEn ? "ltr" : "rtl"}>
-      {/* Metrivo Split-Line Preloader Curtain */}
-      <AnimatePresence>
-        {!preloaderDone && (
-          <motion.div
-            initial={{ opacity: 1 }}
-            exit={{ opacity: 0, transition: { duration: 0.35, ease: EASE } }}
-            className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#041430] px-6"
-          >
-            <div className="flex items-center gap-4">
-              <img
-                src="/brand/dartech-logo.svg"
-                alt="DarTech"
-                className="h-14 w-auto brightness-0 invert"
-                onError={(e) => {
-                  e.currentTarget.style.display = "none";
-                }}
-              />
-              <span className="h-8 w-px bg-white/25" />
-              <span className="font-latin text-2xl font-semibold tracking-tight text-white">PartFlow</span>
-            </div>
-            <div className="mt-5 h-[2px] w-48 overflow-hidden rounded-full bg-white/15">
-              <motion.div
-                initial={{ width: "0%" }}
-                animate={{ width: "100%" }}
-                transition={{ duration: 0.52, ease: EASE }}
-                className="h-full bg-[#9bc4ff]"
-              />
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
       {/* ADAPTIVE LIQUID GLASS (LIQUID OS) FLOATING NAVBAR */}
       <div className="fixed inset-x-0 top-3 z-40 px-3 sm:top-4 sm:px-4">
         <header
@@ -446,11 +411,13 @@ export default function LandingPage() {
       />
 
       {/* SECTION 07 — FULL-BLEED PHOTOGRAPHIC DARK PRICING */}
-      <section id="pricing" className="relative scroll-mt-20 overflow-hidden bg-[#041430] px-4 py-20 text-white sm:px-5 md:px-8 md:pb-36 md:pt-36">
+      <section id="pricing" className="dt-cv-section relative scroll-mt-20 overflow-hidden bg-[#041430] px-4 py-20 text-white sm:px-5 md:px-8 md:pb-36 md:pt-36">
         <img
-          src="/brand/pricing-backdrop.jpg"
+          src="/brand/pricing-backdrop.webp"
           alt=""
           aria-hidden="true"
+          loading="lazy"
+          decoding="async"
           className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-75"
         />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#041430]/70 via-[#041430]/50 to-[#041430]/80" />
@@ -579,7 +546,7 @@ export default function LandingPage() {
       </section>
 
       {/* SECTION 08 — CLEAN AIRY EDITORIAL FAQ */}
-      <section id="faq" className="scroll-mt-20 bg-white px-4 py-16 sm:px-5 md:px-8 md:py-28">
+      <section id="faq" className="dt-cv-section scroll-mt-20 bg-white px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[880px]">
           <div className="text-center">
             <SectionPill num="07" label={isEn ? "FAQ" : "أسئلة أصحاب المحلات"} />
@@ -736,14 +703,18 @@ export default function LandingPage() {
                   <X className="h-4 w-4" />
                 </button>
               </div>
-              <img src={lightbox.src} alt={lightbox.title} className="max-h-[82vh] w-full bg-black object-contain" />
+              <img src={lightbox.src} alt={lightbox.title} decoding="async" className="max-h-[82vh] w-full bg-black object-contain" />
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      {/* Lead-Gated Download & Instant Trial Code Modal */}
-      <LeadDownloadModal open={downloadOpen} onClose={() => setDownloadOpen(false)} lang={lang} />
+      {/* Lead-Gated Download & Instant Trial Code Modal (lazy-loaded on click) */}
+      {downloadOpen && (
+        <Suspense fallback={null}>
+          <LeadDownloadModal open={downloadOpen} onClose={() => setDownloadOpen(false)} lang={lang} />
+        </Suspense>
+      )}
 
       {/* Video-Aware Gemini + Groq Sales Closer AI Assistant */}
       <AiChatWidget onOpenDownload={() => setDownloadOpen(true)} lang={lang} />

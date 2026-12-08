@@ -108,7 +108,7 @@ export default function MetrivoHeroStream({ lang = "ar" }) {
           {mobileChaosCards.map((item) => (
             <div
               key={item.label}
-              className="rounded-xl border border-white/10 bg-white/[0.045] px-3 py-2.5 text-start backdrop-blur-sm"
+              className="rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5 text-start"
             >
               <div className="text-[10px] font-semibold text-[#9bc4ff]/80">{item.label}</div>
               <p className="mt-1 text-[11px] leading-snug text-slate-200/85">{item.text}</p>
@@ -143,7 +143,7 @@ export default function MetrivoHeroStream({ lang = "ar" }) {
           <span>{isEn ? "With PartFlow" : "مع PartFlow"}</span>
         </div>
 
-        <div className="rounded-2xl border border-[#9bc4ff]/35 bg-[#0a4fd1]/20 px-3.5 py-3 text-center text-[11.5px] font-medium leading-relaxed text-[#e6f1ff] shadow-[0_10px_28px_rgba(10,79,209,0.25)] backdrop-blur-md">
+        <div className="rounded-2xl border border-[#9bc4ff]/35 bg-[#0a4fd1]/25 px-3.5 py-3 text-center text-[11.5px] font-medium leading-relaxed text-[#e6f1ff] shadow-[0_8px_22px_rgba(10,79,209,0.22)]">
           {isEn
             ? "✓ Inv #1042 Cash · Stock & Drawer Synced · Sunny Alt Shelf B-01 ✓"
             : "✓ فاتورة 1042 كاش · المخزون والدرج اتظبطوا لوحدهم · بديل صني رف B-01 ✓"}

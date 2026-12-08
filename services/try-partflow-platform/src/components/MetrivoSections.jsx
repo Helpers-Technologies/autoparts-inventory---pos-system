@@ -134,6 +134,9 @@ function MetrivoTileMarquee({ lang }) {
           src={`/brands/${brand.slug}.svg`}
           alt={brand.name}
           loading="lazy"
+          decoding="async"
+          width={78}
+          height={36}
           className="h-8 w-auto max-w-[78px] object-contain opacity-35 transition duration-300 hover:scale-110 hover:opacity-85 md:h-9"
         />
       </div>
@@ -170,33 +173,33 @@ function MetrivoTileMarquee({ lang }) {
 }
 
 const BOARD_TABS = [
-  { id: "pos", labelAr: "نقطة البيع (الكاشير)", labelEn: "Fast POS", src: "/screens/pos.png", statAr: "34 فاتورة النهارده", statEn: "34 invoices today" },
-  { id: "catalog", labelAr: "كتالوج +352 ماركة", labelEn: "352+ Brand Catalog", src: "/screens/catalog.png", statAr: "+3,058 موديل", statEn: "3,058+ models" },
-  { id: "dashboard", labelAr: "لوحة الأرباح", labelEn: "Profit Dashboard", src: "/screens/dashboard.png", statAr: "مكسبك الصافي لحظة بلحظة", statEn: "Live net profit" },
-  { id: "inventory", labelAr: "المخزون والرفوف", labelEn: "Stock & Shelves", src: "/screens/inventory.png", statAr: "مفيش رصيد بالسالب", statEn: "Zero negative stock" },
-  { id: "branches", labelAr: "الفروع والتحويلات", labelEn: "Multi-Branch", src: "/screens/branches.png", statAr: "تحويل بضاعة بين الفروع", statEn: "Instant branch transfers" },
-  { id: "sales", labelAr: "فواتير المبيعات", labelEn: "Sales Invoices", src: "/screens/sales.png", statAr: "كاش · إنستاباي · آجل", statEn: "Cash · InstaPay · Credit" },
-  { id: "cashbox", labelAr: "الخزينة وتقفيل الدرج", labelEn: "Cashbox & Ledger", src: "/screens/cashbox.png", statAr: "رصيد الدرج قدامك", statEn: "Live drawer balance" },
-  { id: "dues", labelAr: "الأقساط والشيكات", labelEn: "Credit & Checks", src: "/screens/dues.png", statAr: "كشف حساب بضغطة", statEn: "Instant statements" },
-  { id: "customers", labelAr: "عملاء المحل والورش", labelEn: "Customers & Garages", src: "/screens/customers.png", statAr: "حسابات وحدود آجل", statEn: "Accounts & credit limits" },
-  { id: "reports", labelAr: "التقارير المالية", labelEn: "Financial Reports", src: "/screens/financial-reports.png", statAr: "مبيعات ومشتريات ومكسب", statEn: "Profit, sales & supply" },
-  { id: "migration", labelAr: "نقل البيانات وExcel", labelEn: "Data Migration", src: "/screens/migration.png", statAr: "نقل من السيستم القديم أو Excel", statEn: "Excel & legacy import" },
-  { id: "einvoicing", labelAr: "الفاتورة الإلكترونية", labelEn: "E-Invoicing", src: "/screens/einvoicing.png", statAr: "مصلحة الضرائب", statEn: "Tax Authority" },
+  { id: "pos", labelAr: "نقطة البيع (الكاشير)", labelEn: "Fast POS", src: "/screens/pos.webp", statAr: "34 فاتورة النهارده", statEn: "34 invoices today" },
+  { id: "catalog", labelAr: "كتالوج +352 ماركة", labelEn: "352+ Brand Catalog", src: "/screens/catalog.webp", statAr: "+3,058 موديل", statEn: "3,058+ models" },
+  { id: "dashboard", labelAr: "لوحة الأرباح", labelEn: "Profit Dashboard", src: "/screens/dashboard.webp", statAr: "مكسبك الصافي لحظة بلحظة", statEn: "Live net profit" },
+  { id: "inventory", labelAr: "المخزون والرفوف", labelEn: "Stock & Shelves", src: "/screens/inventory.webp", statAr: "مفيش رصيد بالسالب", statEn: "Zero negative stock" },
+  { id: "branches", labelAr: "الفروع والتحويلات", labelEn: "Multi-Branch", src: "/screens/branches.webp", statAr: "تحويل بضاعة بين الفروع", statEn: "Instant branch transfers" },
+  { id: "sales", labelAr: "فواتير المبيعات", labelEn: "Sales Invoices", src: "/screens/sales.webp", statAr: "كاش · إنستاباي · آجل", statEn: "Cash · InstaPay · Credit" },
+  { id: "cashbox", labelAr: "الخزينة وتقفيل الدرج", labelEn: "Cashbox & Ledger", src: "/screens/cashbox.webp", statAr: "رصيد الدرج قدامك", statEn: "Live drawer balance" },
+  { id: "dues", labelAr: "الأقساط والشيكات", labelEn: "Credit & Checks", src: "/screens/dues.webp", statAr: "كشف حساب بضغطة", statEn: "Instant statements" },
+  { id: "customers", labelAr: "عملاء المحل والورش", labelEn: "Customers & Garages", src: "/screens/customers.webp", statAr: "حسابات وحدود آجل", statEn: "Accounts & credit limits" },
+  { id: "reports", labelAr: "التقارير المالية", labelEn: "Financial Reports", src: "/screens/financial-reports.webp", statAr: "مبيعات ومشتريات ومكسب", statEn: "Profit, sales & supply" },
+  { id: "migration", labelAr: "نقل البيانات وExcel", labelEn: "Data Migration", src: "/screens/migration.webp", statAr: "نقل من السيستم القديم أو Excel", statEn: "Excel & legacy import" },
+  { id: "einvoicing", labelAr: "الفاتورة الإلكترونية", labelEn: "E-Invoicing", src: "/screens/einvoicing.webp", statAr: "مصلحة الضرائب", statEn: "Tax Authority" },
 ];
 
 const GALLERY_SCREENS = [
-  { titleAr: "نقطة البيع السريعة (POS)", titleEn: "Fast Cashier & POS", tag: "Starter", src: "/screens/pos.png" },
-  { titleAr: "كتالوج +352 ماركة سيارة", titleEn: "352+ Car Brand Catalog", tag: "Pro", src: "/screens/catalog.png" },
-  { titleAr: "الأرباح والمخزون الراكد", titleEn: "Net Profit & Dead Stock", tag: "Business", src: "/screens/dashboard.png" },
-  { titleAr: "المخزون وتعدد الوحدات", titleEn: "Multi-Unit Inventory", tag: "Starter", src: "/screens/inventory.png" },
-  { titleAr: "الفروع والتحويلات", titleEn: "Multi-Branch Transfers", tag: "Business", src: "/screens/branches.png" },
-  { titleAr: "فواتير المبيعات والتحصيل", titleEn: "Sales & Collections", tag: "Starter", src: "/screens/sales.png" },
-  { titleAr: "الخزينة وحركة النقدية", titleEn: "Cashbox & Cashflow", tag: "Starter", src: "/screens/cashbox.png" },
-  { titleAr: "الأقساط وحافظة الشيكات", titleEn: "Installments & Checkbook", tag: "Pro", src: "/screens/dues.png" },
-  { titleAr: "عملاء المحل والورش", titleEn: "Customers & Workshops", tag: "Starter", src: "/screens/customers.png" },
-  { titleAr: "التقارير المالية والربحية", titleEn: "Financial & Profit Reports", tag: "Pro", src: "/screens/financial-reports.png" },
-  { titleAr: "نقل البيانات من الأنظمة القديمة", titleEn: "Legacy & Excel Migration", tag: "Pro", src: "/screens/migration.png" },
-  { titleAr: "الفاتورة الإلكترونية ETA", titleEn: "ETA / ZATCA E-Invoicing", tag: "Business", src: "/screens/einvoicing.png" },
+  { titleAr: "نقطة البيع السريعة (POS)", titleEn: "Fast Cashier & POS", tag: "Starter", thumb: "/screens/thumbs/pos.webp", src: "/screens/pos.webp" },
+  { titleAr: "كتالوج +352 ماركة سيارة", titleEn: "352+ Car Brand Catalog", tag: "Pro", thumb: "/screens/thumbs/catalog.webp", src: "/screens/catalog.webp" },
+  { titleAr: "الأرباح والمخزون الراكد", titleEn: "Net Profit & Dead Stock", tag: "Business", thumb: "/screens/thumbs/dashboard.webp", src: "/screens/dashboard.webp" },
+  { titleAr: "المخزون وتعدد الوحدات", titleEn: "Multi-Unit Inventory", tag: "Starter", thumb: "/screens/thumbs/inventory.webp", src: "/screens/inventory.webp" },
+  { titleAr: "الفروع والتحويلات", titleEn: "Multi-Branch Transfers", tag: "Business", thumb: "/screens/thumbs/branches.webp", src: "/screens/branches.webp" },
+  { titleAr: "فواتير المبيعات والتحصيل", titleEn: "Sales & Collections", tag: "Starter", thumb: "/screens/thumbs/sales.webp", src: "/screens/sales.webp" },
+  { titleAr: "الخزينة وحركة النقدية", titleEn: "Cashbox & Cashflow", tag: "Starter", thumb: "/screens/thumbs/cashbox.webp", src: "/screens/cashbox.webp" },
+  { titleAr: "الأقساط وحافظة الشيكات", titleEn: "Installments & Checkbook", tag: "Pro", thumb: "/screens/thumbs/dues.webp", src: "/screens/dues.webp" },
+  { titleAr: "عملاء المحل والورش", titleEn: "Customers & Workshops", tag: "Starter", thumb: "/screens/thumbs/customers.webp", src: "/screens/customers.webp" },
+  { titleAr: "التقارير المالية والربحية", titleEn: "Financial & Profit Reports", tag: "Pro", thumb: "/screens/thumbs/financial-reports.webp", src: "/screens/financial-reports.webp" },
+  { titleAr: "نقل البيانات من الأنظمة القديمة", titleEn: "Legacy & Excel Migration", tag: "Pro", thumb: "/screens/thumbs/migration.webp", src: "/screens/migration.webp" },
+  { titleAr: "الفاتورة الإلكترونية ETA", titleEn: "ETA / ZATCA E-Invoicing", tag: "Business", thumb: "/screens/thumbs/einvoicing.webp", src: "/screens/einvoicing.webp" },
 ];
 
 export default function MetrivoSections({
@@ -304,7 +307,7 @@ export default function MetrivoSections({
       </section>
 
       {/* SECTION 02 — ONE CALM BOARD (REAL PRODUCT SCREENSHOTS) */}
-      <section id="board" className="scroll-mt-20 bg-gradient-to-b from-[#f7f9fc] via-[#f7f9fc] to-white px-4 py-16 sm:px-5 md:px-8 md:py-28">
+      <section id="board" className="dt-cv-section scroll-mt-20 bg-gradient-to-b from-[#f7f9fc] via-[#f7f9fc] to-white px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[1160px]">
           <div className="flex flex-wrap items-end justify-between gap-6">
             <div>
@@ -404,6 +407,10 @@ export default function MetrivoSections({
                     <img
                       src={activeBoard.src}
                       alt={isEn ? activeBoard.labelEn : activeBoard.labelAr}
+                      loading="lazy"
+                      decoding="async"
+                      width={1440}
+                      height={813}
                       className="h-auto w-full cursor-zoom-in object-cover"
                       onClick={() =>
                         onOpenLightbox({ src: activeBoard.src, title: isEn ? activeBoard.labelEn : activeBoard.labelAr })
@@ -430,7 +437,7 @@ export default function MetrivoSections({
       </section>
 
       {/* SECTION 03 — METRIVO CURVED RADIAL INTEGRATIONS HUB + 3 AIRY MICRO-UI CARDS */}
-      <section id="features" className="scroll-mt-20 bg-gradient-to-b from-[#f7f9fc] via-[#f7f9fc] to-white px-4 py-16 sm:px-5 md:px-8 md:py-28">
+      <section id="features" className="dt-cv-section scroll-mt-20 bg-gradient-to-b from-[#f7f9fc] via-[#f7f9fc] to-white px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[1160px]">
           <div className="mx-auto max-w-3xl text-center">
             <SectionPill num="03" label={isEn ? "Integrations & Gear" : "أجهزة محلك والربط"} />
@@ -612,7 +619,7 @@ export default function MetrivoSections({
       </section>
 
       {/* SECTION 05 — VERIFIED SAVINGS RECEIPT + INTERACTIVE ROI CALCULATOR */}
-      <section id="proof" className="bg-gradient-to-b from-white via-white to-[#f7f9fc] px-4 py-16 sm:px-5 md:px-8 md:py-28">
+      <section id="proof" className="dt-cv-section bg-gradient-to-b from-white via-white to-[#f7f9fc] px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[1160px]">
           <div className="grid items-center gap-12 lg:grid-cols-2">
             <div>
@@ -753,7 +760,7 @@ export default function MetrivoSections({
       </section>
 
       {/* SECTION 05 — REAL PRODUCT GALLERY + VIDEOS */}
-      <section className="bg-[#f7f9fc] px-4 py-16 sm:px-5 md:px-8 md:py-28">
+      <section className="dt-cv-section bg-[#f7f9fc] px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[1160px]">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
@@ -781,9 +788,12 @@ export default function MetrivoSections({
                 >
                   <div className="aspect-[16/10] overflow-hidden bg-[#f7f9fc]">
                     <img
-                      src={item.src}
+                      src={item.thumb}
                       alt={title}
                       loading="lazy"
+                      decoding="async"
+                      width={640}
+                      height={361}
                       className="h-full w-full object-cover object-top transition duration-500 group-hover:scale-105"
                     />
                   </div>

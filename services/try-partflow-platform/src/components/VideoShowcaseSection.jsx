@@ -3,14 +3,14 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ArrowUpLeft, ArrowUpRight, ChevronLeft, ChevronRight, Download, Play, Youtube } from "lucide-react";
 
 const FEATURE_FALLBACK_THUMB = {
-  overview: "/screens/dashboard.png",
-  pos: "/screens/pos.png",
-  vehicleCatalog: "/screens/catalog.png",
-  dataImport: "/screens/migration.png",
-  dues: "/screens/dues.png",
-  bostaIntegration: "/screens/einvoicing.png",
-  reports: "/screens/financial-reports.png",
-  mobileCompanion: "/screens/branches.png",
+  overview: "/screens/thumbs/dashboard.webp",
+  pos: "/screens/thumbs/pos.webp",
+  vehicleCatalog: "/screens/thumbs/catalog.webp",
+  dataImport: "/screens/thumbs/migration.webp",
+  dues: "/screens/thumbs/dues.webp",
+  bostaIntegration: "/screens/thumbs/einvoicing.webp",
+  reports: "/screens/thumbs/financial-reports.webp",
+  mobileCompanion: "/screens/thumbs/branches.webp",
 };
 
 function extractYoutubeId(url = "") {
@@ -47,10 +47,17 @@ function inferFormat(v) {
 }
 
 function resolveThumbnail(v) {
-  if (v?.thumbnailUrl) return v.thumbnailUrl;
+  const raw = String(v?.thumbnailUrl || "").trim();
+  if (raw) {
+    // Auto-upgrade any legacy DB `/screens/foo.png` path to lightweight WebP thumbnail
+    const legacyMatch = raw.match(/^\/screens\/([a-z0-9-]+)\.png$/i);
+    if (legacyMatch) return `/screens/thumbs/${legacyMatch[1]}.webp`;
+    return raw;
+  }
   const ytId = extractYoutubeId(v?.videoUrl || v?.externalUrl);
-  if (ytId) return `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`;
-  return FEATURE_FALLBACK_THUMB[v?.featureKey] || "/screens/dashboard.png";
+  // mqdefault.jpg (320x180, ~12KB) has native 16:9 framing (no black bars) and loads 3x faster on mobile
+  if (ytId) return `https://i.ytimg.com/vi/${ytId}/mqdefault.jpg`;
+  return FEATURE_FALLBACK_THUMB[v?.featureKey] || "/screens/thumbs/dashboard.webp";
 }
 
 function formatDuration(sec) {
@@ -146,6 +153,7 @@ export default function VideoShowcaseSection({ videos = [], lang = "ar", onOpenD
           controls
           autoPlay
           playsInline
+          preload="metadata"
           className="h-full w-full bg-black object-contain"
         />
       );
@@ -282,6 +290,9 @@ export default function VideoShowcaseSection({ videos = [], lang = "ar", onOpenD
                       src={thumb}
                       alt={title}
                       loading="lazy"
+                      decoding="async"
+                      width={360}
+                      height={202}
                       className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[#041430]/70 via-[#041430]/15 to-transparent transition group-hover:from-[#041430]/55" />
@@ -394,6 +405,9 @@ export default function VideoShowcaseSection({ videos = [], lang = "ar", onOpenD
                       src={thumb}
                       alt={title}
                       loading="lazy"
+                      decoding="async"
+                      width={320}
+                      height={533}
                       className="h-full w-full object-cover object-center transition duration-700 group-hover:scale-105"
                     />
                     {/* Signature Royal-Blue Studio Gradient Overlay */}
