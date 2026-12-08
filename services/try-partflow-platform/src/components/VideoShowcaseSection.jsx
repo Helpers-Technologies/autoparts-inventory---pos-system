@@ -221,10 +221,10 @@ export default function VideoShowcaseSection({ videos = [], lang = "ar", onOpenD
   };
 
   return (
-    <div className="mt-20">
+    <div className="mt-14 md:mt-20">
       {/* ── PART A: YOUTUBE-TEMPLATE HORIZONTAL SLIDER ─────────────────── */}
       {youtubeVideos.length > 0 && (
-        <div className="border-t border-[#e3e8f0] pt-16">
+        <div className="border-t border-[#e3e8f0] pt-12 md:pt-16">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <div className="inline-flex items-center gap-2 rounded-full border border-[#e3e8f0] bg-white py-1 px-2.5 text-[11px] font-medium text-[#041430]">
@@ -349,9 +349,9 @@ export default function VideoShowcaseSection({ videos = [], lang = "ar", onOpenD
 
       {/* ── PART B: STAGGERED 9:16 VERTICAL REELS SHOWCASE ─────────────── */}
       {reelVideos.length > 0 && (
-        <div className="mt-20 border-t border-[#e3e8f0] pt-16">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <h3 className="text-3xl font-bold tracking-[-0.02em] text-[#041430] sm:text-4xl">
+        <div className="mt-14 border-t border-[#e3e8f0] pt-12 md:mt-20 md:pt-16">
+          <div className="flex flex-wrap items-end justify-between gap-3 sm:gap-4">
+            <h3 className="text-2xl font-bold tracking-[-0.02em] text-[#041430] sm:text-4xl">
               {isEn ? (
                 <>
                   See it live <span className="text-[#0a4fd1]">before</span> you install
@@ -369,7 +369,7 @@ export default function VideoShowcaseSection({ videos = [], lang = "ar", onOpenD
             </p>
           </div>
 
-          <div className="mt-12 grid grid-cols-1 items-start gap-6 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-8 flex snap-x snap-mandatory gap-4 overflow-x-auto pb-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:mt-12 lg:grid lg:grid-cols-4 lg:items-start lg:gap-6 lg:overflow-visible lg:pb-0">
             {reelVideos.map((reel, idx) => {
               const title = isEn ? reel.titleEn || reel.titleAr : reel.titleAr;
               const thumb = resolveThumbnail(reel);
@@ -377,7 +377,12 @@ export default function VideoShowcaseSection({ videos = [], lang = "ar", onOpenD
               const platform = detectPlatformMeta(externalLink, isEn);
 
               return (
-                <div key={reel.id} className={`flex flex-col ${idx % 2 === 1 ? "lg:mt-10" : ""}`}>
+                <div
+                  key={reel.id}
+                  className={`flex w-[240px] shrink-0 snap-center flex-col sm:w-[260px] lg:w-auto ${
+                    idx % 2 === 1 ? "lg:mt-10" : ""
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={() => setActiveVideo({ ...reel, _resolvedFormat: "reel" })}

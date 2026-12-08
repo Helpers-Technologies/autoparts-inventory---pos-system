@@ -275,25 +275,25 @@ export default function LandingPage() {
       </AnimatePresence>
 
       {/* ADAPTIVE LIQUID GLASS (LIQUID OS) FLOATING NAVBAR */}
-      <div className="fixed inset-x-0 top-4 z-40 px-4">
+      <div className="fixed inset-x-0 top-3 z-40 px-3 sm:top-4 sm:px-4">
         <header
-          className={`mx-auto flex max-w-[1140px] items-center justify-between rounded-full px-5 py-2.5 transition-all duration-300 md:px-6 ${
+          className={`mx-auto flex max-w-[1140px] items-center justify-between rounded-full px-3.5 py-2 transition-all duration-300 sm:px-5 sm:py-2.5 md:px-6 ${
             navOverDark ? "dt-liquid-nav-dark text-white" : "dt-liquid-nav-light text-[#041430]"
           }`}
         >
-          <a href="#top" className="flex items-center gap-3">
+          <a href="#top" className="flex items-center gap-2 sm:gap-3">
             <img
               src="/brand/dartech-logo.svg"
               alt="DarTech"
-              className={`h-[30px] w-auto object-contain transition duration-300 ${
+              className={`h-[24px] w-auto object-contain transition duration-300 sm:h-[30px] ${
                 navOverDark ? "brightness-0 invert" : ""
               }`}
               onError={(e) => {
                 e.currentTarget.style.display = "none";
               }}
             />
-            <span className={`h-4 w-px transition ${navOverDark ? "bg-white/25" : "bg-[#041430]/15"}`} />
-            <span className="font-latin text-sm font-semibold tracking-tight">PartFlow</span>
+            <span className={`h-3.5 w-px transition sm:h-4 ${navOverDark ? "bg-white/25" : "bg-[#041430]/15"}`} />
+            <span className="font-latin text-xs font-semibold tracking-tight sm:text-sm">PartFlow</span>
           </a>
 
           <nav
@@ -315,11 +315,11 @@ export default function LandingPage() {
             </a>
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={toggleLang}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-semibold transition ${
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold transition sm:gap-1.5 sm:px-3 ${
                 navOverDark
                   ? "border-white/20 bg-white/10 text-blue-100 hover:bg-white/20 hover:text-white"
                   : "border-[#041430]/15 bg-white/60 text-[#041430] hover:bg-white"
@@ -332,7 +332,7 @@ export default function LandingPage() {
             <button
               type="button"
               onClick={() => setDownloadOpen(true)}
-              className={`rounded-full px-4 py-2 text-xs font-semibold transition ${
+              className={`rounded-full px-3 py-1.5 text-[11px] font-semibold transition sm:px-4 sm:py-2 sm:text-xs ${
                 navOverDark
                   ? "bg-white/95 text-[#041430] shadow-[0_6px_20px_rgba(0,0,0,0.22)] hover:bg-[#b4d2ff]"
                   : "bg-[#041430] text-white shadow-[0_6px_18px_rgba(4,20,48,0.18)] hover:bg-[#0a4fd1]"
@@ -347,14 +347,14 @@ export default function LandingPage() {
       {/* FULL-BLEED VELVETY MATTE DARTECH MIDNIGHT HERO */}
       <section
         id="hero-section"
-        className="dt-velvet-hero relative flex min-h-screen flex-col justify-between overflow-hidden pb-12 pt-28 text-center text-white md:pb-16 md:pt-32"
+        className="dt-velvet-hero relative flex flex-col justify-between overflow-hidden pb-12 pt-24 text-center text-white md:min-h-screen md:pb-16 md:pt-32"
       >
-        <div className="mx-auto max-w-[1040px] px-5">
+        <div className="mx-auto max-w-[1040px] px-4 sm:px-5">
           <motion.h1
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.55, delay: 0.06, ease: EASE }}
-            className={`mt-4 text-4xl font-medium leading-[1.12] tracking-[-0.03em] text-white sm:text-5xl ${
+            className={`mt-2 text-[28px] font-medium leading-[1.18] tracking-[-0.025em] text-white sm:mt-4 sm:text-5xl ${
               isEn ? "md:whitespace-nowrap md:text-[64px]" : "md:text-[72px]"
             }`}
           >
@@ -365,7 +365,7 @@ export default function LandingPage() {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.55, delay: 0.12, ease: EASE }}
-            className="mx-auto mt-5 max-w-xl text-sm leading-relaxed text-slate-300/90 sm:text-base"
+            className="mx-auto mt-4 max-w-xl text-[13.5px] leading-[1.75] text-slate-300/90 sm:mt-5 sm:text-base sm:leading-relaxed"
           >
             {isEn
               ? "One OS for your entire auto-parts business — expose dead stock, protect every credit pound, and scale offline."
@@ -376,42 +376,50 @@ export default function LandingPage() {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.55, delay: 0.16, ease: EASE }}
-            className="mt-8 flex flex-wrap items-center justify-center gap-3"
+            className="mt-6 flex flex-wrap items-center justify-center gap-2.5 sm:mt-8 sm:gap-3"
           >
             <button
               type="button"
               onClick={() => setDownloadOpen(true)}
-              className="rounded-xl bg-white px-6 py-3 text-xs font-semibold text-[#041430] shadow-[0_10px_30px_rgba(0,0,0,0.22)] transition hover:bg-[#e8f1ff]"
+              className="rounded-xl bg-white px-5 py-3 text-xs font-semibold text-[#041430] shadow-[0_10px_30px_rgba(0,0,0,0.22)] transition hover:bg-[#e8f1ff] sm:px-6"
             >
               {isEn ? "Start Free Trial" : "ابدأ التجربة المجانية"}
             </button>
             <a
               href="#board"
-              className="rounded-xl border border-white/20 bg-white/[0.06] px-6 py-3 text-xs font-medium text-white transition hover:bg-white/12"
+              className="rounded-xl border border-white/20 bg-white/[0.06] px-5 py-3 text-xs font-medium text-white transition hover:bg-white/12 sm:px-6"
             >
               {isEn ? "See Real Screens" : "شوف شاشات البرنامج"}
             </a>
           </motion.div>
 
-          <div className="mt-7 flex flex-wrap items-center justify-center gap-3 text-[11px] text-slate-300/80">
-            <div className={`flex -space-x-2 ${isEn ? "" : "space-x-reverse"}`}>
-              {(isEn ? ["A", "M", "K", "S"] : ["أ", "م", "ك", "س"]).map((ch, idx) => (
-                <span
-                  key={ch}
-                  className="grid h-6 w-6 place-items-center rounded-full border border-[#041430] text-[10px] font-semibold text-[#041430]"
-                  style={{ backgroundColor: ["#9bc4ff", "#c5ddff", "#7cb2ff", "#dbeaff"][idx] }}
-                >
-                  {ch}
-                </span>
-              ))}
+          <div className="mt-6 flex flex-col items-center justify-center gap-2 text-[11px] text-slate-300/80 sm:mt-7 sm:flex-row sm:flex-wrap sm:gap-3">
+            <div className="flex items-center gap-2">
+              <div className={`flex -space-x-2 ${isEn ? "" : "space-x-reverse"}`}>
+                {(isEn ? ["A", "M", "K", "S"] : ["أ", "م", "ك", "س"]).map((ch, idx) => (
+                  <span
+                    key={ch}
+                    className="grid h-6 w-6 place-items-center rounded-full border border-[#041430] text-[10px] font-semibold text-[#041430]"
+                    style={{ backgroundColor: ["#9bc4ff", "#c5ddff", "#7cb2ff", "#dbeaff"][idx] }}
+                  >
+                    {ch}
+                  </span>
+                ))}
+              </div>
+              <span className="inline-flex items-center gap-1 text-[#9bc4ff] sm:hidden">
+                {[0, 1, 2, 3, 4].map((s) => (
+                  <Star key={s} className="h-3 w-3 fill-[#9bc4ff] text-[#9bc4ff]" />
+                ))}
+                <span className="mx-1 font-latin text-slate-200">4.9</span>
+              </span>
             </div>
-            <span>
+            <span className="px-2">
               {isEn
                 ? "Unlimited-time free trial · Ready sample store or your real data"
                 : "جرّب ببلاش من غير مدة محددة · ببيانات محل جاهزة أو بياناتك"}
             </span>
-            <span className="text-white/25">|</span>
-            <span className="inline-flex items-center gap-1 text-[#9bc4ff]">
+            <span className="hidden text-white/25 sm:inline">|</span>
+            <span className="hidden items-center gap-1 text-[#9bc4ff] sm:inline-flex">
               {[0, 1, 2, 3, 4].map((s) => (
                 <Star key={s} className="h-3 w-3 fill-[#9bc4ff] text-[#9bc4ff]" />
               ))}
@@ -438,7 +446,7 @@ export default function LandingPage() {
       />
 
       {/* SECTION 07 — FULL-BLEED PHOTOGRAPHIC DARK PRICING */}
-      <section id="pricing" className="relative scroll-mt-20 overflow-hidden bg-[#041430] px-5 pb-36 pt-36 text-white md:px-8">
+      <section id="pricing" className="relative scroll-mt-20 overflow-hidden bg-[#041430] px-4 py-20 text-white sm:px-5 md:px-8 md:pb-36 md:pt-36">
         <img
           src="/brand/pricing-backdrop.jpg"
           alt=""
@@ -571,7 +579,7 @@ export default function LandingPage() {
       </section>
 
       {/* SECTION 08 — CLEAN AIRY EDITORIAL FAQ */}
-      <section id="faq" className="scroll-mt-20 bg-white px-5 py-28 md:px-8">
+      <section id="faq" className="scroll-mt-20 bg-white px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[880px]">
           <div className="text-center">
             <SectionPill num="07" label={isEn ? "FAQ" : "أسئلة أصحاب المحلات"} />
@@ -625,9 +633,9 @@ export default function LandingPage() {
       </section>
 
       {/* CLOSING VELVETY CTA BAND */}
-      <section className="bg-gradient-to-b from-white via-[#f5f7fb] to-[#0a0a0d] px-5 py-24 md:px-8">
-        <div className="dt-velvet-hero mx-auto max-w-[1140px] overflow-hidden rounded-[28px] p-10 text-center text-white md:p-16">
-          <h2 className="mx-auto max-w-4xl text-3xl font-medium leading-tight tracking-[-0.03em] sm:text-5xl md:whitespace-nowrap">
+      <section className="bg-gradient-to-b from-white via-[#f5f7fb] to-[#0a0a0d] px-4 py-14 sm:px-5 md:px-8 md:py-24">
+        <div className="dt-velvet-hero mx-auto max-w-[1140px] overflow-hidden rounded-[26px] px-6 py-10 text-center text-white sm:rounded-[28px] md:p-16">
+          <h2 className="mx-auto max-w-4xl text-[26px] font-medium leading-[1.25] tracking-[-0.025em] sm:text-4xl md:whitespace-nowrap md:text-5xl">
             {isEn ? "Try PartFlow in your shop today." : "جرّب PartFlow على جهازك النهارده."}
           </h2>
           <p className="mx-auto mt-4 max-w-lg text-sm text-slate-300/85">
@@ -658,7 +666,7 @@ export default function LandingPage() {
       </section>
 
       {/* DARTECH OBSIDIAN FOOTER (#0a0a0d) */}
-      <footer className="bg-[#0a0a0d] px-5 py-14 text-slate-400 md:px-8">
+      <footer className="bg-[#0a0a0d] px-5 pb-20 pt-12 text-slate-400 md:px-8 md:py-14">
         <div className="mx-auto flex max-w-[1140px] flex-col items-start justify-between gap-8 border-b border-white/10 pb-10 md:flex-row md:items-center">
           <div>
             <div className="flex items-center gap-3.5">

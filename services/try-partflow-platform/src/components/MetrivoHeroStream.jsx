@@ -81,24 +81,92 @@ const CHAOS_PATHS_EN = [
 export default function MetrivoHeroStream({ lang = "ar" }) {
   const isEn = lang === "en";
   const chaosPaths = isEn ? CHAOS_PATHS_EN : CHAOS_PATHS_AR;
+  const mobileChaosCards = isEn
+    ? [
+        { label: "Ledgers", text: "Lost invoice? Where's the credit book?" },
+        { label: "Stock", text: "Negative stock again — old cost?" },
+        { label: "Credit", text: "Overdue 14 days — supplier check due" },
+        { label: "Alts", text: "OEM out — what fits Elantra MD?" },
+      ]
+    : [
+        { label: "الحسابات", text: "فاتورة الورشة فين؟ مين خد تيل الصني؟" },
+        { label: "المخزون", text: "الرصيد بالسالب تاني — السعر القديم كام؟" },
+        { label: "الآجل", text: "حساب متأخر 14 يوم وشيك المورد بكره" },
+        { label: "البدائل", text: "الأصلي خلصان — إيه البديل لإلنترا؟" },
+      ];
 
   return (
-    <div className="relative mx-auto mt-2 w-full max-w-[1440px] select-none overflow-hidden pt-1">
-      {/* Side Status Labels */}
-      <div className="mx-auto flex max-w-[1320px] items-center justify-between px-6 text-[11px] font-medium">
-        <span className="inline-flex items-center gap-2 text-slate-300/80">
+    <div className="relative mx-auto mt-6 w-full max-w-[1440px] select-none overflow-hidden md:mt-2 md:pt-1">
+      {/* ── MOBILE DEDICATED VERTICAL FLOW (ZERO CLIPPING ON PHONES) ──── */}
+      <div className="px-4 pb-2 md:hidden" dir={isEn ? "ltr" : "rtl"}>
+        <div className="mb-2.5 flex items-center justify-center gap-2 text-[11px] font-medium text-slate-300/85">
           <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
-          {isEn ? "Before PartFlow" : "قبل PartFlow"}
-        </span>
+          <span>{isEn ? "Before PartFlow" : "قبل PartFlow"}</span>
+        </div>
 
-        <span className="inline-flex items-center gap-2 text-[#9bc4ff]">
-          {isEn ? "With PartFlow" : "مع PartFlow"}
+        <div className="grid grid-cols-2 gap-2">
+          {mobileChaosCards.map((item) => (
+            <div
+              key={item.label}
+              className="rounded-xl border border-white/10 bg-white/[0.045] px-3 py-2.5 text-start backdrop-blur-sm"
+            >
+              <div className="text-[10px] font-semibold text-[#9bc4ff]/80">{item.label}</div>
+              <p className="mt-1 text-[11px] leading-snug text-slate-200/85">{item.text}</p>
+            </div>
+          ))}
+        </div>
+
+        {/* Converging Vertical Connector Lines → Center Glowing Orb */}
+        <div className="relative mx-auto flex flex-col items-center">
+          <svg viewBox="0 0 280 56" className="h-12 w-full max-w-[280px]" aria-hidden="true">
+            <path d="M 35 0 C 35 32, 140 24, 140 56" fill="none" stroke="rgba(165,194,238,0.28)" strokeWidth="1.2" />
+            <path d="M 105 0 C 105 28, 140 26, 140 56" fill="none" stroke="rgba(165,194,238,0.28)" strokeWidth="1.2" />
+            <path d="M 175 0 C 175 28, 140 26, 140 56" fill="none" stroke="rgba(165,194,238,0.28)" strokeWidth="1.2" />
+            <path d="M 245 0 C 245 32, 140 24, 140 56" fill="none" stroke="rgba(165,194,238,0.28)" strokeWidth="1.2" />
+          </svg>
+
+          <div className="relative -my-2 grid h-14 w-14 place-items-center rounded-full bg-[#9bc4ff] shadow-[0_0_34px_rgba(155,196,255,0.45)] ring-8 ring-[#9bc4ff]/15">
+            <svg viewBox="0 0 28 28" className="h-6 w-6 rotate-90" stroke="#041430" strokeWidth="2.2" strokeLinecap="round" fill="none">
+              <circle cx="6" cy="7" r="2.6" />
+              <circle cx="6" cy="21" r="2.6" />
+              <circle cx="22" cy="14" r="2.6" />
+              <path d="M 8.6 7 C 14 7, 14 14, 19.4 14" />
+              <path d="M 8.6 21 C 14 21, 14 14, 19.4 14" />
+            </svg>
+          </div>
+
+          <div className="h-7 w-[2px] bg-gradient-to-b from-[#9bc4ff] via-[#5a9cff] to-[#0a4fd1]/50" />
+        </div>
+
+        <div className="mb-2 flex items-center justify-center gap-2 text-[11px] font-medium text-[#9bc4ff]">
           <span className="h-1.5 w-1.5 rounded-full bg-[#9bc4ff]" />
-        </span>
+          <span>{isEn ? "With PartFlow" : "مع PartFlow"}</span>
+        </div>
+
+        <div className="rounded-2xl border border-[#9bc4ff]/35 bg-[#0a4fd1]/20 px-3.5 py-3 text-center text-[11.5px] font-medium leading-relaxed text-[#e6f1ff] shadow-[0_10px_28px_rgba(10,79,209,0.25)] backdrop-blur-md">
+          {isEn
+            ? "✓ Inv #1042 Cash · Stock & Drawer Synced · Sunny Alt Shelf B-01 ✓"
+            : "✓ فاتورة 1042 كاش · المخزون والدرج اتظبطوا لوحدهم · بديل صني رف B-01 ✓"}
+        </div>
       </div>
 
-      {/* Curved Flowing SVG Canvas */}
-      <div className="relative -mt-2 h-[285px] w-full" dir="ltr">
+      {/* ── DESKTOP CURVED FLOWING <textPath> SVG CANVAS ──────────────── */}
+      <div className="hidden md:block">
+        {/* Side Status Labels */}
+        <div className="mx-auto flex max-w-[1320px] items-center justify-between px-6 text-[11px] font-medium">
+          <span className="inline-flex items-center gap-2 text-slate-300/80">
+            <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+            {isEn ? "Before PartFlow" : "قبل PartFlow"}
+          </span>
+
+          <span className="inline-flex items-center gap-2 text-[#9bc4ff]">
+            {isEn ? "With PartFlow" : "مع PartFlow"}
+            <span className="h-1.5 w-1.5 rounded-full bg-[#9bc4ff]" />
+          </span>
+        </div>
+
+        {/* Curved Flowing SVG Canvas */}
+        <div className="relative -mt-2 h-[285px] w-full" dir="ltr">
         <svg viewBox="0 0 1400 285" className="h-full w-full" preserveAspectRatio="xMidYMid slice">
           <defs>
             <linearGradient
@@ -213,6 +281,7 @@ export default function MetrivoHeroStream({ lang = "ar" }) {
             <path d="M 8.6 21 C 14 21, 14 14, 19.4 14" />
           </g>
         </svg>
+        </div>
       </div>
     </div>
   );

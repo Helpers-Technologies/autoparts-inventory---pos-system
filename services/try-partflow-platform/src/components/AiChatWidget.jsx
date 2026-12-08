@@ -143,19 +143,19 @@ export default function AiChatWidget({ onOpenDownload, lang = "ar" }) {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className={`fixed bottom-5 z-40 flex items-center gap-2.5 rounded-full border border-white/35 bg-[#0a4fd1]/85 px-5 py-3.5 text-xs font-semibold text-white shadow-[0_16px_42px_rgba(4,20,48,0.35),inset_0_1.5px_0_rgba(255,255,255,0.45)] backdrop-blur-xl transition hover:-translate-y-0.5 hover:bg-[#0a4fd1] ${
-            isEn ? "right-5" : "left-5"
+          className={`fixed bottom-3.5 z-40 flex items-center gap-2 rounded-full border border-white/35 bg-[#0a4fd1]/90 px-3.5 py-2.5 text-[11px] font-semibold text-white shadow-[0_14px_34px_rgba(4,20,48,0.35),inset_0_1.5px_0_rgba(255,255,255,0.45)] backdrop-blur-xl transition hover:-translate-y-0.5 hover:bg-[#0a4fd1] sm:bottom-5 sm:gap-2.5 sm:px-5 sm:py-3.5 sm:text-xs ${
+            isEn ? "right-3.5 sm:right-5" : "left-3.5 sm:left-5"
           }`}
         >
-          <Sparkles className="h-4 w-4 text-[#b4d2ff]" />
+          <Sparkles className="h-3.5 w-3.5 text-[#b4d2ff] sm:h-4 sm:w-4" />
           <span>{isEn ? "Ask PartFlow" : "اسأل PartFlow"}</span>
         </button>
       )}
 
       {open && (
         <div
-          className={`dt-animate-in dt-liquid-modal fixed bottom-4 z-50 flex h-[545px] w-[390px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[28px] text-[#041430] ${
-            isEn ? "right-4" : "left-4"
+          className={`dt-animate-in dt-liquid-modal fixed bottom-3 z-50 flex h-[min(545px,calc(100dvh-5.5rem))] w-[390px] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-[26px] text-[#041430] sm:bottom-4 sm:max-w-[calc(100vw-2rem)] sm:rounded-[28px] ${
+            isEn ? "right-3 sm:right-4" : "left-3 sm:left-4"
           }`}
           dir={isEn ? "ltr" : "rtl"}
         >

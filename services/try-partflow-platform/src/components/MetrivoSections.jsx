@@ -221,7 +221,7 @@ export default function MetrivoSections({
       <MetrivoTileMarquee lang={lang} />
 
       {/* SECTION 01 — PURE EDITORIAL TWO-TONE STATEMENT + 4 EQUALIZER KPI COLUMNS */}
-      <section className="bg-gradient-to-b from-white via-white to-[#f7f9fc] px-5 py-28 md:px-8">
+      <section className="bg-gradient-to-b from-white via-white to-[#f7f9fc] px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[1120px]">
           <div className="inline-flex items-center gap-2.5 rounded-full border border-[#dce3ee] bg-[#f8fafd] py-1.5 px-2.5 text-xs font-medium text-[#041430] shadow-[0_2px_10px_rgba(4,20,48,0.04)]">
             <span className="grid h-5 min-w-5 place-items-center rounded-full bg-[#041430] px-1.5 font-latin text-[10px] font-semibold text-white">
@@ -236,7 +236,7 @@ export default function MetrivoSections({
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, amount: 0.3 }}
             transition={{ duration: 0.6, ease: EASE }}
-            className="mt-8 max-w-[980px] text-[26px]/[1.75] font-medium text-[#041430] sm:text-[34px]/[1.75] md:text-[42px]/[1.72]"
+            className="mt-6 max-w-[980px] text-[23px]/[1.7] font-medium text-[#041430] sm:mt-8 sm:text-[34px]/[1.75] md:text-[42px]/[1.72]"
           >
             {isEn ? (
               <>
@@ -257,7 +257,7 @@ export default function MetrivoSections({
           </motion.h2>
 
           {/* 4-Column Equalizer KPI Strip */}
-          <div className="mt-16 grid grid-cols-2 border-t border-[#e3e8f0] pt-9 md:grid-cols-4">
+          <div className="mt-10 grid grid-cols-2 gap-x-5 gap-y-4 border-t border-[#e3e8f0] pt-7 md:mt-16 md:grid-cols-4 md:gap-0 md:pt-9">
             {[
               {
                 big: isEn ? "8 sec" : "8 ثواني",
@@ -293,10 +293,10 @@ export default function MetrivoSections({
                 }`}
               >
                 <MiniEqualizer highlightLast={kpi.hi} />
-                <div className="text-3xl font-medium leading-tight tracking-[-0.02em] text-[#041430] sm:text-[38px]">
+                <div className="text-2xl font-medium leading-tight tracking-[-0.02em] text-[#041430] sm:text-[34px] md:text-[38px]">
                   {kpi.big}
                 </div>
-                <p className="mt-3 text-xs leading-relaxed text-[#64748b]">{kpi.sub}</p>
+                <p className="mt-2 text-[11.5px] leading-relaxed text-[#64748b] sm:mt-3 sm:text-xs">{kpi.sub}</p>
               </div>
             ))}
           </div>
@@ -304,7 +304,7 @@ export default function MetrivoSections({
       </section>
 
       {/* SECTION 02 — ONE CALM BOARD (REAL PRODUCT SCREENSHOTS) */}
-      <section id="board" className="scroll-mt-20 bg-gradient-to-b from-[#f7f9fc] via-[#f7f9fc] to-white px-5 py-28 md:px-8">
+      <section id="board" className="scroll-mt-20 bg-gradient-to-b from-[#f7f9fc] via-[#f7f9fc] to-white px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[1160px]">
           <div className="flex flex-wrap items-end justify-between gap-6">
             <div>
@@ -359,7 +359,7 @@ export default function MetrivoSections({
 
             <div className="grid lg:grid-cols-12">
               <div
-                className={`flex gap-1 overflow-x-auto border-b border-[#e3e8f0] bg-[#fafbfd] p-2.5 lg:col-span-3 lg:flex-col lg:border-b-0 ${
+                className={`flex gap-1.5 overflow-x-auto border-b border-[#e3e8f0] bg-[#fafbfd] p-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:col-span-3 lg:flex-col lg:gap-1 lg:border-b-0 ${
                   isEn ? "lg:border-r" : "lg:border-l"
                 }`}
               >
@@ -375,7 +375,7 @@ export default function MetrivoSections({
                       } ${
                         active
                           ? "bg-[#041430] text-white shadow-sm"
-                          : "text-[#526177] hover:bg-white hover:text-[#041430]"
+                          : "border border-[#e3e8f0] bg-white text-[#526177] hover:text-[#041430] lg:border-0 lg:bg-transparent lg:hover:bg-white"
                       }`}
                     >
                       <span className="truncate">{isEn ? tab.labelEn : tab.labelAr}</span>
@@ -430,7 +430,7 @@ export default function MetrivoSections({
       </section>
 
       {/* SECTION 03 — METRIVO CURVED RADIAL INTEGRATIONS HUB + 3 AIRY MICRO-UI CARDS */}
-      <section id="features" className="scroll-mt-20 bg-gradient-to-b from-[#f7f9fc] via-[#f7f9fc] to-white px-5 py-28 md:px-8">
+      <section id="features" className="scroll-mt-20 bg-gradient-to-b from-[#f7f9fc] via-[#f7f9fc] to-white px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[1160px]">
           <div className="mx-auto max-w-3xl text-center">
             <SectionPill num="03" label={isEn ? "Integrations & Gear" : "أجهزة محلك والربط"} />
@@ -612,7 +612,7 @@ export default function MetrivoSections({
       </section>
 
       {/* SECTION 05 — VERIFIED SAVINGS RECEIPT + INTERACTIVE ROI CALCULATOR */}
-      <section id="proof" className="bg-gradient-to-b from-white via-white to-[#f7f9fc] px-5 py-28 md:px-8">
+      <section id="proof" className="bg-gradient-to-b from-white via-white to-[#f7f9fc] px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[1160px]">
           <div className="grid items-center gap-12 lg:grid-cols-2">
             <div>
@@ -707,12 +707,12 @@ export default function MetrivoSections({
                   </div>
                 </div>
 
-                <div className="mt-5 space-y-2.5 border-y border-dashed border-[#dce3ee] py-4 text-xs">
-                  <div className="flex justify-between">
+                <div className="mt-5 space-y-3 border-y border-dashed border-[#dce3ee] py-4 text-xs">
+                  <div className="flex items-center justify-between gap-3">
                     <span className="text-[#64748b]">
                       {isEn ? "Starter Lifetime payback (by plan)" : "بيجيب تمن Starter مدى الحياة (على حسب الباقة)"}
                     </span>
-                    <strong className="font-semibold text-[#041430]">
+                    <strong className="shrink-0 whitespace-nowrap font-semibold text-[#041430]">
                       {isEn
                         ? `In ${roi.paybackStarter} ${roi.paybackStarter === 1 ? "month" : "months"}`
                         : roi.paybackStarter === 1
@@ -722,11 +722,11 @@ export default function MetrivoSections({
                             : `في ${roi.paybackStarter} شهور`}
                     </strong>
                   </div>
-                  <div className="flex justify-between">
+                  <div className="flex items-center justify-between gap-3">
                     <span className="text-[#64748b]">
                       {isEn ? "Pro Lifetime payback (by plan)" : "بيجيب تمن Pro مدى الحياة (على حسب الباقة)"}
                     </span>
-                    <strong className="font-semibold text-[#0a4fd1]">
+                    <strong className="shrink-0 whitespace-nowrap font-semibold text-[#0a4fd1]">
                       {isEn
                         ? `In ${roi.paybackPro} ${roi.paybackPro === 1 ? "month" : "months"}`
                         : roi.paybackPro === 1
@@ -753,7 +753,7 @@ export default function MetrivoSections({
       </section>
 
       {/* SECTION 05 — REAL PRODUCT GALLERY + VIDEOS */}
-      <section className="bg-[#f7f9fc] px-5 py-28 md:px-8">
+      <section className="bg-[#f7f9fc] px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[1160px]">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
@@ -767,7 +767,7 @@ export default function MetrivoSections({
             </span>
           </div>
 
-          <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-8 grid grid-cols-2 gap-3 sm:mt-10 sm:gap-5 lg:grid-cols-4">
             {GALLERY_SCREENS.map((item) => {
               const title = isEn ? item.titleEn : item.titleAr;
               return (
@@ -775,7 +775,7 @@ export default function MetrivoSections({
                   key={item.src}
                   type="button"
                   onClick={() => onOpenLightbox({ src: item.src, title })}
-                  className={`group overflow-hidden rounded-[20px] border border-[#e3e8f0] bg-white transition duration-300 hover:-translate-y-1 hover:shadow-[0_14px_34px_rgba(4,20,48,0.08)] ${
+                  className={`group overflow-hidden rounded-[16px] border border-[#e3e8f0] bg-white transition duration-300 hover:-translate-y-1 hover:shadow-[0_14px_34px_rgba(4,20,48,0.08)] sm:rounded-[20px] ${
                     isEn ? "text-left" : "text-right"
                   }`}
                 >
@@ -787,9 +787,9 @@ export default function MetrivoSections({
                       className="h-full w-full object-cover object-top transition duration-500 group-hover:scale-105"
                     />
                   </div>
-                  <div className="flex items-center justify-between gap-2 p-3.5">
-                    <span className="text-xs font-medium text-[#041430]">{title}</span>
-                    <span className="shrink-0 rounded-md bg-[#eef4ff] px-2 py-0.5 text-[10px] font-medium text-[#063a9e]">
+                  <div className="flex items-center justify-between gap-1.5 p-2.5 sm:gap-2 sm:p-3.5">
+                    <span className="truncate text-[11px] font-medium text-[#041430] sm:text-xs">{title}</span>
+                    <span className="hidden shrink-0 rounded-md bg-[#eef4ff] px-2 py-0.5 text-[10px] font-medium text-[#063a9e] sm:inline-block">
                       {item.tag}
                     </span>
                   </div>
