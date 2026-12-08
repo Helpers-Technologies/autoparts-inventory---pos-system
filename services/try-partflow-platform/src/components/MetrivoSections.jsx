@@ -207,30 +207,30 @@ export default function MetrivoSections({
       {/* SECTION 01 — METRIVO TWO-TONE EDITORIAL STATEMENT + 4 EQUALIZER KPI COLUMNS */}
       <section className="bg-white px-5 py-28 md:px-8">
         <div className="mx-auto max-w-[1120px]">
-          <SectionPill num="01" label="ليه PartFlow؟" />
+          <SectionPill num="01" label="ليه تختار PartFlow" />
 
           <motion.h2
             initial={{ opacity: 0, y: 16 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, amount: 0.3 }}
             transition={{ duration: 0.6, ease: EASE }}
-            className="mt-8 max-w-5xl text-3xl font-medium leading-[1.72] tracking-[-0.02em] text-[#041430] sm:text-4xl md:text-[42px]"
+            className="mt-8 max-w-[980px] text-[26px]/[1.85] font-medium text-[#041430] sm:text-[34px]/[1.85] md:text-[40px]/[1.9]"
           >
             الفواتير في{" "}
-            <span className="mx-1 inline-grid h-10 w-10 -translate-y-0.5 place-items-center rounded-xl border border-[#e3e8f0] bg-white align-middle text-[#041430] shadow-sm">
+            <span className="mx-1.5 inline-grid h-9 w-9 -translate-y-0.5 place-items-center rounded-xl border border-[#dce3ee] bg-[#f7f9fc] align-middle text-[#0a4fd1] shadow-sm md:h-10 md:w-10">
               <Receipt className="h-[18px] w-[18px] stroke-[1.8]" />
             </span>{" "}
-            دفاتر، الآجل في{" "}
-            <span className="mx-1 inline-grid h-10 w-10 -translate-y-0.5 place-items-center rounded-xl border border-[#e3e8f0] bg-white align-middle text-[#041430] shadow-sm">
+            دفاتر، والآجل في{" "}
+            <span className="mx-1.5 inline-grid h-9 w-9 -translate-y-0.5 place-items-center rounded-xl border border-[#dce3ee] bg-[#f7f9fc] align-middle text-[#0a4fd1] shadow-sm md:h-10 md:w-10">
               <BookOpen className="h-[18px] w-[18px] stroke-[1.8]" />
             </span>{" "}
             كشاكيل، والبدائل في{" "}
-            <span className="mx-1 inline-grid h-10 w-10 -translate-y-0.5 place-items-center rounded-xl border border-[#e3e8f0] bg-white align-middle text-[#041430] shadow-sm">
+            <span className="mx-1.5 inline-grid h-9 w-9 -translate-y-0.5 place-items-center rounded-xl border border-[#dce3ee] bg-[#f7f9fc] align-middle text-[#0a4fd1] shadow-sm md:h-10 md:w-10">
               <CarFront className="h-[18px] w-[18px] stroke-[1.8]" />
             </span>{" "}
             ذاكرة الصنايعي.{" "}
-            <span className="text-[#94a0b4]">
-              PartFlow يلمّ كل حركة في شاشة واحدة هادئة، ويدّيك أرباحك صافية.
+            <span className="text-[#8a97ad]">
+              <span className="font-latin">PartFlow</span> بيلمّ كل حركة في منظومة واحدة هادئة، ويدّيك أرباحك صافية.
             </span>
           </motion.h2>
 
