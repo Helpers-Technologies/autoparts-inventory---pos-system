@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { Download, CheckCircle2, Copy, MessageCircle, Smartphone, X } from "lucide-react";
+import DownloadTrustGuide from "./DownloadTrustGuide.jsx";
 
 const BUSINESS_TYPES = {
   ar: ["قطع غيار ملاكي", "قطع غيار نقل وثقيل", "تاجر جملة / موزع"],
@@ -30,6 +31,7 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
   const [copied, setCopied] = useState(false);
+  const [showTrustGuide, setShowTrustGuide] = useState(false);
 
   useEffect(() => {
     setBusinessType(businessList[0]);
@@ -331,6 +333,7 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
                   href={result.downloadUrl}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={() => setShowTrustGuide(true)}
                   className="flex items-center justify-center gap-2 rounded-full bg-[#041430] px-4 py-3 text-xs font-semibold text-white shadow-md transition hover:bg-[#0a4fd1]"
                 >
                   <Download className="h-4 w-4" />
@@ -346,6 +349,12 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
                   {isEn ? "Send Link to WhatsApp" : "ابعتلي الرابط على واتساب"}
                 </a>
               </div>
+
+              <DownloadTrustGuide
+                lang={lang}
+                open={showTrustGuide}
+                onToggle={() => setShowTrustGuide((v) => !v)}
+              />
 
               <div className="rounded-2xl border border-[#041430]/10 bg-white/60 p-4 text-xs leading-relaxed text-[#47566c]">
                 <strong className="text-[#041430]">
