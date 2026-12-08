@@ -143,7 +143,7 @@ export default function AiChatWidget({ onOpenDownload, lang = "ar" }) {
         <button
           type="button"
           onClick={() => setOpen(true)}
-          className={`fixed bottom-3.5 z-40 flex items-center gap-2 rounded-full border border-white/35 bg-[#0a4fd1]/90 px-3.5 py-2.5 text-[11px] font-semibold text-white shadow-[0_14px_34px_rgba(4,20,48,0.35),inset_0_1.5px_0_rgba(255,255,255,0.45)] backdrop-blur-xl transition hover:-translate-y-0.5 hover:bg-[#0a4fd1] sm:bottom-5 sm:gap-2.5 sm:px-5 sm:py-3.5 sm:text-xs ${
+          className={`fixed bottom-3.5 z-40 flex items-center gap-2 rounded-full border border-white/30 bg-[#1d4e89]/90 px-3.5 py-2.5 text-[11px] font-semibold text-white shadow-[0_14px_34px_rgba(14,28,45,0.32),inset_0_1.5px_0_rgba(255,255,255,0.38)] backdrop-blur-xl transition hover:-translate-y-0.5 hover:bg-[#194478] sm:bottom-5 sm:gap-2.5 sm:px-5 sm:py-3.5 sm:text-xs ${
             isEn ? "right-3.5 sm:right-5" : "left-3.5 sm:left-5"
           }`}
         >

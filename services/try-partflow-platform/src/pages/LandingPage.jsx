@@ -393,16 +393,16 @@ export default function LandingPage() {
       />
 
       {/* SECTION 05 — FULL-BLEED PHOTOGRAPHIC DARK PRICING */}
-      <section id="pricing" className="dt-cv-section relative scroll-mt-20 overflow-hidden bg-[#041430] px-4 py-20 text-white sm:px-5 md:px-8 md:pb-36 md:pt-36">
+      <section id="pricing" className="dt-cv-section relative scroll-mt-20 overflow-hidden bg-[#112236] px-4 py-20 text-white sm:px-5 md:px-8 md:pb-36 md:pt-36">
         <img
           src="/brand/pricing-backdrop.webp"
           alt=""
           aria-hidden="true"
           loading="lazy"
           decoding="async"
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-75"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-60"
         />
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#041430]/70 via-[#041430]/50 to-[#041430]/80" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#112236]/75 via-[#162b42]/60 to-[#0e1c2d]/85" />
 
         <div className="relative z-10 mx-auto max-w-[1200px]">
           <div className="text-center">

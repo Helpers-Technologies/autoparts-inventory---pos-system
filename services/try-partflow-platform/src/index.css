@@ -16,13 +16,13 @@
   --dt-border: #e3e8f0;
 }
 
-/* Velvety Matte DarTech Midnight Hero Canvas (NO developer grid lines — pure Metrivo elegance) */
+/* Calm, Eye-Comfortable Trust Slate-Navy Hero Canvas */
 .dt-velvet-hero {
-  background-color: #041430;
+  background-color: #112236;
   background-image:
-    radial-gradient(ellipse 80% 60% at 50% 18%, rgba(15, 72, 178, 0.34) 0%, rgba(4, 20, 48, 0) 70%),
-    radial-gradient(ellipse 60% 50% at 50% 88%, rgba(124, 178, 255, 0.1) 0%, rgba(4, 20, 48, 0) 68%),
-    linear-gradient(180deg, #041430 0%, #061b40 52%, #031026 100%);
+    radial-gradient(ellipse 78% 58% at 50% 16%, rgba(72, 126, 184, 0.24) 0%, rgba(17, 34, 54, 0) 72%),
+    radial-gradient(ellipse 62% 48% at 50% 88%, rgba(148, 190, 232, 0.1) 0%, rgba(17, 34, 54, 0) 68%),
+    linear-gradient(180deg, #112236 0%, #162b42 52%, #0e1c2d 100%);
 }
 
 /* Signature Metrivo Dot-Matrix Tile Pattern */
@@ -86,19 +86,19 @@
 .dt-liquid-nav-dark {
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.16) 0%,
-    rgba(255, 255, 255, 0.07) 52%,
-    rgba(155, 196, 255, 0.11) 100%
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.06) 52%,
+    rgba(176, 208, 240, 0.09) 100%
   );
-  backdrop-filter: blur(12px) saturate(145%);
-  -webkit-backdrop-filter: blur(12px) saturate(145%);
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
   transform: translate3d(0, 0, 0);
   will-change: transform;
-  border: 1px solid rgba(255, 255, 255, 0.24);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   box-shadow:
-    0 12px 32px rgba(2, 10, 28, 0.3),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.42),
-    inset 0 -1px 0 rgba(155, 196, 255, 0.16);
+    0 12px 30px rgba(9, 20, 34, 0.26),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.36),
+    inset 0 -1px 0 rgba(176, 208, 240, 0.14);
 }
 
 .dt-liquid-nav-light {
