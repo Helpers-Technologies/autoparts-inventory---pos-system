@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Download,
@@ -167,8 +167,6 @@ export default function LandingPage() {
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [lightbox, setLightbox] = useState(null);
   const [billing, setBilling] = useState("lifetime");
-  const [dailyInvoices, setDailyInvoices] = useState(30);
-  const [stockThousands, setStockThousands] = useState(600);
   const [openFaq, setOpenFaq] = useState(0);
   const [videos, setVideos] = useState([]);
   const [navOverDark, setNavOverDark] = useState(true);
@@ -225,17 +223,6 @@ export default function LandingPage() {
       })
       .catch(() => {});
   }, []);
-
-  const roi = useMemo(() => {
-    const monthlyRev = dailyInvoices * 26 * 380;
-    const loss = Math.round((monthlyRev * 0.012 + stockThousands * 1000 * 0.006) / 100) * 100;
-    return {
-      monthlyLoss: loss,
-      yearlyLoss: loss * 12,
-      paybackStarter: Math.max(1, Math.ceil(11900 / Math.max(500, loss))),
-      paybackPro: Math.max(1, Math.ceil(21900 / Math.max(500, loss))),
-    };
-  }, [dailyInvoices, stockThousands]);
 
   return (
     <div id="top" className={`min-h-screen bg-white text-[#041430] ${isEn ? "font-latin" : ""}`} dir={isEn ? "ltr" : "rtl"}>
@@ -397,20 +384,15 @@ export default function LandingPage() {
         <MetrivoHeroStream lang={lang} />
       </section>
 
-      {/* SECTIONS 01 TO 06 */}
+      {/* SECTIONS 01 TO 04 */}
       <MetrivoSections
         lang={lang}
         onOpenDownload={() => setDownloadOpen(true)}
         onOpenLightbox={(item) => setLightbox(item)}
-        dailyInvoices={dailyInvoices}
-        setDailyInvoices={setDailyInvoices}
-        stockThousands={stockThousands}
-        setStockThousands={setStockThousands}
-        roi={roi}
         videos={videos}
       />
 
-      {/* SECTION 07 — FULL-BLEED PHOTOGRAPHIC DARK PRICING */}
+      {/* SECTION 05 — FULL-BLEED PHOTOGRAPHIC DARK PRICING */}
       <section id="pricing" className="dt-cv-section relative scroll-mt-20 overflow-hidden bg-[#041430] px-4 py-20 text-white sm:px-5 md:px-8 md:pb-36 md:pt-36">
         <img
           src="/brand/pricing-backdrop.webp"
@@ -424,7 +406,7 @@ export default function LandingPage() {
 
         <div className="relative z-10 mx-auto max-w-[1200px]">
           <div className="text-center">
-            <SectionPill num="06" label={isEn ? "Pricing & Plans" : "الأسعار والباقات"} dark />
+            <SectionPill num="05" label={isEn ? "Pricing & Plans" : "الأسعار والباقات"} dark />
             <h2 className="mt-5 text-3xl font-medium tracking-[-0.03em] text-white sm:text-5xl">
               {isEn ? "Start small. Scale when it sticks." : "خد على قد محلك، وكبّر لما تحتاج."}
             </h2>
@@ -545,11 +527,11 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* SECTION 08 — CLEAN AIRY EDITORIAL FAQ */}
+      {/* SECTION 06 — CLEAN AIRY EDITORIAL FAQ */}
       <section id="faq" className="dt-cv-section scroll-mt-20 bg-white px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[880px]">
           <div className="text-center">
-            <SectionPill num="07" label={isEn ? "FAQ" : "أسئلة أصحاب المحلات"} />
+            <SectionPill num="06" label={isEn ? "FAQ" : "أسئلة أصحاب المحلات"} />
             <h2 className="mt-4 text-3xl font-medium tracking-[-0.03em] text-[#041430] sm:text-4xl">
               {isEn ? "Quick answers before you start." : "أسئلة بتيجي في بالك قبل ما تبدأ."}
             </h2>

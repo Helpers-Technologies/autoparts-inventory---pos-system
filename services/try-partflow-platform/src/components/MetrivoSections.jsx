@@ -3,7 +3,6 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
   ArrowLeft,
   ArrowRight,
-  Check,
   Maximize2,
   MessageCircle,
   Printer,
@@ -12,9 +11,6 @@ import {
   Truck,
   FileCheck2,
   WifiOff,
-  X,
-  Download,
-  Layers,
 } from "lucide-react";
 import VideoShowcaseSection from "./VideoShowcaseSection.jsx";
 
@@ -206,11 +202,6 @@ export default function MetrivoSections({
   lang = "ar",
   onOpenDownload,
   onOpenLightbox,
-  dailyInvoices,
-  setDailyInvoices,
-  stockThousands,
-  setStockThousands,
-  roi,
   videos,
 }) {
   const isEn = lang === "en";
@@ -618,153 +609,12 @@ export default function MetrivoSections({
         </div>
       </section>
 
-      {/* SECTION 05 — VERIFIED SAVINGS RECEIPT + INTERACTIVE ROI CALCULATOR */}
-      <section id="proof" className="dt-cv-section bg-gradient-to-b from-white via-white to-[#f7f9fc] px-4 py-16 sm:px-5 md:px-8 md:py-28">
-        <div className="mx-auto max-w-[1160px]">
-          <div className="grid items-center gap-12 lg:grid-cols-2">
-            <div>
-              <SectionPill num="04" label={isEn ? "Savings Calculator" : "حاسبة التوفير"} />
-              <h2 className="mt-4 text-3xl font-medium tracking-[-0.03em] text-[#041430] sm:text-5xl">
-                {isEn ? (
-                  <>
-                    See what your shop saves
-                    <br />
-                    <span className="text-[#0a4fd1]">every single month.</span>
-                  </>
-                ) : (
-                  <>
-                    شوف محلك هيوفّر كام
-                    <br />
-                    <span className="text-[#0a4fd1]">كل شهر.</span>
-                  </>
-                )}
-              </h2>
-              <p className="mt-3 text-sm leading-relaxed text-[#64748b]">
-                {isEn
-                  ? "Adjust the sliders to your shop volume and see how fast PartFlow pays for itself."
-                  : "حرّك المؤشر على مقاس شغلك وشوف PartFlow بيجيب تمنه في كام شهر (على حسب الباقة)."}
-              </p>
-
-              <div className="mt-8 space-y-6 rounded-2xl border border-[#e3e8f0] bg-[#f7f9fc] p-6">
-                <div>
-                  <div className="flex justify-between text-xs font-medium text-[#041430]">
-                    <span>{isEn ? "Average daily invoices" : "بتطلع كام فاتورة في اليوم تقريبًا؟"}</span>
-                    <span className="rounded-lg bg-white px-2.5 py-1 text-[#0a4fd1] ring-1 ring-[#e3e8f0]">
-                      {dailyInvoices} {isEn ? "invoices / day" : "فاتورة / يوم"}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={5}
-                    max={150}
-                    step={5}
-                    value={dailyInvoices}
-                    onChange={(e) => setDailyInvoices(Number(e.target.value))}
-                    className="mt-3 w-full accent-[#0a4fd1]"
-                  />
-                </div>
-                <div>
-                  <div className="flex justify-between text-xs font-medium text-[#041430]">
-                    <span>{isEn ? "Estimated inventory value" : "قيمة البضاعة اللي في المحل والمخزن تقريبًا"}</span>
-                    <span className="rounded-lg bg-white px-2.5 py-1 text-[#0a4fd1] ring-1 ring-[#e3e8f0]">
-                      {stockThousands.toLocaleString("en-US")} {isEn ? "K EGP" : "ألف ج.م"}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={100}
-                    max={3000}
-                    step={50}
-                    value={stockThousands}
-                    onChange={(e) => setStockThousands(Number(e.target.value))}
-                    className="mt-3 w-full accent-[#0a4fd1]"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-[28px] border border-[#e3e8f0] bg-[#f7f9fc] p-4 md:p-6">
-              <div className="rounded-[22px] border border-[#e3e8f0] bg-white p-6 md:p-8">
-                <div className="flex items-center justify-between border-b border-dashed border-[#dce3ee] pb-4">
-                  <div>
-                    <div className="font-latin text-[10px] font-semibold uppercase tracking-[0.14em] text-[#94a0b4]">
-                      DARTECH · PARTFLOW RECEIPT
-                    </div>
-                    <div className="mt-0.5 text-sm font-semibold text-[#041430]">
-                      {isEn ? "Estimated Monthly Savings" : "حسبة التوفير لمحلك"}
-                    </div>
-                  </div>
-                  <span className="rounded-full bg-[#eef4ff] px-3 py-1 font-latin text-[10px] font-semibold tracking-wider text-[#063a9e]">
-                    VERIFIED ✓
-                  </span>
-                </div>
-
-                <div className="mt-6 grid grid-cols-2 gap-3">
-                  <div className="rounded-2xl bg-[#f7f9fc] p-4">
-                    <div className="text-[11px] text-[#64748b]">{isEn ? "Monthly Leakage" : "فلوس بتضيع كل شهر"}</div>
-                    <div className="mt-1 font-latin text-2xl font-medium text-[#041430]">
-                      {roi.monthlyLoss.toLocaleString("en-US")} <span className="text-xs">{isEn ? "EGP" : "ج.م"}</span>
-                    </div>
-                  </div>
-                  <div className="rounded-2xl bg-[#eef4ff] p-4">
-                    <div className="text-[11px] text-[#063a9e]">{isEn ? "Yearly Savings" : "اللي هتوفره في السنة"}</div>
-                    <div className="mt-1 font-latin text-2xl font-medium text-[#0a4fd1]">
-                      {roi.yearlyLoss.toLocaleString("en-US")} <span className="text-xs">{isEn ? "EGP" : "ج.م"}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-5 space-y-3 border-y border-dashed border-[#dce3ee] py-4 text-xs">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-[#64748b]">
-                      {isEn ? "Starter Lifetime payback (by plan)" : "بيجيب تمن Starter مدى الحياة (على حسب الباقة)"}
-                    </span>
-                    <strong className="shrink-0 whitespace-nowrap font-semibold text-[#041430]">
-                      {isEn
-                        ? `In ${roi.paybackStarter} ${roi.paybackStarter === 1 ? "month" : "months"}`
-                        : roi.paybackStarter === 1
-                          ? "في شهر واحد"
-                          : roi.paybackStarter === 2
-                            ? "في شهرين"
-                            : `في ${roi.paybackStarter} شهور`}
-                    </strong>
-                  </div>
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-[#64748b]">
-                      {isEn ? "Pro Lifetime payback (by plan)" : "بيجيب تمن Pro مدى الحياة (على حسب الباقة)"}
-                    </span>
-                    <strong className="shrink-0 whitespace-nowrap font-semibold text-[#0a4fd1]">
-                      {isEn
-                        ? `In ${roi.paybackPro} ${roi.paybackPro === 1 ? "month" : "months"}`
-                        : roi.paybackPro === 1
-                          ? "في شهر واحد"
-                          : roi.paybackPro === 2
-                            ? "في شهرين"
-                            : `في ${roi.paybackPro} شهور`}
-                    </strong>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={onOpenDownload}
-                  className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-[#041430] py-3 text-xs font-medium text-white transition hover:bg-[#0a4fd1]"
-                >
-                  <Download className="h-4 w-4" />
-                  {isEn ? "Start Your Free Trial" : "ابدأ تجربتك المجانية"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* SECTION 05 — REAL PRODUCT GALLERY + VIDEOS */}
-      <section className="dt-cv-section bg-[#f7f9fc] px-4 py-16 sm:px-5 md:px-8 md:py-28">
+      {/* SECTION 04 — REAL PRODUCT GALLERY + VIDEOS */}
+      <section className="dt-cv-section bg-gradient-to-b from-white via-[#f7f9fc] to-[#f7f9fc] px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[1160px]">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <SectionPill num="05" label={isEn ? "Real Screenshots" : "من جوه البرنامج"} />
+              <SectionPill num="04" label={isEn ? "Real Screenshots" : "من جوه البرنامج"} />
               <h2 className="mt-4 text-3xl font-medium tracking-[-0.03em] text-[#041430] sm:text-4xl">
                 {isEn ? "See PartFlow in action." : "شوف PartFlow على الطبيعة."}
               </h2>
