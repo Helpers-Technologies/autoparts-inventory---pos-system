@@ -3,25 +3,27 @@ import { ChevronDown, ChevronLeft, ChevronRight, ShieldAlert, ShieldCheck, Trash
 
 function Step1Visual({ isEn }) {
   return (
-    <div className="relative overflow-hidden rounded-xl border border-slate-700/80 bg-[#1e2430] p-3 text-left font-latin text-white shadow-inner" dir="ltr">
+    <div className="relative w-full min-w-0 overflow-hidden rounded-xl border border-slate-700/80 bg-[#1e2430] p-2.5 text-left font-latin text-white shadow-inner sm:p-3" dir="ltr">
       {/* Mini Edge/Chrome Downloads Header */}
-      <div className="flex items-center justify-between border-b border-white/10 pb-2 text-[11px] font-semibold text-slate-200">
+      <div className="flex items-center justify-between border-b border-white/10 pb-2 text-[10.5px] font-semibold text-slate-200 sm:text-[11px]">
         <span>Downloads</span>
-        <span className="text-[10px] font-normal text-slate-400">Edge / Chrome</span>
+        <span className="text-[9.5px] font-normal text-slate-400">Edge / Chrome</span>
       </div>
 
       {/* Download Row */}
-      <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg bg-[#272f3e] px-2.5 py-2">
-        <div className="flex min-w-0 items-start gap-2">
+      <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg bg-[#272f3e] px-2 py-2 sm:px-2.5">
+        <div className="flex min-w-0 flex-1 items-start gap-2">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-          <div className="min-w-0">
-            <div className="truncate text-[10.5px] font-medium text-slate-100">
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[10px] font-medium text-slate-100 sm:text-[10.5px]">
               PartFlow-Setup.exe isn&apos;t commonly downloaded.
             </div>
-            <div className="text-[9.5px] text-slate-400">Make sure you trust it before you open it.</div>
+            <div className="truncate text-[9px] text-slate-400 sm:text-[9.5px]">
+              Make sure you trust it before you open it.
+            </div>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           <span className="grid h-6 w-6 place-items-center rounded text-slate-500">
             <Trash2 className="h-3.5 w-3.5" />
           </span>
@@ -36,12 +38,12 @@ function Step1Visual({ isEn }) {
 
       {/* Dropdown Menu Popout */}
       <div className="mt-2 flex justify-end">
-        <div className="w-44 rounded-lg border border-white/15 bg-[#161b24] p-1 shadow-xl">
+        <div className="w-40 rounded-lg border border-white/15 bg-[#161b24] p-1 shadow-xl sm:w-44">
           <div className="flex items-center gap-2 rounded px-2 py-1 text-[10px] text-slate-500">
             <Trash2 className="h-3 w-3" />
             <span>Delete</span>
           </div>
-          <div className="relative mt-0.5 flex items-center justify-between rounded-md bg-[#2563eb] px-2.5 py-1.5 text-[10.5px] font-semibold text-white ring-2 ring-[#93c5fd]/70">
+          <div className="relative mt-0.5 flex items-center justify-between rounded-md bg-[#2563eb] px-2.5 py-1.5 text-[10px] font-semibold text-white ring-2 ring-[#93c5fd]/70 sm:text-[10.5px]">
             <span>Keep</span>
             <span className="rounded bg-white/20 px-1.5 py-0.5 font-sans text-[9px] font-bold">
               {isEn ? "Click #2" : "اضغط هنا"}
@@ -178,29 +180,29 @@ export default function DownloadTrustGuide({ lang = "ar", open, onToggle, always
   const active = steps[step];
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-[#0a4fd1]/20 bg-white/85 backdrop-blur">
-      {/* Header: Always expanded static header on desktop when alwaysOpenDesktop, collapsible on mobile */}
+    <div className="w-full min-w-0 overflow-hidden rounded-2xl border border-[#1d5bbf]/25 bg-white/90 shadow-sm backdrop-blur">
+      {/* Header: Clear Mandatory Notice — Always expanded on desktop, collapsible on mobile */}
       <button
         type="button"
         onClick={onToggle}
-        className={`flex w-full items-center justify-between gap-2.5 px-4 py-3 text-start transition ${
+        className={`flex w-full items-center justify-between gap-2.5 px-3.5 py-3 text-start transition sm:px-4 ${
           alwaysOpenDesktop ? "md:pointer-events-none md:cursor-default hover:bg-[#eef4ff]/70 md:hover:bg-transparent" : "hover:bg-[#eef4ff]/70"
         }`}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#eef4ff] text-[#0a4fd1]">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-[#1d5bbf]/10 text-[#1d5bbf]">
             <ShieldCheck className="h-4 w-4" />
           </span>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="text-xs font-bold text-[#041430]">
               {isEn
-                ? "Download & Install Guide (3 quick steps)"
-                : "إرشادات التحميل والتثبيت (3 خطوات سريعة)"}
+                ? "Important: How to complete your download (3 steps)"
+                : "مهم قبل التحميل: هيظهرلك تنبيه أمان — عدّيه في 3 خطوات"}
             </div>
-            <div className="truncate text-[10.5px] text-[#526177]">
+            <div className="mt-0.5 text-[10.5px] leading-snug text-[#526177]">
               {isEn
-                ? "100% safe official installer — follow these 3 steps if Edge/Windows prompts you"
-                : "الملف آمن 100% — لو المتصفح أو ويندوز طلع رسالة تأكيد، اتبع الـ 3 خطوات دول"}
+                ? "100% safe official installer — follow these 3 clicks in Edge / Windows"
+                : "الملف آمن 100% من DarTech — المتصفح بيطلع التنبيه ده طبيعي لأي برنامج جديد"}
             </div>
           </div>
         </div>
@@ -211,28 +213,25 @@ export default function DownloadTrustGuide({ lang = "ar", open, onToggle, always
         />
       </button>
 
-      <div className={`${open ? "block" : alwaysOpenDesktop ? "hidden md:block" : "hidden"} border-t border-[#041430]/10 bg-[#f8fbff] p-4`}>
-          {/* Brief Reassurance */}
-          <p className="mb-3 rounded-xl bg-[#eef4ff] px-3 py-2 text-[11px] leading-relaxed text-[#0f2a52]">
-            {isEn
-              ? "Why this happens: Windows and Edge show this notice for independent desktop software outside the Microsoft Store. PartFlow is 100% offline-safe and built by DarTech."
-              : "ليه الرسالة دي بتظهر؟ لأن ويندوز ومتصفح Edge بيطلعوها تلقائي لأي برنامج خارج متجر مايكروسوفت. برنامج PartFlow آمن 100% ومن تطوير شركة DarTech."}
-          </p>
-
-          {/* Step Tabs */}
-          <div className="mb-3 grid grid-cols-3 gap-1.5">
-            {steps.map((s, idx) => (
+      <div className={`${open ? "block" : alwaysOpenDesktop ? "hidden md:block" : "hidden"} border-t border-[#041430]/10 bg-[#f8fbff] p-3 sm:p-4`}>
+          {/* Quick 3-Step Summary Strip (Readable at a glance even without clicking tabs) */}
+          <div className="mb-3 grid grid-cols-3 gap-1.5 text-center">
+            {[
+              isEn ? "1. Click (•••) → Keep" : "1. التلت نقط ← Keep",
+              isEn ? "2. Arrow → Keep anyway" : "2. السهم ← Keep anyway",
+              isEn ? "3. More info → Run" : "3. More info ← Run",
+            ].map((pill, idx) => (
               <button
                 key={idx}
                 type="button"
                 onClick={() => setStep(idx)}
-                className={`rounded-xl px-2 py-2 text-[11px] font-semibold transition ${
+                className={`rounded-xl px-1.5 py-2 text-[10px] font-semibold leading-tight transition sm:px-2 sm:text-[11px] ${
                   step === idx
-                    ? "bg-[#0f2a52] text-white shadow-sm"
-                    : "border border-[#dce3ee] bg-white text-[#526177] hover:text-[#041430]"
+                    ? "bg-[#0f2a52] text-white shadow-sm ring-2 ring-[#1d5bbf]/25"
+                    : "border border-[#dce3ee] bg-white text-[#42546e] hover:border-[#93b7e6] hover:text-[#041430]"
                 }`}
               >
-                {isEn ? `Step ${idx + 1}` : `الخطوة ${idx + 1}`}
+                {pill}
               </button>
             ))}
           </div>
@@ -241,10 +240,10 @@ export default function DownloadTrustGuide({ lang = "ar", open, onToggle, always
           {active.visual}
 
           {/* Step Caption + Prev/Next */}
-          <div className="mt-3.5 flex items-start justify-between gap-2.5">
-            <div className="min-w-0">
+          <div className="mt-3 flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
               <div className="text-xs font-bold text-[#041430]">{active.title}</div>
-              <p className="mt-1 text-[11px] leading-relaxed text-[#526177]">{active.desc}</p>
+              <p className="mt-0.5 text-[11px] leading-relaxed text-[#526177]">{active.desc}</p>
             </div>
             <div className="flex shrink-0 items-center gap-1" dir="ltr">
               <button

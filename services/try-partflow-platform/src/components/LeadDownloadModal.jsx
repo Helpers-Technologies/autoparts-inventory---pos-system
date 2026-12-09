@@ -31,7 +31,7 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
   const [copied, setCopied] = useState(false);
-  const [showTrustGuide, setShowTrustGuide] = useState(false);
+  const [showTrustGuide, setShowTrustGuide] = useState(true);
 
   useEffect(() => {
     setBusinessType(businessList[0]);
@@ -145,7 +145,7 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
           </button>
         </div>
 
-        <div className="relative z-10 overflow-y-auto overscroll-contain p-4 sm:p-5">
+        <div className="relative z-10 overflow-y-auto overflow-x-hidden overscroll-contain p-3.5 sm:p-5">
           {!result ? (
             <form onSubmit={handleSubmit} className="space-y-4">
               {isMobile && (
@@ -297,12 +297,12 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
               </button>
             </form>
           ) : (
-            <div className="grid gap-4 md:grid-cols-12 md:items-start md:gap-5">
+            <div className="grid min-w-0 gap-4 md:grid-cols-12 md:items-start md:gap-5">
               {/* Column 1: Trial Code + Download Buttons + Quick Steps */}
-              <div className="space-y-3.5 md:col-span-5">
-                <div className="flex items-center gap-2.5 rounded-2xl border border-emerald-300/60 bg-emerald-50/85 p-3.5 backdrop-blur">
-                  <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
-                  <div className="text-xs leading-relaxed text-emerald-950">
+              <div className="min-w-0 space-y-3 md:col-span-5">
+                <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-300/60 bg-emerald-50/85 p-3 backdrop-blur">
+                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+                  <div className="min-w-0 text-xs leading-relaxed text-emerald-950">
                     {isEn ? (
                       <>
                         <strong>Registered successfully!</strong> Copy your personal trial code below, then click download for Windows.
@@ -380,8 +380,8 @@ export default function LeadDownloadModal({ open, onClose, lang = "ar" }) {
                 </div>
               </div>
 
-              {/* Column 2 (Wide on Desktop, Always Visible): Illustrated 3-Step Trust Guide */}
-              <div className="md:col-span-7">
+              {/* Column 2 (Wide on Desktop, Open by Default on All Screens): Illustrated 3-Step Trust Guide */}
+              <div className="min-w-0 md:col-span-7">
                 <DownloadTrustGuide
                   lang={lang}
                   alwaysOpenDesktop
