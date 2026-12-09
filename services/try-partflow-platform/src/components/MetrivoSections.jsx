@@ -141,8 +141,8 @@ function MetrivoTileMarquee({ lang }) {
     ));
 
   return (
-    <div className="bg-white py-12 md:py-14">
-      <div className="mb-9 flex items-center justify-center gap-3 px-5">
+    <div className="bg-white pb-6 pt-8 md:pb-8 md:pt-10">
+      <div className="mb-6 flex items-center justify-center gap-3 px-5">
         <span className="hidden h-px w-10 bg-gradient-to-l from-[#cbd5e1] to-transparent sm:block" />
         <p className="text-center text-xs font-medium tracking-wide text-[#64748b]">
           {isEn ? (
@@ -265,7 +265,7 @@ export default function MetrivoSections({
       <MetrivoTileMarquee lang={lang} />
 
       {/* SECTION 01 — PURE EDITORIAL TWO-TONE STATEMENT + 4 EQUALIZER KPI COLUMNS */}
-      <section className="bg-gradient-to-b from-white via-white to-[#f7f9fc] px-4 py-16 sm:px-5 md:px-8 md:py-28">
+      <section className="bg-gradient-to-b from-white via-white to-[#f7f9fc] px-4 pb-12 pt-6 sm:px-5 md:px-8 md:pb-20 md:pt-10">
         <div className="mx-auto max-w-[1120px]">
           <motion.h2
             initial={{ opacity: 0, y: 16 }}
@@ -340,7 +340,7 @@ export default function MetrivoSections({
       </section>
 
       {/* SECTION 02 — ONE CALM BOARD (REAL PRODUCT SCREENSHOTS) */}
-      <section id="board" className="dt-cv-section scroll-mt-20 bg-gradient-to-b from-[#f7f9fc] via-[#f7f9fc] to-white px-4 py-16 sm:px-5 md:px-8 md:py-28">
+      <section id="board" className="dt-cv-section scroll-mt-20 bg-gradient-to-b from-[#f7f9fc] via-[#f7f9fc] to-white px-4 py-12 sm:px-5 md:px-8 md:py-[72px]">
         <div className="mx-auto max-w-[1160px]">
           <div className="flex flex-wrap items-end justify-between gap-6">
             <div>
@@ -521,7 +521,7 @@ export default function MetrivoSections({
       </section>
 
       {/* SECTION 03 — METRIVO CURVED RADIAL INTEGRATIONS HUB + 3 AIRY MICRO-UI CARDS */}
-      <section id="features" className="dt-cv-section scroll-mt-20 bg-gradient-to-b from-[#f7f9fc] via-[#f7f9fc] to-white px-4 py-16 sm:px-5 md:px-8 md:py-28">
+      <section id="features" className="dt-cv-section scroll-mt-20 bg-gradient-to-b from-[#f7f9fc] via-[#f7f9fc] to-white px-4 py-12 sm:px-5 md:px-8 md:py-[72px]">
         <div className="mx-auto max-w-[1160px]">
           <div className="mx-auto max-w-3xl text-center">
             <h2 className="text-3xl font-medium tracking-[-0.03em] text-[#041430] sm:text-5xl md:whitespace-nowrap">
@@ -702,7 +702,7 @@ export default function MetrivoSections({
       </section>
 
       {/* SECTION 04 — REAL PRODUCT GALLERY (1-ROW SLIDER) + VIDEOS */}
-      <section className="dt-cv-section bg-gradient-to-b from-white via-[#f7f9fc] to-[#f7f9fc] px-4 py-16 sm:px-5 md:px-8 md:py-28">
+      <section className="dt-cv-section bg-gradient-to-b from-white via-[#f7f9fc] to-[#f7f9fc] px-4 py-12 sm:px-5 md:px-8 md:py-[72px]">
         <div className="mx-auto max-w-[1160px]">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>

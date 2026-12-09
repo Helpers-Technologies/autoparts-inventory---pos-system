@@ -408,7 +408,7 @@ export default function LandingPage() {
       />
 
       {/* SECTION 05 — FULL-BLEED PHOTOGRAPHIC DARK PRICING */}
-      <section id="pricing" className="dt-cv-section relative scroll-mt-20 overflow-hidden bg-[#112236] px-4 py-20 text-white sm:px-5 md:px-8 md:pb-36 md:pt-36">
+      <section id="pricing" className="dt-cv-section relative scroll-mt-20 overflow-hidden bg-[#112236] px-4 py-14 text-white sm:px-5 md:px-8 md:py-24">
         <img
           src="/brand/pricing-backdrop.webp"
           alt=""
@@ -542,7 +542,7 @@ export default function LandingPage() {
       </section>
 
       {/* SECTION 06 — CLEAN AIRY EDITORIAL FAQ */}
-      <section id="faq" className="dt-cv-section scroll-mt-20 bg-white px-4 py-16 sm:px-5 md:px-8 md:py-28">
+      <section id="faq" className="dt-cv-section scroll-mt-20 bg-white px-4 py-12 sm:px-5 md:px-8 md:py-20">
         <div className="mx-auto max-w-[880px]">
           <div className="text-center">
             <h2 className="whitespace-nowrap text-[clamp(18px,5vw,36px)] font-medium tracking-[-0.03em] text-[#041430]">
@@ -595,7 +595,7 @@ export default function LandingPage() {
       </section>
 
       {/* CLOSING VELVETY CTA BAND */}
-      <section className="bg-gradient-to-b from-white via-[#f5f7fb] to-[#0a0a0d] px-4 py-14 sm:px-5 md:px-8 md:py-24">
+      <section className="bg-gradient-to-b from-white via-[#f5f7fb] to-[#0a0a0d] px-4 py-10 sm:px-5 md:px-8 md:py-16">
         <div className="dt-velvet-hero mx-auto max-w-[1140px] overflow-hidden rounded-[26px] px-4 py-10 text-center text-white sm:rounded-[28px] sm:px-6 md:p-16">
           <h2 className="mx-auto max-w-4xl whitespace-nowrap text-[clamp(18px,5vw,48px)] font-medium leading-[1.25] tracking-[-0.025em]">
             {isEn ? "Try PartFlow in your shop today." : "جرّب PartFlow على جهازك النهارده."}
