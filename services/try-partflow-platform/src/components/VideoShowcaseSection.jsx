@@ -438,9 +438,9 @@ export default function VideoShowcaseSection({ videos = [], lang = "ar", onOpenD
                     </div>
                   </button>
 
-                  {/* External Social Link Directly Underneath Card */}
-                  <div className={`mt-2.5 px-1 ${isEn ? "text-right" : "text-left"}`}>
-                    {externalLink ? (
+                  {/* External Social Link Directly Underneath Card (when available) */}
+                  {externalLink && (
+                    <div className={`mt-2.5 px-1 ${isEn ? "text-right" : "text-left"}`}>
                       <a
                         href={externalLink}
                         target="_blank"
@@ -459,16 +459,8 @@ export default function VideoShowcaseSection({ videos = [], lang = "ar", onOpenD
                           </>
                         )}
                       </a>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setActiveVideo({ ...reel, _resolvedFormat: "reel" })}
-                        className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7b8aa1] transition hover:text-[#0a4fd1]"
-                      >
-                        {isEn ? "Preview reel" : "معاينة سريعة"}
-                      </button>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
               );
             })}
