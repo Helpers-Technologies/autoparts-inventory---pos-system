@@ -594,13 +594,13 @@ export default function LandingPage() {
         </div>
       </section>
 
-      {/* CLOSING VELVETY CTA BAND */}
-      <section className="bg-gradient-to-b from-white via-[#f5f7fb] to-[#0a0a0d] px-4 py-10 sm:px-5 md:px-8 md:py-16">
-        <div className="dt-velvet-hero mx-auto max-w-[1140px] overflow-hidden rounded-[26px] px-4 py-10 text-center text-white sm:rounded-[28px] sm:px-6 md:p-16">
-          <h2 className="mx-auto max-w-4xl whitespace-nowrap text-[clamp(18px,5vw,48px)] font-medium leading-[1.25] tracking-[-0.025em]">
+      {/* CLOSING SKY-WHITE CTA BAND (HARMONIZED WITH HERO) */}
+      <section className="bg-white px-4 pb-12 pt-4 sm:px-5 md:px-8 md:pb-16 md:pt-6">
+        <div className="dt-light-hero mx-auto max-w-[1140px] overflow-hidden rounded-[26px] border border-[#d5e3f5] px-4 py-10 text-center text-[#0a1e3d] shadow-[0_18px_48px_rgba(15,42,82,0.06)] sm:rounded-[28px] sm:px-6 md:p-16">
+          <h2 className="mx-auto max-w-4xl whitespace-nowrap text-[clamp(18px,5vw,48px)] font-medium leading-[1.25] tracking-[-0.025em] text-[#0a1e3d]">
             {isEn ? "Try PartFlow in your shop today." : "جرّب PartFlow على جهازك النهارده."}
           </h2>
-          <p className="mx-auto mt-4 max-w-lg text-sm text-slate-300/85">
+          <p className="mx-auto mt-4 max-w-lg text-sm text-[#42546e]">
             {isEn
               ? "Get your personal trial code and Windows download link in 60 seconds."
               : "خد كود التجربة ورابط التحميل لويندوز في دقيقة واحدة."}
@@ -609,26 +609,26 @@ export default function LandingPage() {
             <button
               type="button"
               onClick={() => setDownloadOpen(true)}
-              className="inline-flex items-center gap-2 rounded-xl bg-white px-6 py-3 text-xs font-semibold text-[#041430] transition hover:bg-[#b4d2ff]"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#0f2a52] px-6 py-3 text-xs font-semibold text-white shadow-[0_10px_24px_rgba(15,42,82,0.18)] transition hover:bg-[#1d5bbf]"
             >
-              <Download className="h-4 w-4 text-[#0a4fd1]" />
+              <Download className="h-4 w-4 text-[#93c5fd]" />
               {isEn ? "Download Free Trial" : "حمّل النسخة التجريبية"}
             </button>
             <a
               href="https://wa.me/201118445625"
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/10 px-6 py-3 text-xs font-medium text-white transition hover:bg-white/15"
+              className="inline-flex items-center gap-2 rounded-xl border border-[#c7d8ee] bg-white/85 px-6 py-3 text-xs font-medium text-[#0f2a52] shadow-sm transition hover:border-[#93b7e6] hover:bg-white"
             >
-              <MessageCircle className="h-4 w-4 text-emerald-300" />
+              <MessageCircle className="h-4 w-4 text-emerald-600" />
               {isEn ? "Chat on WhatsApp" : "تواصل واتساب"}
             </a>
           </div>
         </div>
       </section>
 
-      {/* DARTECH OBSIDIAN FOOTER (#0a0a0d) */}
-      <footer className="bg-[#0a0a0d] px-5 pb-20 pt-12 text-slate-400 md:px-8 md:py-14">
+      {/* DARTECH TRUST SLATE-NAVY FOOTER */}
+      <footer className="bg-[#0f1f33] px-5 pb-20 pt-12 text-slate-300/80 md:px-8 md:py-14">
         <div className="mx-auto flex max-w-[1140px] flex-col items-start justify-between gap-8 border-b border-white/10 pb-10 md:flex-row md:items-center">
           <div>
             <div className="flex items-center gap-3.5">
