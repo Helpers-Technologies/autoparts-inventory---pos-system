@@ -267,20 +267,12 @@ export default function MetrivoSections({
       {/* SECTION 01 — PURE EDITORIAL TWO-TONE STATEMENT + 4 EQUALIZER KPI COLUMNS */}
       <section className="bg-gradient-to-b from-white via-white to-[#f7f9fc] px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[1120px]">
-          <div className="inline-flex items-center gap-2.5 rounded-full border border-[#dce3ee] bg-[#f8fafd] py-1.5 px-2.5 text-xs font-medium text-[#041430] shadow-[0_2px_10px_rgba(4,20,48,0.04)]">
-            <span className="grid h-5 min-w-5 place-items-center rounded-full bg-[#041430] px-1.5 font-latin text-[10px] font-semibold text-white">
-              01
-            </span>
-            <span>{isEn ? "The Difference with" : "الفرق مع"}</span>
-            <span className="font-latin font-semibold text-[#0a4fd1]">PartFlow</span>
-          </div>
-
           <motion.h2
             initial={{ opacity: 0, y: 16 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, amount: 0.3 }}
             transition={{ duration: 0.6, ease: EASE }}
-            className="mt-6 max-w-[980px] text-[23px]/[1.7] font-medium text-[#041430] sm:mt-8 sm:text-[34px]/[1.75] md:text-[42px]/[1.72]"
+            className="max-w-[980px] text-[23px]/[1.7] font-medium text-[#041430] sm:text-[34px]/[1.75] md:text-[42px]/[1.72]"
           >
             {isEn ? (
               <>
@@ -352,8 +344,7 @@ export default function MetrivoSections({
         <div className="mx-auto max-w-[1160px]">
           <div className="flex flex-wrap items-end justify-between gap-6">
             <div>
-              <SectionPill num="02" label={isEn ? "Live Operating Board" : "شاشات البرنامج"} />
-              <h2 className="mt-4 text-3xl font-medium tracking-[-0.03em] text-[#041430] sm:text-5xl">
+              <h2 className="text-3xl font-medium tracking-[-0.03em] text-[#041430] sm:text-5xl">
                 {isEn ? "One calm screen for every move." : "كل شغل محلك قدامك في شاشة واحدة."}
               </h2>
             </div>
@@ -533,8 +524,7 @@ export default function MetrivoSections({
       <section id="features" className="dt-cv-section scroll-mt-20 bg-gradient-to-b from-[#f7f9fc] via-[#f7f9fc] to-white px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[1160px]">
           <div className="mx-auto max-w-3xl text-center">
-            <SectionPill num="03" label={isEn ? "Integrations & Gear" : "أجهزة محلك والربط"} />
-            <h2 className="mt-4 text-3xl font-medium tracking-[-0.03em] text-[#041430] sm:text-5xl md:whitespace-nowrap">
+            <h2 className="text-3xl font-medium tracking-[-0.03em] text-[#041430] sm:text-5xl md:whitespace-nowrap">
               {isEn ? "Works with all your shop gear." : "شغّال مع كل أجهزة محلك."}
             </h2>
             <p className="mx-auto mt-3 max-w-3xl text-sm text-[#64748b]">
@@ -716,8 +706,7 @@ export default function MetrivoSections({
         <div className="mx-auto max-w-[1160px]">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
-              <SectionPill num="04" label={isEn ? "Real Screenshots" : "من جوه البرنامج"} />
-              <h2 className="mt-4 text-3xl font-medium tracking-[-0.03em] text-[#041430] sm:text-4xl">
+              <h2 className="whitespace-nowrap text-[clamp(21px,5.8vw,36px)] font-medium tracking-[-0.03em] text-[#041430]">
                 {isEn ? "See PartFlow in action." : "شوف PartFlow على الطبيعة."}
               </h2>
             </div>

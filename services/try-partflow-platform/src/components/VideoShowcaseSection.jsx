@@ -247,7 +247,7 @@ export default function VideoShowcaseSection({ videos = [], lang = "ar", onOpenD
                 </span>
                 <span>{isEn ? "YouTube Walkthroughs" : "فيديوهات الشرح · يوتيوب"}</span>
               </div>
-              <h3 className="mt-3 text-2xl font-medium tracking-[-0.025em] text-[#041430] sm:text-3xl">
+              <h3 className="mt-3 whitespace-nowrap text-[clamp(18.5px,5.1vw,30px)] font-medium tracking-[-0.025em] text-[#041430]">
                 {isEn ? "Watch PartFlow step by step." : "شوف شرح PartFlow خطوة بخطوة."}
               </h3>
             </div>

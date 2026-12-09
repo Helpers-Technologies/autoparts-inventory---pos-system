@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import AiChatWidget from "../components/AiChatWidget.jsx";
 import MetrivoHeroStream from "../components/MetrivoHeroStream.jsx";
-import MetrivoSections, { SectionPill, MetrivoDividerFooter } from "../components/MetrivoSections.jsx";
+import MetrivoSections, { MetrivoDividerFooter } from "../components/MetrivoSections.jsx";
 
 const LeadDownloadModal = lazy(() => import("../components/LeadDownloadModal.jsx"));
 
@@ -421,8 +421,7 @@ export default function LandingPage() {
 
         <div className="relative z-10 mx-auto max-w-[1200px]">
           <div className="text-center">
-            <SectionPill num="05" label={isEn ? "Pricing & Plans" : "الأسعار والباقات"} dark />
-            <h2 className="mt-5 text-3xl font-medium tracking-[-0.03em] text-white sm:text-5xl">
+            <h2 className="whitespace-nowrap text-[clamp(19px,5.2vw,48px)] font-medium tracking-[-0.03em] text-white">
               {isEn ? "Start small. Scale when it sticks." : "خد على قد محلك، وكبّر لما تحتاج."}
             </h2>
             <p className="mx-auto mt-3 max-w-md text-sm text-slate-300/90">
@@ -546,8 +545,7 @@ export default function LandingPage() {
       <section id="faq" className="dt-cv-section scroll-mt-20 bg-white px-4 py-16 sm:px-5 md:px-8 md:py-28">
         <div className="mx-auto max-w-[880px]">
           <div className="text-center">
-            <SectionPill num="06" label={isEn ? "FAQ" : "أسئلة أصحاب المحلات"} />
-            <h2 className="mt-4 text-3xl font-medium tracking-[-0.03em] text-[#041430] sm:text-4xl">
+            <h2 className="whitespace-nowrap text-[clamp(18px,5vw,36px)] font-medium tracking-[-0.03em] text-[#041430]">
               {isEn ? "Quick answers before you start." : "أسئلة بتيجي في بالك قبل ما تبدأ."}
             </h2>
           </div>
@@ -598,8 +596,8 @@ export default function LandingPage() {
 
       {/* CLOSING VELVETY CTA BAND */}
       <section className="bg-gradient-to-b from-white via-[#f5f7fb] to-[#0a0a0d] px-4 py-14 sm:px-5 md:px-8 md:py-24">
-        <div className="dt-velvet-hero mx-auto max-w-[1140px] overflow-hidden rounded-[26px] px-6 py-10 text-center text-white sm:rounded-[28px] md:p-16">
-          <h2 className="mx-auto max-w-4xl text-[26px] font-medium leading-[1.25] tracking-[-0.025em] sm:text-4xl md:whitespace-nowrap md:text-5xl">
+        <div className="dt-velvet-hero mx-auto max-w-[1140px] overflow-hidden rounded-[26px] px-4 py-10 text-center text-white sm:rounded-[28px] sm:px-6 md:p-16">
+          <h2 className="mx-auto max-w-4xl whitespace-nowrap text-[clamp(18px,5vw,48px)] font-medium leading-[1.25] tracking-[-0.025em]">
             {isEn ? "Try PartFlow in your shop today." : "جرّب PartFlow على جهازك النهارده."}
           </h2>
           <p className="mx-auto mt-4 max-w-lg text-sm text-slate-300/85">
